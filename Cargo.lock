@@ -5,10 +5,10 @@ version = 4
 [[package]]
 name = "agent-ix-extraction-frontend"
 version = "0.2.1"
-source = "git+https://github.com/agent-ix/filament-core-data?branch=main#c23980ea9943fc61a1c2b489322e77dec85f3d9d"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=e3dc4f46146c9a465511f42d692354e55119f750#e3dc4f46146c9a465511f42d692354e55119f750"
 dependencies = [
  "agent-ix-semantic-ir",
- "clap",
+ "ix-trace-rs 0.1.0",
  "quire-rs",
  "serde",
  "serde_json",
@@ -17,12 +17,12 @@ dependencies = [
 [[package]]
 name = "agent-ix-semantic-ir"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-core-data?branch=main#c23980ea9943fc61a1c2b489322e77dec85f3d9d"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=e3dc4f46146c9a465511f42d692354e55119f750#e3dc4f46146c9a465511f42d692354e55119f750"
 
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.0"
-source = "git+https://github.com/agent-ix/filament-core-data?branch=main#c23980ea9943fc61a1c2b489322e77dec85f3d9d"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=850129fa6b8499de5d61e6cf916c00838df18953#850129fa6b8499de5d61e6cf916c00838df18953"
 
 [[package]]
 name = "ahash"
@@ -149,6 +149,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "bindgen"
+version = "0.72.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
+dependencies = [
+ "bitflags",
+ "cexpr",
+ "clang-sys",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash",
+ "shlex 1.3.0",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -183,6 +201,19 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.2",
+]
 
 [[package]]
 name = "block-buffer"
@@ -228,7 +259,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54413ede23c2daf518f35156dfde027feb2374004d63bd497f983c8db9c0e313"
 dependencies = [
  "find-msvc-tools",
- "shlex",
+ "shlex 2.0.1",
+]
+
+[[package]]
+name = "cexpr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766"
+dependencies = [
+ "nom 7.1.3",
 ]
 
 [[package]]
@@ -236,6 +276,12 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chrono"
@@ -248,10 +294,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "clap"
-version = "4.6.6"
+name = "clang-sys"
+version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "473c7e07f409a8d772161724aa8db6a765a2532a70f9667eeb7b49d3d02fbdca"
+checksum = "157a8ba7b480713b56f4c09fd13fc3e0a22a5dfab8097ba61cbc5feef950788a"
+dependencies = [
+ "glob",
+ "libc",
+ "libloading",
+]
+
+[[package]]
+name = "clap"
+version = "4.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
 dependencies = [
  "clap_builder",
  "clap_derive",
@@ -259,9 +316,9 @@ dependencies = [
 
 [[package]]
 name = "clap_builder"
-version = "4.6.6"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b48fea5a88e9ae728a2dcbedbfc0e730f7d60da42e1cb049a83c9fb8b789889"
+checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
 dependencies = [
  "anstream",
  "anstyle",
@@ -271,14 +328,14 @@ dependencies = [
 
 [[package]]
 name = "clap_derive"
-version = "4.6.4"
+version = "4.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d012d2b9d65aca7f18f4d9878a045bc17899bba951561ba5ec3c2ba1eed9a061"
+checksum = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7"
 dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -288,16 +345,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cobs"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "console"
+version = "0.16.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd750a4de70c5061be919fd94fc5a79d6edb134ca5c1b18e0826c8de9e4f72f3"
+dependencies = [
+ "encode_unicode",
+ "libc",
+ "unicode-width",
+ "windows-link 0.101.0",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
 dependencies = [
  "libc",
 ]
@@ -338,6 +434,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashu-base"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b6683aa09e806b01f80e106d54304e6e2cfa8d435761765ee6bedbf4f1c0d38"
+dependencies = [
+ "num-modular",
+]
+
+[[package]]
+name = "dashu-int"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64a0490b40a6a3f6427970035f17f76fd59c01d3cd9f9140809672863a0d64c8"
+dependencies = [
+ "cfg-if",
+ "dashu-base",
+ "num-modular",
+ "static_assertions",
+]
+
+[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -367,7 +484,7 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -392,6 +509,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "embedded-io"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef1a6892d9eef45c8fa6b9e0086428a2cca8491aca8f787c534a3d6d0bcb3ced"
+
+[[package]]
+name = "embedded-io"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
+
+[[package]]
+name = "encode_unicode"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34aa73646ffb006b8f5147f3dc182bd4bcb190227ce861fc4a4844bf8e3cb2c0"
+
+[[package]]
 name = "engineering-assurance"
 version = "0.7.1"
 source = "git+https://github.com/agent-ix/engineering-assurance?branch=main#48e3763fc47c89cfd3b45f6e7b8a47b03ab10ab9"
@@ -401,8 +536,8 @@ dependencies = [
 
 [[package]]
 name = "engineering-assurance"
-version = "0.8.2"
-source = "git+https://github.com/agent-ix/engineering-assurance.git?rev=34695afc3cb2e14dbe3619b6dc5d808041d7e6e6#34695afc3cb2e14dbe3619b6dc5d808041d7e6e6"
+version = "0.15.0"
+source = "git+https://github.com/agent-ix/engineering-assurance.git?tag=v0.15.0#d5310a23f253619137e2c96bcbbca072eef4993d"
 dependencies = [
  "rustix",
  "thiserror",
@@ -453,12 +588,13 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "filament-analyze"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-analyze?branch=main#e2a8d1b2b2ad4ff3ed80201dac1b6c91457e6d3d"
+version = "0.2.1"
+source = "git+https://github.com/agent-ix/filament-analyze?rev=7c6967388aef85dbe5af685a6634db014943958e#7c6967388aef85dbe5af685a6634db014943958e"
 dependencies = [
  "filament-analyze-method-contract",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?branch=main)",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?branch=main)",
  "ix-cli-kit",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "jsonschema 0.17.1",
  "libc",
  "serde",
@@ -469,36 +605,72 @@ dependencies = [
 [[package]]
 name = "filament-analyze-method-contract"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-analyze?branch=main#e2a8d1b2b2ad4ff3ed80201dac1b6c91457e6d3d"
+source = "git+https://github.com/agent-ix/filament-analyze?rev=7c6967388aef85dbe5af685a6634db014943958e#7c6967388aef85dbe5af685a6634db014943958e"
+
+[[package]]
+name = "filament-canonical"
+version = "0.3.3"
+source = "git+https://github.com/agent-ix/filament-canonical?tag=filament-canonical-v0.3.3#e30d9c2ae1f1168940bb25f731b8ee55bb1e896d"
+dependencies = [
+ "filament-canonical-derive",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-canonical-derive"
+version = "0.3.0"
+source = "git+https://github.com/agent-ix/filament-canonical?tag=filament-canonical-v0.3.3#e30d9c2ae1f1168940bb25f731b8ee55bb1e896d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "filament-checked"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-eval?branch=main#63d365201424de3964c5cead12eecf3879ecc22b"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
- "filament-walk",
+ "filament-exact 0.1.0",
+ "filament-semantic-value 0.1.0",
+ "filament-walk 0.1.0",
  "quire-canonical",
  "serde",
  "thiserror",
 ]
 
 [[package]]
-name = "filament-contract-model"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0#47e3459b48b44187829230ded3922ba2b21c8f57"
+name = "filament-checked"
+version = "0.1.7"
+source = "git+https://github.com/agent-ix/filament-eval?rev=0a10b546aaff34ccd8fb7290741692df0dba35fe#0a10b546aaff34ccd8fb7290741692df0dba35fe"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
- "filament-verification-contracts",
- "filament-walk",
- "ix-trace-rs",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-contract-model"
+version = "0.1.3"
+source = "git+https://github.com/agent-ix/filament-contract-ir?branch=main#ac524cd0665b32931998fb0d90b4e16ac70b36c3"
+dependencies = [
+ "filament-canonical",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-verification-contracts 0.2.1",
+ "filament-walk 0.1.2",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
  "num-traits",
- "quire-canonical",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -512,19 +684,19 @@ dependencies = [
 
 [[package]]
 name = "filament-contract-model"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-ir?branch=main#58fb1d86acc04bd2962e8ce34a032a42248f7a55"
+version = "0.1.3"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3#ac524cd0665b32931998fb0d90b4e16ac70b36c3"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
- "filament-verification-contracts",
- "filament-walk",
- "ix-trace-rs",
+ "filament-canonical",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-verification-contracts 0.2.1",
+ "filament-walk 0.1.2",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
  "num-traits",
- "quire-canonical",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -541,8 +713,21 @@ name = "filament-eval"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-eval?branch=main#63d365201424de3964c5cead12eecf3879ecc22b"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
+ "filament-exact 0.1.0",
+ "filament-semantic-value 0.1.0",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-eval"
+version = "0.1.7"
+source = "git+https://github.com/agent-ix/filament-eval?rev=0a10b546aaff34ccd8fb7290741692df0dba35fe#0a10b546aaff34ccd8fb7290741692df0dba35fe"
+dependencies = [
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "thiserror",
 ]
 
@@ -564,13 +749,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "filament-exact"
+version = "0.3.0"
+source = "git+https://github.com/agent-ix/filament-exact?rev=d4d9096c732b1e6c374c502eb9f53f9a98b148f6#d4d9096c732b1e6c374c502eb9f53f9a98b148f6"
+dependencies = [
+ "allocator-api2",
+ "arrayvec",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "once_cell",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "spin",
+ "thiserror",
+ "triomphe",
+ "trybox",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "filament-observation"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-observation?branch=main#7b1cd4f205f37f2cc4772de43f0eb3f71e98f116"
 dependencies = [
- "filament-exact",
- "fsl-foundation",
+ "filament-exact 0.1.0",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?branch=main)",
  "quire-canonical",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "filament-observation"
+version = "0.1.1"
+source = "git+https://github.com/agent-ix/filament-observation?rev=802cb0601eb36323111d00d49659f2c4a5529c99#802cb0601eb36323111d00d49659f2c4a5529c99"
+dependencies = [
+ "filament-canonical",
+ "filament-exact 0.3.0",
  "serde",
  "serde_json",
  "sha2",
@@ -583,24 +803,24 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "engineering-assurance 0.7.1",
- "filament-checked",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-eval",
- "filament-exact",
- "filament-observation",
- "filament-semantic-value",
- "filament-verification-contracts",
+ "filament-checked 0.1.0",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-eval 0.1.0",
+ "filament-exact 0.1.0",
+ "filament-observation 0.1.0",
+ "filament-semantic-value 0.1.0",
+ "filament-verification-contracts 0.1.0",
  "fsl-analyze",
  "fsl-command",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
- "fsl-foundation",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "jsonschema 0.17.1",
  "quoin-evidence",
  "serde",
@@ -614,9 +834,31 @@ name = "filament-semantic-value"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-semantic-value?branch=main#c943d9560f1c614ad6b8512bfe8b8f2963f8122d"
 dependencies = [
- "filament-exact",
+ "filament-exact 0.1.0",
  "quire-canonical",
  "thiserror",
+]
+
+[[package]]
+name = "filament-semantic-value"
+version = "0.1.6"
+source = "git+https://github.com/agent-ix/filament-semantic-value?rev=39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3#39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3"
+dependencies = [
+ "filament-canonical",
+ "filament-exact 0.3.0",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "thiserror",
+ "triomphe",
+ "trybox",
+]
+
+[[package]]
+name = "filament-specification-qualification"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/filament-specification?rev=ed8a7df32e6cf7ca6e42b5f819af103713eaae3c#ed8a7df32e6cf7ca6e42b5f819af103713eaae3c"
+dependencies = [
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
 ]
 
 [[package]]
@@ -637,9 +879,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "filament-verification-contracts"
+version = "0.2.1"
+source = "git+https://github.com/agent-ix/filament-verification-contracts?rev=ed348066f72daa4ab05582b7ee71fafa4c59fb77#ed348066f72daa4ab05582b7ee71fafa4c59fb77"
+dependencies = [
+ "filament-canonical",
+ "jsonschema 0.55.1",
+ "regress",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "time",
+ "typify",
+]
+
+[[package]]
 name = "filament-walk"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-walk?branch=main#ab0c37a0a88cf5bf4b45a32fc12a01992abea00d"
+
+[[package]]
+name = "filament-walk"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/filament-walk?rev=c8d7004ebeaa9344fb22b02cfce5d9224608931e#c8d7004ebeaa9344fb22b02cfce5d9224608931e"
 
 [[package]]
 name = "find-msvc-tools"
@@ -701,101 +965,185 @@ dependencies = [
 
 [[package]]
 name = "fsl-analyze"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+version = "0.2.4"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
  "base64 0.22.1",
- "filament-checked",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-exact",
- "filament-observation",
- "filament-semantic-value",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-eval 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-observation 0.1.1",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-cst",
+ "fsl-engine-plan",
  "fsl-eval",
- "fsl-foundation",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-hybrid-reference",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "num-bigint",
  "num-integer",
  "num-traits",
- "quire-canonical",
  "serde",
  "serde_json",
- "thiserror",
-]
-
-[[package]]
-name = "fsl-command"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
-dependencies = [
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-eval",
- "filament-exact",
- "filament-semantic-value",
- "fsl-analyze",
- "fsl-cst",
- "fsl-eval",
- "fsl-forms",
- "fsl-foundation",
- "fsl-inspect",
- "fsl-package",
- "fsl-replay",
- "fsl-route",
- "fsl-semantics",
- "ix-trace-rs",
- "quire-canonical",
- "serde",
- "serde_json",
+ "sha2",
+ "smallvec",
  "thiserror",
  "tl-mltl",
  "tl-syntax",
 ]
 
 [[package]]
+name = "fsl-command"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-eval 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-analyze",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-export",
+ "fsl-forms",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-inspect",
+ "fsl-model-intake",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-route",
+ "fsl-semantics",
+ "fsl-source",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "libproc",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-cst"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-exact",
- "fsl-foundation",
- "ix-trace-rs",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "logos",
  "serde_json",
 ]
 
 [[package]]
+name = "fsl-engine-plan"
+version = "0.2.4"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "fsl-eval",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-eval"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-checked",
- "filament-eval",
- "filament-exact",
- "filament-semantic-value",
- "fsl-foundation",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-eval 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-observation 0.1.1",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-eval-kernel",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-package",
  "fsl-semantics",
- "ix-trace-rs",
- "quire-canonical",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "fsl-eval-kernel"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
  "thiserror",
 ]
 
 [[package]]
+name = "fsl-export"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-analyze",
+ "fsl-eval",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-package",
+ "fsl-replay",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "libproc",
+ "nix",
+ "olean-export",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-forms"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
- "filament-walk",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
  "fsl-cst",
- "fsl-foundation",
- "ix-trace-rs",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
 ]
 
 [[package]]
@@ -803,10 +1151,10 @@ name = "fsl-foundation"
 version = "0.1.0"
 source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
 dependencies = [
- "filament-exact",
- "filament-semantic-value",
+ "filament-exact 0.1.0",
+ "filament-semantic-value 0.1.0",
  "hashbrown 0.17.1",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "quire-canonical",
  "serde",
  "serde_json",
@@ -814,37 +1162,91 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-foundation"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-canonical",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "hashbrown 0.17.1",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-hybrid-reference"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-replay",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde_json",
+]
+
+[[package]]
 name = "fsl-inspect"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-exact",
- "filament-semantic-value",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
  "fsl-analyze",
  "fsl-eval",
- "fsl-foundation",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-package",
  "fsl-replay",
  "fsl-semantics",
- "quire-canonical",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "fsl-package"
+name = "fsl-model-intake"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-checked",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-exact",
- "filament-semantic-value",
- "fsl-foundation",
+ "agent-ix-extraction-frontend",
+ "agent-ix-semantic-ir",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "fsl-forms",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-semantics",
- "ix-trace-rs",
- "quire-canonical",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-package"
+version = "0.2.4"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-semantics",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
  "thiserror",
@@ -852,68 +1254,105 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay"
-version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+version = "0.2.4"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
  "base64 0.22.1",
- "filament-checked",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-eval",
- "filament-exact",
- "filament-semantic-value",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-eval 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-observation 0.1.1",
+ "filament-semantic-value 0.1.6",
+ "filament-specification-qualification",
+ "filament-walk 0.1.2",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
- "fsl-foundation",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-package",
  "fsl-route",
  "fsl-semantics",
- "ix-trace-rs",
+ "fsl-source",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "jsonschema 0.17.1",
  "num-bigint",
  "num-integer",
- "quire-canonical",
+ "num-traits",
+ "quire-rs",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2",
  "thiserror",
 ]
 
 [[package]]
 name = "fsl-route"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "filament-checked",
- "filament-exact",
- "filament-semantic-value",
- "fsl-foundation",
+ "filament-checked 0.1.7",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
  "fsl-semantics",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "thiserror",
 ]
 
 [[package]]
 name = "fsl-semantics"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-spec-language?branch=main#08f91adfcf6af098be51cf47094534fff3b26889"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
 dependencies = [
- "agent-ix-extraction-frontend",
- "agent-ix-semantic-ir",
- "filament-checked",
- "filament-contract-model 0.1.0 (git+https://github.com/agent-ix/filament-contract-ir?tag=v0.1.0)",
- "filament-exact",
- "filament-semantic-value",
- "filament-walk",
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "filament-walk 0.1.2",
  "fsl-forms",
- "fsl-foundation",
- "ix-trace-rs",
- "quire-canonical",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "fsl-semantics-value",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "serde",
  "serde_json",
- "tempfile",
+ "serde_path_to_error",
  "thiserror",
  "unicode-ident",
  "unicode-normalization",
+]
+
+[[package]]
+name = "fsl-semantics-value"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "filament-canonical",
+ "filament-checked 0.1.7",
+ "filament-contract-model 0.1.3 (git+https://github.com/agent-ix/filament-contract-ir?rev=ac524cd0665b32931998fb0d90b4e16ac70b36c3)",
+ "filament-exact 0.3.0",
+ "filament-semantic-value 0.1.6",
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-source"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1#b521f72b59c78c01d3df7762bb5574074734cfc1"
+dependencies = [
+ "fsl-foundation 0.1.0 (git+https://github.com/agent-ix/filament-spec-language?rev=b521f72b59c78c01d3df7762bb5574074734cfc1)",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
+ "quire-rs",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -951,7 +1390,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link",
+ "windows-link 0.2.1",
  "windows-result",
 ]
 
@@ -1002,6 +1441,12 @@ dependencies = [
  "libc",
  "r-efi 6.0.0",
 ]
+
+[[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "globset"
@@ -1186,6 +1631,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "indicatif"
+version = "0.18.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9433806cd6b4ec1aba79c021c7e4c58fb4c3b9977c085062e611ac929998fb0c"
+dependencies = [
+ "console",
+ "portable-atomic",
+ "unicode-width",
+ "unit-prefix",
+ "web-time",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1197,7 +1655,16 @@ version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ffd3254cf2b0fc53e38414bdba99719f3e269db8a6519731b68a3a90040c41b"
 dependencies = [
- "nom",
+ "nom 8.0.0",
+]
+
+[[package]]
+name = "itertools"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
+dependencies = [
+ "either",
 ]
 
 [[package]]
@@ -1215,6 +1682,16 @@ dependencies = [
  "serde_json",
  "thiserror",
 ]
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.0"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.1#2ce4ebf47f726b9d76388220545cd0abda8a5cfb"
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.2"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2#e29cc07f70394ff018884d12406c1e150bded5f4"
 
 [[package]]
 name = "ix-trace-rs"
@@ -1250,7 +1727,7 @@ dependencies = [
  "memchr",
  "num-cmp",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "regex",
  "serde",
@@ -1374,9 +1851,30 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 
 [[package]]
 name = "libc"
-version = "0.2.189"
+version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
+checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libloading"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+dependencies = [
+ "cfg-if",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "libproc"
+version = "0.14.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a54ad7278b8bc5301d5ffd2a94251c004feb971feba96c971ea4063645990757"
+dependencies = [
+ "bindgen",
+ "errno",
+ "libc",
+]
 
 [[package]]
 name = "libyaml-rs"
@@ -1401,6 +1899,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -1472,10 +1979,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "micromap"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
+
+[[package]]
+name = "minimal-lexical"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "nix"
+version = "0.31.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
+name = "nom"
+version = "7.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+dependencies = [
+ "memchr",
+ "minimal-lexical",
+]
 
 [[package]]
 name = "nom"
@@ -1560,6 +2104,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-modular"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd8e500409e6cd603b03e477c26a6caecdc27ac58979a53e881c75eafc079f44"
+
+[[package]]
 name = "num-rational"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1586,6 +2136,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "olean-export"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fec2ff872a43e2bba5d7fd357b11dfaf5ea7269fd11356d6cec206419f38c8c5"
+dependencies = [
+ "blake3",
+ "clap",
+ "dashu-int",
+ "hashbrown 0.17.1",
+ "indicatif",
+ "itoa",
+ "libc",
+ "memmap2",
+ "parking_lot 0.13.0",
+ "postcard",
+ "rayon",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1621,8 +2195,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -1633,9 +2217,21 @@ checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
 dependencies = [
  "cfg-if",
  "libc",
- "redox_syscall",
+ "redox_syscall 0.5.18",
  "smallvec",
- "windows-link",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
+ "smallvec",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1649,6 +2245,24 @@ name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+
+[[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "postcard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431b3dcfdf6d1985c87d11f267a171c0dec0a8cd544c6727b747d36365f1fca"
+dependencies = [
+ "cobs",
+ "embedded-io 0.4.0",
+ "embedded-io 0.6.1",
+ "serde",
+]
 
 [[package]]
 name = "potential_utf"
@@ -1704,20 +2318,22 @@ source = "git+https://github.com/agent-ix/quire-canonical?branch=main#7d2f8389d0
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "quire-rs"
-version = "0.53.0"
-source = "git+https://github.com/agent-ix/quire-rs?rev=71a1f970bebc8d7267424dda26cf4c665bcc5ae5#71a1f970bebc8d7267424dda26cf4c665bcc5ae5"
+version = "0.64.1"
+source = "git+https://github.com/agent-ix/quire-rs?rev=1ee3800e7c5fab09aa6de2c0a54d645bf7478099#1ee3800e7c5fab09aa6de2c0a54d645bf7478099"
 dependencies = [
  "agent-ix-semantic-schema",
  "globset",
  "ignore",
  "indexmap",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "jsonschema 0.56.0",
  "loom",
+ "num-bigint",
  "rayon",
  "regex",
  "serde",
@@ -1729,11 +2345,12 @@ dependencies = [
 
 [[package]]
 name = "quoin-evidence"
-version = "0.31.0"
-source = "git+https://github.com/agent-ix/quoin?branch=main#acbb7ba32c98fbce82419909dbf80e5cf46cd5f1"
+version = "0.40.4"
+source = "git+https://github.com/agent-ix/quoin?branch=main#e461b59d6552303f1945ed163834f3b0b128f926"
 dependencies = [
+ "base64 0.22.1",
  "filament-analyze",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "quoin-quire-types",
  "quoin-store",
  "quoin-yaml",
@@ -1746,8 +2363,8 @@ dependencies = [
 
 [[package]]
 name = "quoin-quire-types"
-version = "0.31.0"
-source = "git+https://github.com/agent-ix/quoin?branch=main#acbb7ba32c98fbce82419909dbf80e5cf46cd5f1"
+version = "0.40.4"
+source = "git+https://github.com/agent-ix/quoin?branch=main#e461b59d6552303f1945ed163834f3b0b128f926"
 dependencies = [
  "serde",
  "serde_json",
@@ -1755,20 +2372,24 @@ dependencies = [
 
 [[package]]
 name = "quoin-store"
-version = "0.31.0"
-source = "git+https://github.com/agent-ix/quoin?branch=main#acbb7ba32c98fbce82419909dbf80e5cf46cd5f1"
+version = "0.40.4"
+source = "git+https://github.com/agent-ix/quoin?branch=main#e461b59d6552303f1945ed163834f3b0b128f926"
 dependencies = [
- "engineering-assurance 0.8.2",
+ "engineering-assurance 0.15.0",
+ "filament-canonical",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "libc",
- "quire-canonical",
+ "serde",
+ "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
 ]
 
 [[package]]
 name = "quoin-yaml"
-version = "0.31.0"
-source = "git+https://github.com/agent-ix/quoin?branch=main#acbb7ba32c98fbce82419909dbf80e5cf46cd5f1"
+version = "0.40.4"
+source = "git+https://github.com/agent-ix/quoin?branch=main#e461b59d6552303f1945ed163834f3b0b128f926"
 dependencies = [
  "saphyr",
  "saphyr-parser",
@@ -1827,6 +2448,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redox_syscall"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+dependencies = [
+ "bitflags",
+]
+
+[[package]]
 name = "ref-cast"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1843,7 +2473,7 @@ checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1858,7 +2488,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "itoa",
  "micromap",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "serde_json",
 ]
@@ -1875,7 +2505,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "itoa",
  "micromap",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "serde_json",
 ]
@@ -1920,10 +2550,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustix"
-version = "1.1.5"
+name = "rustc-hash"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+
+[[package]]
+name = "rustix"
+version = "1.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags",
  "errno",
@@ -2054,7 +2690,7 @@ checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2121,7 +2757,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 
@@ -2133,6 +2769,12 @@ checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
 ]
+
+[[package]]
+name = "shlex"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
 
 [[package]]
 name = "shlex"
@@ -2178,6 +2820,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "static_assertions"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2217,9 +2865,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.6"
+version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8593e8e72159ed2257d083c7a454a85cbf854f37a0966d8d483aff8c8a3ebcee"
+checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2234,7 +2882,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2267,7 +2915,7 @@ checksum = "bc04cd3e1236dd4a98afca4569f2deb3f120e5422a4023be2cb683f8486292af"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2327,8 +2975,8 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tl-mltl"
-version = "0.4.0"
-source = "git+https://github.com/agent-ix/tl-mltl?branch=main#2f3141523bd90e6fee5ba2ec87a3308311dae11c"
+version = "0.4.1"
+source = "git+https://github.com/agent-ix/tl-mltl?rev=06cda7776a3566ae90e223c3bc286c254618d39a#06cda7776a3566ae90e223c3bc286c254618d39a"
 dependencies = [
  "serde",
  "serde_json",
@@ -2339,7 +2987,7 @@ dependencies = [
 [[package]]
 name = "tl-syntax"
 version = "0.4.0"
-source = "git+https://github.com/agent-ix/tl-syntax.git?rev=9607722f24ac1978b5e0e0ceeb0cb2a828e10177#9607722f24ac1978b5e0e0ceeb0cb2a828e10177"
+source = "git+https://github.com/agent-ix/tl-syntax.git?rev=9f7b1c868df605cb6e885291db95a948cd08829c#9f7b1c868df605cb6e885291db95a948cd08829c"
 dependencies = [
  "serde",
  "serde_json",
@@ -2400,6 +3048,12 @@ name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d15f4f5898bcfc5d8a8e45ed30b2f108d710c1a2e5489dbf80e078f707181bc"
+
+[[package]]
+name = "trybox"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff79c0d8cb778aeae16f06b64e7f7844c6fe653e61a912563e56276729ba1af0"
 
 [[package]]
 name = "typenum"
@@ -2474,6 +3128,18 @@ checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
 dependencies = [
  "tinyvec",
 ]
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unit-prefix"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "81e544489bf3d8ef66c953931f56617f423cd4b5494be343d9b9d3dda037b9a3"
 
 [[package]]
 name = "url"
@@ -2596,7 +3262,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
  "wasm-bindgen-shared",
 ]
 
@@ -2607,6 +3273,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81941cd78d0c92026c33e5e01312845a4cb1e9af3407f9134b100dd03144103e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-time"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2647,12 +3323,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2661,7 +3343,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2675,6 +3357,12 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xxhash-rust"
+version = "0.8.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yaml_serde"
@@ -2708,7 +3396,7 @@ checksum = "33811428bee40dbceb6d545e95754741d17a6aef9a4849f0fd62e2ba4f412a78"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
  "synstructure",
 ]
 
@@ -2749,7 +3437,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
  "synstructure",
 ]
 
@@ -2783,7 +3471,7 @@ checksum = "34df6fc39dbd26ddc9c10e6a2984476e13acce22e64e4487636ef494369225da"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.6",
+ "syn 3.0.10",
 ]
 
 [[package]]

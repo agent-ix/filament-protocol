@@ -12,27 +12,27 @@ publish = false
 # `checked_handoff` (FSL FR-517), which publishes `Selection` (the admission
 # compares an admitted package with it) and the in-process handoff writer the
 # tests call.
-fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 # The bytes-only identity and equality files (FSL FR-531, FR-533).
-fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 # The checked-package evaluation entries (FSL FR-390, FR-520, FR-531, FR-533).
-fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 # The channel overflow, loss selector and outstanding vocabulary (FSL FR-308,
 # FR-218) the declarations retain, and the wire graph that keys protocol nodes in tests.
-fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 # The capability-backend registry and candidate sets (FSL FR-075, FR-290), the
 # truth and settlement-basis vocabulary and the separating-witness record.
-fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 # The protocol analysis engine and its `analyze` item adapters (FSL ADR-036).
-fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "main" }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "main" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "main" }
 # Contract IR's checked-package reader (FR-043); the one reader of the format.
 # The tag follows FSL main's own pin so the types unify.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", tag = "v0.1.0" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ac524cd0665b32931998fb0d90b4e16ac70b36c3" }
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main" }
 # Owner of the scenario record Quoin's intake takes (FR-206): `ScenarioEvidence`
 # and `write_scenario_evidence`. Default features only; `schema` stays off.
@@ -51,8 +51,8 @@ filament-observation = { git = "https://github.com/agent-ix/filament-observation
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 # FSL's public front end, which a realizability subject is built from in tests
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).
-fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
-fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", branch = "main" }
+fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
+fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "b521f72b59c78c01d3df7762bb5574074734cfc1" }
 filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "main" }
 # The counterexample wire spells a state key as unpadded URL-safe base64 (FSpec
 # FR-433); the replay tests spell the keys FSL's own system computes.
