@@ -10,9 +10,9 @@
 //! execution, truth and settlement-basis axes. Nothing is stored or read back
 //! here: the value is handed to Quoin's `write_scenario_evidence`.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
 use quoin_evidence::scenario::{
     BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
     ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,

@@ -27,6 +27,7 @@ fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = 
 # The protocol analysis engine and its `analyze` item adapters (FSL ADR-036).
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
 filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
@@ -53,7 +54,6 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main"
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).
 fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
 # The counterexample wire spells a state key as unpadded URL-safe base64 (FSpec
 # FR-433); the replay tests spell the keys FSL's own system computes.
 base64 = "0.22"

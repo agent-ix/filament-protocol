@@ -116,6 +116,7 @@ where
             request,
             certificate,
             replay,
+            ..
         } = (self.supply)(binding);
         let limits = request.limits;
         // FSL's requires-bound refusal is a public typed value (FSL FR-336):

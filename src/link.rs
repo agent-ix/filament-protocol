@@ -28,6 +28,8 @@
 //! ```
 
 use crate::declarations::Declarations;
+use filament_checked::model::protocol::CausalEdge;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedProtocolActivationRow, CheckedSemanticNodeV2,
     CheckedSourceMapEntry, CheckedTerm, LiteralKind, TemporalBinding,
@@ -35,9 +37,8 @@ use filament_contract_model::{
 use fsl_package::checked_views::temporal_subject;
 use fsl_package::protocol_view::{
     causal_relation, control_operation, delivery, locus, protocol_view, temporal_binding,
-    CausalEdge, ControlOperation, ProtocolView, Scheduling, ViewRefusal,
+    ControlOperation, ProtocolView, Scheduling, ViewRefusal,
 };
-use fsl_semantics::check::TemporalProfile;
 
 /// A consumer-owned refusal produced while linking an admitted protocol.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,7 +106,7 @@ pub(crate) fn node<'a>(
 ) -> Option<&'a CheckedSemanticNodeV2> {
     package
         .graph()
-        .nodes
+        .nodes()
         .iter()
         .find(|node| &node.node_id == id)
 }
@@ -119,7 +120,9 @@ pub(crate) fn argument<'a>(
         return None;
     };
     arguments.iter().find_map(|argument| match argument {
-        CheckedTerm::Binding { name: bound, value } if &**bound == name => Some(value.as_ref()),
+        CheckedTerm::Binding {
+            name: bound, value, ..
+        } if &**bound == name => Some(value.as_ref()),
         _ => None,
     })
 }
@@ -132,7 +135,7 @@ pub(crate) fn reference(term: &CheckedTerm) -> Option<&CheckedNodeId> {
 }
 
 fn integer(term: &CheckedTerm) -> Option<u64> {
-    let CheckedTerm::Aggregate { members } = term else {
+    let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
     let [CheckedTerm::Literal {

@@ -19,7 +19,7 @@ use filament_contract_model::{
     CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
     NativeJoinBudget,
 };
-use fsl_command::checked_handoff::{Selection, SelectionReadError, SelectionRefusal};
+use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};
 
 /// The bytes of the four handoff files [`admit`] reads.
@@ -139,7 +139,7 @@ pub fn admit(
             return Err(Refusal::CatalogUnavailable(error))
         }
     };
-    Selection::read(files.selection)
+    CheckedHandoffSelection::read(files.selection)
         .map_err(Refusal::SelectionFile)?
         .check(&package)
         .map_err(Refusal::Selection)?;

@@ -23,14 +23,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use filament_checked::model::protocol::CheckedOutstanding;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Integer, NodeKey};
+use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_package::protocol_view::Delivery;
 use fsl_package::{
     OccurrenceKeyError, ProtocolOccurrenceSchema, RoleLifetime, RoleReplication,
     WorkflowInstanceIdentity,
 };
-use fsl_semantics::check::{ChannelOverflow, CheckedOutstanding, LossSelector};
 
 use crate::declarations::{
     Capacity, ChannelDeclaration, Declarations, JoinPolicy, Ordering, RoleDeclaration,

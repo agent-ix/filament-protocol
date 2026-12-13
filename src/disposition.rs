@@ -13,16 +13,17 @@
 //! The premises are generic: the dispatcher of FR-005, FR-029 and FR-030 owns
 //! the premise record and supplies it; this module retains it byte for byte.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSourceMapEntry};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::DispositionKind;
 use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
 use fsl_eval::simulation::RequiresBound;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Stopped;
 use fsl_foundation::BackendId;
 use fsl_replay::{SettlementBasis, TerminalRecord, TerminalValue, Truth};
-use fsl_semantics::check::Capability;
 
 use crate::closure::AssessmentExecution;
 use crate::declarations::LoopDeclaration;

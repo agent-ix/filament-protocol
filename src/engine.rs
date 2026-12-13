@@ -11,13 +11,14 @@
 //! by FSL's `finite-replay` item through FSL's `analyze` entry; this module
 //! replays no step.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
-    analyze, analyze_items, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, Disposed,
-    DispositionKind, Engines, Settlement,
+    analyze, analyze_items, AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest,
+    Disposed, DispositionKind, Engines,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
@@ -25,18 +26,15 @@ use fsl_analyze::protocol_analysis::{
     RealizabilityRequest,
 };
 use fsl_foundation::RequestIndex;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::CheckedPackage;
-use fsl_replay::protocol_analysis::{
-    AnalysisOutcome, ProtocolAnalysisSettlement, RealizabilityCounterexample,
-};
-use fsl_replay::spine::ProtocolAnalysisRecord;
+use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
+use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
     InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TerminalValue,
     Truth,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
-use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::Capability;
 
 use crate::dispatch::{replay_settlement, BackendResult, Binding, ProtocolClaimKind};
 use crate::disposition::{FailureCause, FslBoundary, FslReport, UnsupportedCause};
@@ -262,7 +260,7 @@ fn settled_failure(value: &TerminalValue, code: Option<CatalogCode>) -> FailureC
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
 fn without_result<R>(record: &AnalyzeRecord) -> FslReport<R> {
     match &record.settlement {
-        Settlement::Disposed(Disposed {
+        AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
             diagnostic,
             ..
@@ -276,7 +274,7 @@ fn without_result<R>(record: &AnalyzeRecord) -> FslReport<R> {
         },
         // The request is refused for what the caller stated (an absent key
         // member, FR-572), not a failure of the engine.
-        Settlement::Disposed(Disposed {
+        AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::InvalidRequest,
             diagnostic: Some(found),
             ..
@@ -284,13 +282,13 @@ fn without_result<R>(record: &AnalyzeRecord) -> FslReport<R> {
         // A `Disposed` record holds no domain, so a requires-bound outcome
         // cannot be rebuilt from it: it is reported as FSL's own diagnostic
         // on a failure, never as a result.
-        Settlement::Disposed(Disposed {
+        AnalysisSettlement::Disposed(Disposed {
             kind, diagnostic, ..
         }) => FslReport::Failed(disposed_failure(
             *kind,
             diagnostic.as_ref().map(|found| found.code),
         )),
-        Settlement::Terminal(terminal) => {
+        AnalysisSettlement::Terminal(terminal) => {
             let code = terminal.diagnostic();
             match terminal.value() {
                 TerminalValue::Declined { .. } => code.map_or_else(

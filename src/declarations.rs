@@ -11,17 +11,18 @@
 //! stays a reference to its function node, and a loop's invariant and variant
 //! stay references to their checked nodes.
 
+use filament_checked::model::protocol::CheckedOutstanding;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm, LiteralKind};
 use filament_exact::NodeKey;
+use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_package::protocol_view::{
     await_anchor, channel_endpoints, choice_visibility, control_operation, delivery,
     queue_capacity, ControlOperation, Delivery, ProtocolView, QueueCapacity,
 };
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{
     protocol_occurrence_schemas_from_read, ProtocolOccurrenceSchema, RoleReplication,
 };
-use fsl_semantics::check::wire_id::WireGraph;
-use fsl_semantics::check::{ChannelOverflow, CheckedOutstanding, LossSelector};
 
 use crate::link::{argument, node, reference, LinkRefusal};
 
@@ -416,14 +417,14 @@ fn member_of_node<'p>(
 
 fn members(term: &CheckedTerm) -> Option<&[CheckedTerm]> {
     match term {
-        CheckedTerm::Aggregate { members } => Some(members),
+        CheckedTerm::Aggregate { members, .. } => Some(members),
         _ => None,
     }
 }
 
 fn named<'t>(members: &'t [CheckedTerm], wanted: &str) -> Option<&'t CheckedTerm> {
     members.iter().find_map(|term| match term {
-        CheckedTerm::Binding { name, value } if &**name == wanted => Some(value.as_ref()),
+        CheckedTerm::Binding { name, value, .. } if &**name == wanted => Some(value.as_ref()),
         _ => None,
     })
 }

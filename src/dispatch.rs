@@ -18,6 +18,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::BackendId;
@@ -28,7 +29,6 @@ use fsl_replay::{
     TerminalValue, Truth, TruthAxis,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, RegistrationRefusal, Registry};
-use fsl_semantics::check::Capability;
 
 use crate::assume_guarantee::AssumeGuaranteeRequest;
 use crate::composition::{decide, CompositionOutcome, Premise};
