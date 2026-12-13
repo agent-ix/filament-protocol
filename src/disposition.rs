@@ -18,11 +18,11 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSourceMapE
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::DispositionKind;
-use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
 use fsl_eval::simulation::RequiresBound;
+use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
+use fsl_foundation::BackendId;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Stopped;
-use fsl_foundation::BackendId;
 use fsl_replay::{SettlementBasis, TerminalRecord, TerminalValue, Truth};
 
 use crate::closure::AssessmentExecution;
@@ -224,7 +224,7 @@ pub struct UnboundCapacityDisposition<P> {
 }
 
 /// A typed non-success disposition. It has no success variant.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Disposition<P> {
     /// FSL reported an `Unsupported` cause, or no engine serves the request.
     Unsupported(UnsupportedDisposition<P>),
@@ -240,7 +240,7 @@ pub enum Disposition<P> {
 
 /// A refusal the backend returned, carried by its catalog code. It holds no
 /// truth `satisfied` or `violated`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefusedDisposition<P> {
     /// The backend's code, in its own vocabulary.
     pub code: CatalogCode,
@@ -254,7 +254,7 @@ pub struct RefusedDisposition<P> {
 
 /// Why a selected backend failed for one claim, in FSL's own vocabulary where
 /// FSL publishes one. No failure is reported without a cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum FailureCause {
     /// The backend reported this diagnostic code.
     Diagnostic(CatalogCode),
@@ -292,7 +292,7 @@ pub enum FailureCause {
 }
 
 /// A selected backend's failure for one claim, with its cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct FailedDisposition<P> {
     /// Why the backend failed.
     pub cause: FailureCause,
@@ -414,7 +414,7 @@ pub fn settle_claim<C, R, P>(
                 premises,
             })),
             None => ClaimSettlement::Disposition(Disposition::Failed(FailedDisposition {
-                cause: FailureCause::SettledWithoutDiagnostic(Box::new(record.value().clone())),
+                cause: FailureCause::SettledWithoutDiagnostic(Box::new((*record).into_value())),
                 premises,
             })),
         },

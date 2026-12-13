@@ -20,13 +20,13 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::manifest::descriptor;
-use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
+use fsl_analyze::model_check::{ModelCheckRefusal, check_protocol};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    settle_protocol_check, InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord,
-    SettlementBasis, TerminalValue, Truth,
+    InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord, SettlementBasis, TerminalValue,
+    Truth, settle_protocol_check,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
 
@@ -34,7 +34,7 @@ use crate::dispatch::{BackendResult, Binding};
 use crate::disposition::{FailureCause, FslBoundary, FslReport};
 
 /// FSL's settled record of one protocol check, unchanged.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ConformanceResult {
     record: ModelCheckRecord<ProtocolTransition>,
 }

@@ -45,8 +45,8 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::protocol_step_view;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::StepKind;
-use fsl_package::wire_id::WireGraph;
 use fsl_package::RoleReplication;
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
 use fsl_replay::{
     ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, SettlementBasis,
@@ -401,7 +401,7 @@ pub struct StrongerAssumption {
 }
 
 /// The decided refinement: every finding, bound to its request (FR-030).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Refinement {
     /// The request, unchanged.
     pub request: RefinementRequest,
@@ -533,7 +533,7 @@ impl Refinement {
 // One outcome per requested claim, held briefly; boxing would only hide the
 // decision the caller matches on.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum RefinementOutcome {
     /// The procedure decided the claim.
     Decided(Refinement),

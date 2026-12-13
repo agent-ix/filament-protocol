@@ -17,17 +17,17 @@ use filament_exact::Cancel;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
-    analyze, analyze_items, AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest,
-    Disposed, DispositionKind, Engines,
+    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, Disposed, DispositionKind,
+    Engines, analyze, analyze_items,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
-    projection_item, realizability_item, ProjectionRequest, ProtocolAnalysisArtifact,
-    RealizabilityRequest,
+    ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityRequest, projection_item,
+    realizability_item,
 };
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
 use fsl_package::CheckedPackage;
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
@@ -36,7 +36,7 @@ use fsl_replay::{
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
 
-use crate::dispatch::{replay_settlement, BackendResult, Binding, ProtocolClaimKind};
+use crate::dispatch::{BackendResult, Binding, ProtocolClaimKind, replay_settlement};
 use crate::disposition::{FailureCause, FslBoundary, FslReport, UnsupportedCause};
 
 /// The request the caller states for one claim, in the engine's own request
@@ -250,16 +250,16 @@ fn disposed_failure(kind: DispositionKind, code: Option<CatalogCode>) -> Failure
 
 /// The cause of a failure FSL settled with `value`: its diagnostic code when it
 /// wrote one, otherwise the settled value itself.
-fn settled_failure(value: &TerminalValue, code: Option<CatalogCode>) -> FailureCause {
+fn settled_failure(value: TerminalValue, code: Option<CatalogCode>) -> FailureCause {
     code.map_or_else(
-        || FailureCause::SettledWithoutDiagnostic(Box::new(value.clone())),
+        || FailureCause::SettledWithoutDiagnostic(Box::new(value)),
         FailureCause::Diagnostic,
     )
 }
 
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
-fn without_result<R>(record: &AnalyzeRecord) -> FslReport<R> {
-    match &record.settlement {
+fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
+    match record.settlement {
         AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
             diagnostic,
@@ -285,17 +285,18 @@ fn without_result<R>(record: &AnalyzeRecord) -> FslReport<R> {
         AnalysisSettlement::Disposed(Disposed {
             kind, diagnostic, ..
         }) => FslReport::Failed(disposed_failure(
-            *kind,
+            kind,
             diagnostic.as_ref().map(|found| found.code),
         )),
         AnalysisSettlement::Terminal(terminal) => {
             let code = terminal.diagnostic();
-            match terminal.value() {
-                TerminalValue::Declined { .. } => code.map_or_else(
-                    || FslReport::Failed(settled_failure(terminal.value(), None)),
+            if matches!(terminal.value(), TerminalValue::Declined { .. }) {
+                code.map_or_else(
+                    || FslReport::Failed(settled_failure(terminal.into_value(), None)),
                     FslReport::Refusal,
-                ),
-                value => FslReport::Failed(settled_failure(value, code)),
+                )
+            } else {
+                FslReport::Failed(settled_failure(terminal.into_value(), code))
             }
         }
     }
@@ -356,13 +357,13 @@ impl<S> FslEngine<'_, S> {
                 return FslReport::Failed(match failure.into_refused() {
                     Ok(refusal) => FailureCause::AnalyzeRefused(refusal.to_string()),
                     Err(stopped) => FailureCause::AnalyzeStopped(stopped),
-                })
+                });
             }
         };
         let Some(record) = outcome.records.into_iter().next() else {
             return FslReport::Failed(FailureCause::NoRecord);
         };
-        match record.value().clone() {
+        match record.value() {
             TerminalValue::Proved { .. } | TerminalValue::Refuted => {
                 FslReport::Result(EngineResult {
                     body: Body::Replay(Box::new(record)),
@@ -378,7 +379,10 @@ impl<S> FslEngine<'_, S> {
                 ),
                 construct: None,
             },
-            value => FslReport::Failed(settled_failure(&value, record.diagnostic())),
+            _ => {
+                let code = record.diagnostic();
+                FslReport::Failed(settled_failure(record.into_value(), code))
+            }
         }
     }
 }
@@ -408,7 +412,7 @@ where
             return FslReport::Failed(FailureCause::NoRecord);
         };
         if record.protocol_analysis.is_none() {
-            return without_result(&record);
+            return without_result(record);
         }
         EngineResult::of(record).map_or_else(FslReport::Failed, FslReport::Result)
     }
@@ -425,25 +429,32 @@ mod tests {
     #[test]
     fn a_disposition_with_no_diagnostic_fails_with_the_disposition_as_its_cause() {
         assert_eq!(
-            disposed_failure(DispositionKind::RequiresBound, None),
-            FailureCause::DisposedWithoutDiagnostic(DispositionKind::RequiresBound)
+            matches!(
+                disposed_failure(DispositionKind::RequiresBound, None),
+                FailureCause::DisposedWithoutDiagnostic(DispositionKind::RequiresBound)
+            ),
+            true
         );
         assert_eq!(
-            disposed_failure(DispositionKind::RequiresBound, Some(CODE)),
-            FailureCause::Diagnostic(CODE)
+            matches!(
+                disposed_failure(DispositionKind::RequiresBound, Some(CODE)),
+                FailureCause::Diagnostic(code) if code == CODE
+            ),
+            true
         );
     }
 
     #[trace("TC-164", "FR-150-AC-20")]
     #[test]
     fn a_refuted_record_with_no_diagnostic_fails_with_the_settled_value_as_its_cause() {
-        assert_eq!(
-            settled_failure(&TerminalValue::Refuted, None),
-            FailureCause::SettledWithoutDiagnostic(Box::new(TerminalValue::Refuted))
-        );
-        assert_eq!(
-            settled_failure(&TerminalValue::Refuted, Some(CODE)),
-            FailureCause::Diagnostic(CODE)
-        );
+        assert!(matches!(
+            settled_failure(TerminalValue::Refuted, None),
+            FailureCause::SettledWithoutDiagnostic(value)
+                if matches!(*value, TerminalValue::Refuted)
+        ));
+        assert!(matches!(
+            settled_failure(TerminalValue::Refuted, Some(CODE)),
+            FailureCause::Diagnostic(code) if code == CODE
+        ));
     }
 }
