@@ -8,17 +8,18 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::closure::AssessmentExecution;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, UnsupportedCause, Warning};
-use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
-use support::standin::{always, id, request, serve, Boundary, Sentinel};
+use support::standin::{Boundary, Sentinel, always, id, request, serve};
 
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
 const REALIZABILITY: ProtocolClaimKind = ProtocolClaimKind::Realizability;
@@ -85,6 +86,12 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         );
         assert_eq!(outcome.truth(), Truth::Unavailable);
         let disposition = unsupported(outcome);
@@ -145,6 +152,12 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             &mut boundary,
             declarations,
             &request(&dynamic, kind, &["Head"]),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         ));
         assert_eq!(
             plain.warnings,
@@ -155,7 +168,17 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
         );
         let mut named = request(&dynamic, kind, &["Head"]);
         named.backend = Some(id("refiner"));
-        let named = unsupported(dispatch(&mut boundary, declarations, &named));
+        let named = unsupported(dispatch(
+            &mut boundary,
+            declarations,
+            &named,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        ));
         assert_eq!(
             named.warnings,
             [Warning::UnservedCapability {
@@ -186,6 +209,12 @@ fn a_backend_serving_only_refinement_is_sent_neither_claim() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         ));
     }
     assert_eq!(calls.len(), 0);
@@ -201,9 +230,19 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
         request(&dynamic, PROJECTION, &["Head"]),
         request(&dynamic, REALIZABILITY, &["Head"]),
     ];
-    let before = requests
-        .clone()
-        .map(|r| dispatch(&mut boundary, declarations, &r));
+    let before = requests.clone().map(|r| {
+        dispatch(
+            &mut boundary,
+            declarations,
+            &r,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        )
+    });
     let result = Sentinel::new("projected", Truth::Satisfied, SettlementBasis::ClosedScope);
     serve(
         &mut boundary,
@@ -211,9 +250,19 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
         &[Capability::LocalProjection],
         always(result.clone()),
     );
-    let after = requests
-        .clone()
-        .map(|r| dispatch(&mut boundary, declarations, &r));
+    let after = requests.clone().map(|r| {
+        dispatch(
+            &mut boundary,
+            declarations,
+            &r,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        )
+    });
     assert!(matches!(
         before[0],
         ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(_)))
@@ -249,6 +298,12 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     ));
     let retained = disposition.premises.request;
     assert_eq!(retained.fragment, asked.fragment);

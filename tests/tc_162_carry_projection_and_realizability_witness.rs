@@ -10,19 +10,20 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, DispositionRefusal,
-    ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome,
+    dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use fsl_foundation::witness::ValuePathStep;
-use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::runtime_value_path::ValuePathStep;
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::realizability::refuted_record;
-use support::standin::{always, request, serve, witness, Boundary, Sentinel};
+use support::standin::{Boundary, Sentinel, always, request, serve, witness};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
@@ -36,7 +37,13 @@ fn decisive(_: &Dynamic, truth: Truth, basis: SettlementBasis) -> Sentinel {
     result
 }
 
-fn carried(dynamic: &Dynamic, kind: ProtocolClaimKind, result: Sentinel) {
+fn carried(
+    dynamic: &Dynamic,
+    kind: ProtocolClaimKind,
+    result: Sentinel,
+    output_admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) {
     let mut boundary = Boundary::new();
     serve(
         &mut boundary,
@@ -45,7 +52,14 @@ fn carried(dynamic: &Dynamic, kind: ProtocolClaimKind, result: Sentinel) {
         always(result.clone()),
     );
     let asked = request(dynamic, kind, &["Head"]);
-    let outcome = dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    let outcome = dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        output_admission,
+        CertificationPolicy::AdmitAny,
+        cancel,
+    );
     let ProtocolOutcome::Settled(ClaimSettlement::Result {
         result: carried,
         premises,
@@ -71,7 +85,16 @@ fn a_decisive_witness_is_carried_with_the_retained_source_identities() {
         SettlementBasis::DecisiveWitness,
     );
     result.witness = Some(refuted_record().1);
-    carried(&dynamic, ProtocolClaimKind::LocalProjection, result);
+    carried(
+        &dynamic,
+        ProtocolClaimKind::LocalProjection,
+        result,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
 }
 
 #[test]
@@ -86,6 +109,11 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
             Truth::Violated,
             SettlementBasis::DecisiveCounterexample,
         ),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
     );
 }
 
@@ -117,6 +145,12 @@ fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");
@@ -185,6 +219,12 @@ fn a_projected_local_artifact_is_carried_unchanged() {
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result {
         result: carried, ..
@@ -220,6 +260,12 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
             &mut boundary,
             declarations,
             &request(&dynamic, KIND, &["Head"]),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 100_000,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         );
         assert_eq!(
             outcome,
@@ -237,6 +283,12 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
         &mut boundary,
         declarations,
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");

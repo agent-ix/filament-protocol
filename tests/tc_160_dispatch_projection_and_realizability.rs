@@ -8,23 +8,25 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::RegistrationError;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::{
     ClaimSettlement, Disposition, FailureCause, FslReport, UnsupportedCause,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::protocol::Unsupported;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::{Cancel, CertificationPolicy};
 use fsl_replay::{SettlementBasis, Truth};
 use fsl_route::{BackendDescriptor, Mode, ProviderOrigin};
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::standin::{
-    always, candidate, id, request, serve, Boundary, Calls, Req, Sentinel, Standin,
+    Boundary, Calls, Req, Sentinel, Standin, always, candidate, id, request, serve,
 };
 
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
@@ -38,8 +40,18 @@ fn run(
     boundary: &mut Boundary,
     dynamic: &Dynamic,
     request: &Req,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
-    dispatch(boundary, dynamic.linked().declarations(), request)
+    dispatch(
+        boundary,
+        dynamic.linked().declarations(),
+        request,
+        output_admission,
+        certification,
+        cancel,
+    )
 }
 
 #[test]
@@ -54,7 +66,17 @@ fn a_projection_claim_is_sent_once_and_its_result_carried_unchanged() {
         always(sentinel("projected")),
     );
     let asked = request(&dynamic, PROJECTION, &["Head", "Reject"]);
-    let outcome = run(&mut boundary, &dynamic, &asked);
+    let outcome = run(
+        &mut boundary,
+        &dynamic,
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].request, asked);
@@ -79,6 +101,12 @@ fn a_realizability_claim_is_sent_once_and_its_result_carried_unchanged() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(calls.len(), 1);
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
@@ -108,6 +136,12 @@ fn a_backend_is_sent_only_the_kind_it_serves() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!((realizer.len(), projector.len()), (0, 1));
     assert!(matches!(
@@ -125,6 +159,12 @@ fn a_backend_is_sent_only_the_kind_it_serves() {
         &mut only_realizer,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(realizer.len(), 0);
     assert!(matches!(
@@ -150,6 +190,12 @@ fn the_dispatcher_derives_no_verdict_of_its_own() {
             &mut boundary,
             &dynamic,
             &request(&dynamic, REALIZABILITY, channels),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         );
         let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
             panic!("{outcome:?}");
@@ -171,6 +217,12 @@ fn the_dispatcher_derives_no_verdict_of_its_own() {
         &mut silent,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
 }
@@ -215,7 +267,17 @@ fn each_backend_cause_is_carried_in_the_backends_vocabulary_and_no_other_is_call
         );
         let mut asked = request(&dynamic, REALIZABILITY, &["Head"]);
         asked.backend = Some(id(name));
-        let outcome = run(&mut boundary, &dynamic, &asked);
+        let outcome = run(
+            &mut boundary,
+            &dynamic,
+            &asked,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         assert_eq!((calls.len(), bystander.len()), (1, 0), "{name}");
         match (name, outcome) {
             (
@@ -355,6 +417,12 @@ fn several_candidates_and_an_unknown_backend_are_settled_without_a_call() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ProtocolOutcome::InvalidRequest {
         code, candidates, ..
@@ -369,7 +437,17 @@ fn several_candidates_and_an_unknown_backend_are_settled_without_a_call() {
     assert_eq!(candidates, [candidate("a-backend"), candidate("b-backend")]);
     let mut ghost = request(&dynamic, REALIZABILITY, &["Head"]);
     ghost.backend = Some(id("ghost"));
-    let unknown = run(&mut boundary, &dynamic, &ghost);
+    let unknown = run(
+        &mut boundary,
+        &dynamic,
+        &ghost,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let ProtocolOutcome::InvalidRequest {
         code, candidates, ..
     } = unknown
@@ -409,7 +487,17 @@ fn a_named_backend_alone_is_called_under_every_registration_order() {
         }
         let mut asked = request(&dynamic, REALIZABILITY, &["Head"]);
         asked.backend = Some(id("b-backend"));
-        let outcome = run(&mut boundary, &dynamic, &asked);
+        let outcome = run(
+            &mut boundary,
+            &dynamic,
+            &asked,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         let counts: Vec<_> = calls.iter().map(|(name, c)| (*name, c.len())).collect();
         (outcome, counts)
     };
@@ -451,7 +539,17 @@ fn the_selected_backend_is_recorded_on_the_disposition() {
     );
     let asked = request(&dynamic, REALIZABILITY, &["Head"]);
     assert_eq!(asked.backend, None);
-    let outcome = run(&mut boundary, &dynamic, &asked);
+    let outcome = run(
+        &mut boundary,
+        &dynamic,
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { premises, .. }) = outcome else {
         panic!("{outcome:?}");
     };
@@ -462,6 +560,12 @@ fn the_selected_backend_is_recorded_on_the_disposition() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(
         unsupported,
@@ -500,6 +604,12 @@ fn a_second_provider_for_a_held_identity_is_refused_and_the_first_is_called() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(first.len(), 1);
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {

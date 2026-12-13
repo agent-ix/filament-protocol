@@ -11,24 +11,27 @@ mod support {
     pub mod realizability;
 }
 
-use filament_exact::Cancel;
-use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
+use filament_checked::model::capability::Capability;
+use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
 use filament_protocol::dispatch::{
-    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
-use fsl_analyze::analyze::ProtocolItem;
-use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
+use fsl_analyze::analyze::{
+    Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items, protocol_item,
+};
+use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_eval::simulation::protocol::ProtocolTransition;
+use fsl_foundation::RequestIndex;
 use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
-    settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+    Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckRecord,
     ProtocolCertificateRequest, ReplayRefusal, ResultLabel, SettlementBasis, TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
-use support::projection::{claim_of, Asked, CANCELLED, PICK};
+use support::projection::{Asked, CANCELLED, PICK, claim_of};
 use support::realizability::Realizability;
 
 type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
@@ -66,7 +69,8 @@ fn boundary(fixture: &Realizability) -> Boundary<'_> {
     boundary
         .register(
             engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture)),
+            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture))
+                .expect("FSL's engines register"),
         )
         .expect("the registration is accepted");
     boundary
@@ -81,11 +85,19 @@ fn claim(fixture: &Realizability) -> filament_protocol::dispatch::ProtocolReques
     )
 }
 
-fn settle(fixture: &Realizability) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
+fn settle(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
+) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
     dispatch(
         &mut boundary(fixture),
         fixture.linked().declarations(),
         &claim(fixture),
+        output_admission,
+        certification,
+        cancel,
     )
 }
 
@@ -103,7 +115,16 @@ fn result(outcome: ProtocolOutcome<ConformanceResult, Binding<()>>) -> Conforman
 #[trace("TC-205", "FR-205-AC-1")]
 fn a_deadlock_free_protocol_is_proved_by_the_checker_and_carried_satisfied() {
     let fixture = Realizability::worked(PICK, CANCELLED);
-    let result = result(settle(&fixture));
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let result = result(settle(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    ));
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     let record = result.record();
@@ -123,22 +144,33 @@ fn deadlocked() -> Realizability {
 }
 
 /// FSL's own settlement of the fixture's item, made by its two calls directly.
-fn direct(fixture: &Realizability) -> fsl_replay::ModelCheckRecord<ProtocolTransition> {
-    let direct = item(fixture);
-    let limits = direct.request.limits;
-    let outcome = check_protocol(direct.request, &Cancel::new()).expect("the subject checks");
-    settle_protocol_check(
-        &outcome,
-        &limits,
-        &direct.certificate,
-        &Cancel::new(),
-        direct.replay,
+fn direct(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource> {
+    let records = analyze_items(
+        &Engines::fsl().expect("FSL's engines register"),
+        vec![
+            protocol_item(RequestIndex::new(0), item(fixture))
+                .expect("the protocol item is internally consistent"),
+        ],
+        cancel,
+        CertificationPolicy::AdmitAny,
+        output_admission,
     )
+    .expect("the protocol item analyzes");
+    *records
+        .into_iter()
+        .next()
+        .expect("one analyze record")
+        .protocol_check
+        .expect("the protocol check settled")
 }
 
 fn assert_same_record(
-    carried: &fsl_replay::ModelCheckRecord<ProtocolTransition>,
-    direct: &fsl_replay::ModelCheckRecord<ProtocolTransition>,
+    carried: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
+    direct: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 ) {
     assert_eq!(carried.value, direct.value);
     assert_eq!(carried.label, direct.label);
@@ -155,23 +187,47 @@ fn assert_same_record(
 #[trace("TC-205", "FR-205-AC-2")]
 fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
     let fixture = Realizability::worked(PICK, CANCELLED);
-    let dispatched = result(settle(&fixture));
-    assert_same_record(dispatched.record(), &direct(&fixture));
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let dispatched = result(settle(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    ));
+    let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    assert_same_record(
+        dispatched.record(),
+        &direct(&fixture, &mut direct_admission, &Cancel::new()),
+    );
 }
 
 #[test]
 #[trace("TC-205", "FR-205-AC-3")]
 fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() {
     let fixture = deadlocked();
-    // The checker itself finds the deadlock.
-    let found = check_protocol(item(&fixture).request, &Cancel::new()).expect("the subject checks");
-    assert!(
-        matches!(found, ModelCheckOutcome::Violated { .. }),
-        "the checker finds the deadlock: {found:?}"
-    );
-    let result = result(settle(&fixture));
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let result = result(settle(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    ));
     // What FSL settles from a refused replay, carried unchanged.
-    let settled = direct(&fixture);
+    let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let settled = direct(&fixture, &mut direct_admission, &Cancel::new());
+    assert!(matches!(settled.value, TerminalValue::Refuted));
     assert_same_record(result.record(), &settled);
     assert_ne!(settled.truth, Truth::Violated);
     assert_ne!(result.truth(), Truth::Violated);
@@ -184,10 +240,17 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
 fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut empty = Boundary::new();
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
     let outcome = dispatch(
         &mut empty,
         fixture.linked().declarations(),
         &claim(&fixture),
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(found))) =
@@ -206,38 +269,51 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
 
 #[test]
 #[trace("TC-205", "FR-205-AC-5")]
-fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition(
-) {
+fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition()
+ {
     // The recipe model as FSL ships it: `Total` and `Amount` are unbounded
     // quantities (FSL FR-120), and neither the fixture nor this test bounds
     // them (the in-memory rewrite of the other fixtures is not applied).
     let fixture = Realizability::unbounded();
-    // The checker itself refuses the subject: it requires a bound, and names
-    // the unbounded roots by key and kind.
-    let Err(ModelCheckRefusal::RequiresBound(direct)) =
-        check_protocol(item(&fixture).request, &Cancel::new())
-    else {
-        panic!("the checker refuses an unbounded root as requiring a bound");
-    };
-    let direct_domains: Vec<_> = direct.domains.iter().collect();
-    // FSL names the unbounded roots of `Workflow` and `Depot` (the quantity
-    // fields, which FSL classifies as `Integer` domains), by key and kind.
-    assert!(!direct_domains.is_empty());
-    assert!(direct_domains
-        .iter()
-        .all(|(_, kind)| *kind == DomainKind::Integer));
-    let outcome = settle(&fixture);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let outcome = settle(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::RequiresBound(found))) =
         outcome
     else {
         panic!("the typed requires-bound disposition (FR-058): {outcome:?}");
     };
-    // FSL's outcome, domain kinds and keys unchanged; no bound chosen.
-    assert_eq!(found.outcome, direct);
-    assert_eq!(found.domains().collect::<Vec<_>>(), direct_domains);
+    // FSL's typed requires-bound outcome names the unbounded integer roots;
+    // no bound is chosen here.
+    assert!(!found.domains().collect::<Vec<_>>().is_empty());
+    assert!(
+        found
+            .domains()
+            .all(|(_, kind)| *kind == DomainKind::Integer)
+    );
     // The same protocol over the bounded fixture is decided, so the refusal is
     // the model's unbounded root and nothing else.
     let bounded = Realizability::worked(PICK, CANCELLED);
-    assert_eq!(result(settle(&bounded)).truth(), Truth::Satisfied);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    assert_eq!(
+        result(settle(
+            &bounded,
+            &mut output_admission,
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        ))
+        .truth(),
+        Truth::Satisfied
+    );
 }

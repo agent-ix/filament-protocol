@@ -81,12 +81,13 @@ pub fn package<'p>(
 /// for an admission refusal.
 pub fn assess(
     package: &EvidencePackage<'_>,
+    producer: &filament_observation::AdmittedStaticBundle,
     clause: &CheckedNodeId,
     request: &EvidenceRequest,
     meter: &mut Meter,
 ) -> Result<EvidenceRecord, EvidenceRefusal> {
     package
-        .evaluate_temporal_evidence(clause, request, meter)
+        .evaluate_temporal_evidence(producer, clause, request, meter)
         .map(|result| EvidenceRecord::from(result.result()))
         .map_err(EvidenceRefusal::Call)
 }

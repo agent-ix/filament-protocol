@@ -11,18 +11,27 @@ mod support {
 
 use filament_protocol::dispatch::BackendResult;
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
-use fsl_replay::{SettlementBasis, Truth};
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::projection::{CANCELLED, PICK};
-use support::realizability::{channel, settle, Realizability};
+use support::realizability::{Realizability, channel, settle};
 
 #[test]
 #[trace("TC-172", "FR-150-AC-18")]
 fn a_handoff_only_subject_proves_a_protocol_every_role_can_tell_apart() {
     // The fixture holds the compiled handoff and the snapshot built from its
     // domain documents; the subject is FSL's `protocol_subject` over them.
-    let result = settle(&Realizability::worked(PICK, CANCELLED));
+    let result = settle(
+        &Realizability::worked(PICK, CANCELLED),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
@@ -36,7 +45,15 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
         receive R1r via Ready of R1 as (s1: PickMsg) { true };";
     let cancel = "send R2 via Ready as (r2: PickMsg) { true };\n\
         receive R2r via Ready of R2 as (s2: PickMsg) { true };";
-    let result = settle(&Realizability::worked_with(&extra, ship, cancel));
+    let result = settle(
+        &Realizability::worked_with(&extra, ship, cancel),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
     let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {

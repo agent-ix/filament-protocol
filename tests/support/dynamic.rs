@@ -11,13 +11,13 @@ use std::path::PathBuf;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits, CheckedPackageV2};
 use filament_exact::NodeKey;
-use filament_protocol::checked_package::{admit, HandoffFiles};
+use filament_protocol::checked_package::{HandoffFiles, admit};
 use filament_protocol::disposition::Construct;
 use filament_protocol::dynamics::ObservationRef;
 use filament_protocol::ids::{MessageId, RoleInstanceId, WorkflowInstanceId};
-use filament_protocol::link::{link, LinkedProtocol};
+use filament_protocol::link::{LinkedProtocol, link};
 use fsl_command::checked_handoff::Corpus;
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 
 use super::handoff::{join_budget, request, written_request};
 

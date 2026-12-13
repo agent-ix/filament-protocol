@@ -15,18 +15,20 @@ mod support {
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::closure::AssessmentExecution;
 use filament_protocol::dispatch::{
-    dispatch_claims, ClaimDisposition, DispositionRefusal, Fragment,
+    ClaimDisposition, DispositionRefusal, Fragment, dispatch_claims,
 };
 use filament_protocol::refinement::{
-    decide, step_system, Action, AssessedSubject, Counterexample, Fault, Label, Party, Refinement,
-    RefinementOutcome, RefinementRequest, Side, StateId, Transition, Undecidable, Verdict,
+    Action, AssessedSubject, Counterexample, Fault, Label, Party, Refinement, RefinementOutcome,
+    RefinementRequest, Side, StateId, Transition, Undecidable, Verdict, decide, step_system,
 };
 use fsl_eval::simulation::protocol::StepKind;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::UnsteppedConstruct;
+use fsl_replay::{Cancel, CertificationPolicy};
 use fsl_replay::{SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
-use support::projection::{assessed_root, CANCELLED, PICK, PICK2};
+use support::projection::{CANCELLED, PICK, PICK2, assessed_root};
 use support::realizability::Realizability;
 
 const CONFORMANT: &str = "conformant";
@@ -136,11 +138,19 @@ fn settle(
     specification: &Realizability,
     requests: Vec<Claims>,
 ) -> Vec<Settled> {
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let cancel = Cancel::new();
     dispatch_claims(
         &mut Boundary::new(),
         implementation.linked().declarations(),
         &components(implementation, specification),
         &requests,
+        &mut admission,
+        CertificationPolicy::AdmitAny,
+        &cancel,
     )
 }
 
@@ -294,14 +304,18 @@ fn a_protocol_refines_itself_through_the_step_view() {
     let (fixture, twin) = (wide(), wide());
     let request = asked(&fixture, &twin);
     let system = &request.implementation.system;
-    assert!(system
-        .transitions()
-        .iter()
-        .any(|step| matches!(step.label, Label::Observable(_))));
-    assert!(system
-        .transitions()
-        .iter()
-        .any(|step| step.label == Label::Internal));
+    assert!(
+        system
+            .transitions()
+            .iter()
+            .any(|step| matches!(step.label, Label::Observable(_)))
+    );
+    assert!(
+        system
+            .transitions()
+            .iter()
+            .any(|step| step.label == Label::Internal)
+    );
     let found = decided(&fixture, &twin, &request);
     assert_eq!(found.verdict(), Verdict::Refines, "{found:?}");
     assert_eq!(found.truth(), Truth::Satisfied);
@@ -795,8 +809,8 @@ fn a_counterexample_replays_and_an_altered_one_does_not() {
 #[test]
 #[trace("TC-148", "FR-302-AC-1")]
 fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
-    use fsl_replay::protocol_analysis::AssessedRoot;
     use fsl_replay::SeparatingWitnessRecord;
+    use fsl_replay::protocol_analysis::AssessedRoot;
 
     let (wide, narrow) = (wide(), narrow());
     let request = asked(&wide, &narrow);

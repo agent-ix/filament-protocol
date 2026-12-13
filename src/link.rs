@@ -28,7 +28,6 @@
 //! ```
 
 use crate::declarations::Declarations;
-use filament_checked::model::protocol::CausalEdge;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedProtocolActivationRow, CheckedSemanticNodeV2,
@@ -36,8 +35,8 @@ use filament_contract_model::{
 };
 use fsl_package::checked_views::temporal_subject;
 use fsl_package::protocol_view::{
-    causal_relation, control_operation, delivery, locus, protocol_view, temporal_binding,
-    ControlOperation, ProtocolView, Scheduling, ViewRefusal,
+    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal, causal_relation,
+    control_operation, delivery, locus, protocol_view, temporal_binding,
 };
 
 /// A consumer-owned refusal produced while linking an admitted protocol.
@@ -138,11 +137,13 @@ fn integer(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
-    let [CheckedTerm::Literal {
-        value_kind: LiteralKind::Integer,
-        value,
-        ..
-    }] = members.as_slice()
+    let [
+        CheckedTerm::Literal {
+            value_kind: LiteralKind::Integer,
+            value,
+            ..
+        },
+    ] = members.as_slice()
     else {
         return None;
     };
@@ -202,7 +203,7 @@ pub struct LinkedProtocol {
     terminal: Option<CheckedNodeId>,
     scheduling: Option<Scheduling>,
     activation: Vec<CheckedProtocolActivationRow>,
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
     declarations: Declarations,
 }
 
@@ -213,7 +214,7 @@ fn owned(ids: &[&CheckedNodeId]) -> Vec<CheckedNodeId> {
 impl LinkedProtocol {
     fn of(
         view: &ProtocolView<'_>,
-        edges: &[CausalEdge],
+        edges: &[ProtocolCausalEdge],
         requirement_terms: Vec<CheckedTerm>,
         temporal_bindings: Vec<TemporalBinding>,
         declarations: Declarations,
@@ -318,7 +319,7 @@ impl LinkedProtocol {
     }
 
     /// The causal edges, exactly as FSL's `causal_relation` returns them.
-    pub fn edges(&self) -> &[CausalEdge] {
+    pub fn edges(&self) -> &[ProtocolCausalEdge] {
         &self.edges
     }
 }

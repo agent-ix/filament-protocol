@@ -20,11 +20,11 @@ use filament_protocol::composition::{
     Verdict as ComposedVerdict,
 };
 use filament_protocol::declarations::Declarations;
-use filament_protocol::dispatch::{dispatch_claims, BackendResult, ClaimDisposition, Fragment};
+use filament_protocol::dispatch::{BackendResult, ClaimDisposition, Fragment, dispatch_claims};
 use filament_protocol::engine::EngineResult;
 use filament_protocol::refinement::{
-    decide, step_system, AssessedSubject, Fault, Party, Refinement, RefinementOutcome,
-    RefinementRequest, Side, Undecidable, Verdict,
+    AssessedSubject, Fault, Party, Refinement, RefinementOutcome, RefinementRequest, Side,
+    Undecidable, Verdict, decide, step_system,
 };
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_replay::planner::ClauseForm;
@@ -32,8 +32,8 @@ use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample
 use fsl_replay::{ItemLabel, SettlementBasis, Truth, UnsteppedConstruct};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
-use support::projection::{assessed_root, CANCELLED, PICK};
-use support::realizability::{channel, settle as realize, Realizability};
+use support::projection::{CANCELLED, PICK, assessed_root};
+use support::realizability::{Realizability, channel, settle as realize};
 
 const CHANNELS: [&str; 3] = ["Order", "Pick", "Cancelled"];
 
@@ -268,6 +268,14 @@ fn dispatched(
             Claims::GlobalConformance("conformant"),
             Claims::Refinement(request.clone()),
         ],
+        &mut fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 100_000,
+            },
+        ),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &fsl_replay::Cancel::new(),
     );
     assert_eq!(
         settled[0],
@@ -633,6 +641,14 @@ impl Components {
             self.a.linked().declarations(),
             &declarations,
             &[Claims::Composition(asked.clone())],
+            &mut fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: 100_000,
+                    output_bytes: 100_000,
+                },
+            ),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &fsl_replay::Cancel::new(),
         );
         match settled.into_iter().next() {
             Some(ClaimDisposition::Composition(CompositionOutcome::Decided(found))) => found,
@@ -744,8 +760,8 @@ fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
 
 #[test]
 #[trace("TC-173", "FR-204-AC-8")]
-fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_with_a_replayable_counterexample(
-) {
+fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_with_a_replayable_counterexample()
+ {
     let parts = components_of_three();
     let mut asked = parts.request();
     asked.guarantees[0].uses.push(parts.node("Stronger"));

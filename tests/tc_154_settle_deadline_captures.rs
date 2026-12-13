@@ -20,37 +20,37 @@ use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
 use filament_exact::{FieldValue, Integer, Meter, NodeKey, Value, ValueType};
-use filament_observation::authority::{observation, TemporalBoundary};
+use filament_observation::authority::{TemporalBoundary, observation};
 use filament_observation::{
     Anchor, ClockRange, QualifiedSubject, Relationship, RelationshipIdentity, SubjectIdentity,
     SubjectKind,
 };
-use filament_protocol::captures::{bind_captures, CaptureFailure, CaptureSupply};
-use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
+use filament_protocol::captures::{CaptureFailure, CaptureSupply, bind_captures};
+use filament_protocol::checked_package::{AdmittedHandoff, HandoffFiles, admit};
 use filament_protocol::closure::{AssessmentExecution, TruthDisposition};
 use filament_protocol::compensation::activate::{Binding, ChoiceVisibilityEvidence};
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::deadline::{
-    assess, AfterAnchor, Branch, ClockFamily, Constraint, Contradiction, Deadline, Verdict, Wait,
-    WaitAssessment, WaitFact, WaitKey, WaitRefusal,
+    AfterAnchor, Branch, ClockFamily, Constraint, Contradiction, Deadline, Verdict, Wait,
+    WaitAssessment, WaitFact, WaitKey, WaitRefusal, assess,
 };
 use filament_protocol::declarations::AwaitDeclaration;
 use filament_protocol::dynamics::ObservationRef;
 use filament_protocol::ids::{EffectId, RoleInstanceId, WorkflowInstanceId};
 use filament_protocol::observation_link::{Link, RoleMapping, Unlinked};
-use filament_protocol::slot::{evaluate, SlotOutcome};
+use filament_protocol::slot::{SlotOutcome, evaluate};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue};
 use fsl_package::protocol_view::ChoiceVisibility;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
-use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::trace;
 
 use awaiting::Awaiting;
 use handoff::{join_budget, written};
 use limits::UNLIMITED;
 use observation_owner::{
-    admitted_producer, after_observation, qualified_subject, scope_views, ScopeViews,
+    ScopeViews, admitted_producer, after_observation, qualified_subject, scope_views,
 };
 
 struct Surface(Vec<Capability>);
@@ -1255,13 +1255,15 @@ fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
             bytes.len()
         );
     }
-    assert!(WaitKey::new(
-        declarations,
-        &control(),
-        workflow(&[b'a'; 4096]),
-        Vec::new()
-    )
-    .is_ok());
+    assert!(
+        WaitKey::new(
+            declarations,
+            &control(),
+            workflow(&[b'a'; 4096]),
+            Vec::new()
+        )
+        .is_ok()
+    );
 }
 
 // ---------------------------------------------------------------------------

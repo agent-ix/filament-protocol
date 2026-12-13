@@ -13,12 +13,12 @@ mod support {
 
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dynamics::{
-    assess_roles, HistoryRefusal, LifetimeViolation, PopulationViolation, RoleAssessment,
-    RoleEvent, RoleFact,
+    HistoryRefusal, LifetimeViolation, PopulationViolation, RoleAssessment, RoleEvent, RoleFact,
+    assess_roles,
 };
-use fsl_package::protocol_view::{CausalEdge, PortRef};
+use fsl_package::protocol_view::{PortRef, ProtocolCausalEdge};
 use ix_trace_rs::trace;
-use support::dynamic::{at, instance, workflow, Dynamic};
+use support::dynamic::{Dynamic, at, instance, workflow};
 
 const UNTIL: &str = "until(input = input and R = R)";
 
@@ -164,7 +164,7 @@ fn a_spawn_retire_or_end_fact_for_a_static_role_refuses_the_history() {
 
 /// Whether any port of `to` is reachable from any port of `from` over the
 /// causal edges, following each edge from its source port to its target port.
-fn reaches(edges: &[CausalEdge], from: &CheckedNodeId, to: &CheckedNodeId) -> bool {
+fn reaches(edges: &[ProtocolCausalEdge], from: &CheckedNodeId, to: &CheckedNodeId) -> bool {
     let mut frontier: Vec<&PortRef> = edges
         .iter()
         .map(|edge| &edge.from)
@@ -262,9 +262,11 @@ fn population_and_workflow_end_are_judged_per_workflow_instance() {
         .filter(|a| a.role == dynamic.named("role", "R"))
         .collect();
     assert_eq!(for_r.len(), 2);
-    assert!(for_r
-        .iter()
-        .all(|a| a.max_live == 2 && a.population_violation.is_none()));
+    assert!(
+        for_r
+            .iter()
+            .all(|a| a.max_live == 2 && a.population_violation.is_none())
+    );
     // A third instance in w1 alone is a violation, and names w1.
     let mut over = facts.to_vec();
     over.push(in_workflow(5, "w1", "a3", RoleEvent::Spawn));

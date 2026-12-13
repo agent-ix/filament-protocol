@@ -9,23 +9,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{
     BackendResult, Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind,
     ProtocolRequest, ProviderBoundary,
 };
 use filament_protocol::disposition::{FslBoundary, FslReport};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::witness::{
+use fsl_foundation::BackendId;
+use fsl_foundation::runtime_value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
-use fsl_foundation::BackendId;
+use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
     InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TracePosition,
     Truth,
 };
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
-use fsl_semantics::check::Capability;
 
 use super::dynamic::Dynamic;
 
@@ -113,7 +113,13 @@ impl Standin {
 }
 
 impl FslBoundary<Asked, Sentinel> for Standin {
-    fn report(&mut self, bound: &Asked) -> FslReport<Sentinel> {
+    fn report(
+        &mut self,
+        bound: &Asked,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        _certification: fsl_replay::CertificationPolicy,
+        _cancel: &fsl_replay::Cancel,
+    ) -> FslReport<Sentinel> {
         self.calls.0.borrow_mut().push(bound.clone());
         (self.answer)(bound)
     }

@@ -11,14 +11,15 @@ mod support {
     pub mod standin;
 }
 
-use filament_protocol::dispatch::{dispatch, ProtocolClaimKind};
+use filament_checked::model::capability::Capability;
+use filament_protocol::dispatch::{ProtocolClaimKind, dispatch};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::{channel_endpoints, choice_visibility};
-use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
-use support::projection::{worked, CANCELLED, PICK};
-use support::standin::{always, request, serve, Boundary, Sentinel};
+use support::projection::{CANCELLED, PICK, worked};
+use support::standin::{Boundary, Sentinel, always, request, serve};
 
 #[test]
 #[trace("TC-168", "FR-051-AC-4")]
@@ -101,7 +102,17 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         ProtocolClaimKind::Realizability,
         &["Head", "Reject"],
     );
-    dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");

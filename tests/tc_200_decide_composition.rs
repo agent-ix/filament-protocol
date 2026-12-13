@@ -12,14 +12,14 @@ use filament_contract_model::CheckedNodeId;
 use filament_protocol::assume_guarantee::PremiseList;
 use filament_protocol::closure::AssessmentExecution;
 use filament_protocol::composition::{
-    cycle_members, Composition, CompositionOutcome, DischargedBy, PremiseRef, Unavailable, Verdict,
+    Composition, CompositionOutcome, DischargedBy, PremiseRef, Unavailable, Verdict, cycle_members,
 };
-use filament_protocol::dispatch::{dispatch_claims, ClaimDisposition, DispositionRefusal};
+use filament_protocol::dispatch::{ClaimDisposition, DispositionRefusal, dispatch_claims};
 use fsl_replay::planner::ClauseForm;
 use fsl_replay::{ItemLabel, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{
-    foreign, guarantee, request, Boundary, Claims, Entry, Req, Settled,
+    Boundary, Claims, Entry, Req, Settled, foreign, guarantee, request,
 };
 use support::dynamic::Dynamic;
 
@@ -29,11 +29,21 @@ type Decided = CompositionOutcome<Entry>;
 
 /// Settle `requests` through the one dispatch path, in order.
 fn settle(dynamic: &Dynamic, requests: Vec<Claims>) -> Vec<Settled> {
+    let mut admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        },
+    );
+    let cancel = fsl_replay::Cancel::new();
     dispatch_claims(
         &mut Boundary::new(),
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         &requests,
+        &mut admission,
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &cancel,
     )
 }
 
@@ -521,19 +531,23 @@ fn a_cycle_is_refused_as_circular_and_a_self_use_is_a_cycle_of_one() {
 fn a_proved_guarantee_on_a_cycle_discharges_nothing() {
     let dynamic = Dynamic::with("workflow", 3);
     let asked = cyclic(&dynamic);
-    assert!(asked
-        .guarantees
-        .iter()
-        .all(|g| g.label == ItemLabel::Proved));
+    assert!(
+        asked
+            .guarantees
+            .iter()
+            .all(|g| g.label == ItemLabel::Proved)
+    );
     let composition = decided(compose(&dynamic, &asked));
     assert_eq!(
         cause(&composition, PremiseList::Relies, 0),
         Some(Unavailable::InCycle)
     );
-    assert!(composition
-        .discharges
-        .iter()
-        .all(|d| !matches!(&d.by, DischargedBy::Guarantee(_))));
+    assert!(
+        composition
+            .discharges
+            .iter()
+            .all(|d| !matches!(&d.by, DischargedBy::Guarantee(_)))
+    );
 }
 
 #[test]

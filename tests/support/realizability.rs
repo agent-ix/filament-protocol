@@ -11,6 +11,7 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
@@ -21,32 +22,31 @@ use fsl_analyze::analyze::{
     SubjectBinding,
 };
 use fsl_analyze::protocol_analysis::{
-    protocol_subject, RealizabilityRequest, SubjectBindings, SubjectPackage,
+    RealizabilityRequest, SubjectBindings, SubjectPackage, protocol_subject,
 };
-use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
+use fsl_command::checked_handoff::{CompiledHandoff, Corpus, compile};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::protocol::{
-    send_record_json, transition_json, ProtocolSystem, ProtocolTransition, Sc,
+    ProtocolSystem, ProtocolTransition, Sc, send_record_json, transition_json,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
+use fsl_foundation::source::provenance::OccurrenceKey;
 use fsl_replay::protocol_analysis::{BoundsDraft, RunBudget};
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::Disposition;
-use fsl_semantics::check::Capability;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    document_reference, DocumentProvision, DocumentRef, ObservationLimits,
+    DocumentProvision, DocumentRef, ObservationLimits, document_reference,
 };
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
-use filament_protocol::link::{link, LinkedProtocol};
+use filament_protocol::link::{LinkedProtocol, link};
 
-use super::handoff::{request, written_request, Handoff};
-use super::projection::{assessed_root, MEMBERS, RECORDS};
+use super::handoff::{Handoff, request, written_request};
+use super::projection::{MEMBERS, RECORDS, assessed_root};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";
 
@@ -697,7 +697,7 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
-    use fsl_analyze::protocol_analysis::{realize, ProtocolAnalysisArtifact};
+    use fsl_analyze::protocol_analysis::{ProtocolAnalysisArtifact, realize};
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
@@ -714,16 +714,21 @@ pub fn refuted_record() -> (
 
 /// Dispatch a `realizability` claim over `fixture` to FSL's registered engine
 /// and return its result, as TC-166 and TC-148 do.
-pub fn settle(fixture: &Realizability) -> filament_protocol::engine::EngineResult {
+pub fn settle(
+    fixture: &Realizability,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    certification: fsl_replay::CertificationPolicy,
+    cancel: &fsl_replay::Cancel,
+) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
-        dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+        Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
     };
     use filament_protocol::disposition::ClaimSettlement;
-    use filament_protocol::engine::{engine_descriptor, EngineRequest, FslEngine};
+    use filament_protocol::engine::{EngineRequest, FslEngine, engine_descriptor};
     use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
     use fsl_route::ProviderOrigin;
 
-    use super::projection::{claim_of, Asked};
+    use super::projection::{Asked, claim_of};
 
     let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
         ProviderBoundary::new();
@@ -743,7 +748,14 @@ pub fn settle(fixture: &Realizability) -> filament_protocol::engine::EngineResul
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    match dispatch(&mut boundary, fixture.linked().declarations(), &asked) {
+    match dispatch(
+        &mut boundary,
+        fixture.linked().declarations(),
+        &asked,
+        output_admission,
+        certification,
+        cancel,
+    ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
             assert_eq!(
                 premises.selected.as_ref().map(|id| id.as_str()),

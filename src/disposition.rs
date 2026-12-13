@@ -22,8 +22,11 @@ use fsl_eval::simulation::RequiresBound;
 use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
 use fsl_foundation::BackendId;
 use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::diagnostic::Stopped;
-use fsl_replay::{SettlementBasis, TerminalRecord, TerminalValue, Truth};
+use fsl_replay::{
+    Cancel, CertificationPolicy, SettlementBasis, TerminalRecord, TerminalValue, Truth,
+};
 
 use crate::closure::AssessmentExecution;
 use crate::declarations::LoopDeclaration;
@@ -289,6 +292,8 @@ pub enum FailureCause {
     /// its item's claim is none of the dispatched claim's source identities in
     /// the engine's bound package (FR-303).
     ReplayNotTheBoundClaim,
+    /// FSL refused to compare the result witness with its run record.
+    WitnessComparison(String),
 }
 
 /// A selected backend's failure for one claim, with its cause.
@@ -367,7 +372,13 @@ impl<R> FslReport<R> {
 /// or a failure of the backend; a disposition carries its own warnings.
 pub trait FslBoundary<C, R> {
     /// Ask FSL about `claim`.
-    fn report(&mut self, claim: &C) -> FslReport<R>;
+    fn report(
+        &mut self,
+        claim: &C,
+        output_admission: &mut OutputAdmission,
+        certification: CertificationPolicy,
+        cancel: &Cancel,
+    ) -> FslReport<R>;
 }
 
 /// One claim's settlement, independent of every other claim's.
@@ -389,8 +400,11 @@ pub fn settle_claim<C, R, P>(
     boundary: &mut (impl FslBoundary<C, R> + ?Sized),
     claim: &C,
     premises: P,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> ClaimSettlement<R, P> {
-    match boundary.report(claim) {
+    match boundary.report(claim, output_admission, certification, cancel) {
         FslReport::Result(result) => ClaimSettlement::Result { result, premises },
         FslReport::Unsupported { cause, construct } => {
             ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
@@ -446,10 +460,22 @@ pub fn settle_claim<C, R, P>(
 pub fn settle_claims<C, R, P: Clone>(
     boundary: &mut (impl FslBoundary<C, R> + ?Sized),
     claims: &[(C, P)],
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> Vec<ClaimSettlement<R, P>> {
     claims
         .iter()
-        .map(|(claim, premises)| settle_claim(boundary, claim, premises.clone()))
+        .map(|(claim, premises)| {
+            settle_claim(
+                boundary,
+                claim,
+                premises.clone(),
+                output_admission,
+                certification,
+                cancel,
+            )
+        })
         .collect()
 }
 

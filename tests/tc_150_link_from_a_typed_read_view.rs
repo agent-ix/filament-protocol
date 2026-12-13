@@ -10,20 +10,21 @@ mod support {
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use filament_checked::model::protocol::EdgeKind;
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedSemanticNodeV2, ClockConfiguration,
+    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedSemanticNodeV2, ClockConfiguration, read_checked_package,
 };
-use filament_protocol::checked_package::{admit, HandoffFiles};
-use filament_protocol::link::{link, LinkRefusal, LinkedProtocol};
+use filament_protocol::checked_package::{HandoffFiles, admit};
+use filament_protocol::link::{LinkRefusal, LinkedProtocol, link};
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::protocol_view::{
-    causal_relation, control_operation, protocol_view, temporal_binding, CausalEdge,
-    ControlOperation, EdgeKind, ViewRefusal,
+    ControlOperation, ProtocolCausalEdge, ViewRefusal, causal_relation, control_operation,
+    protocol_view, temporal_binding,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
-use support::handoff::{join_budget, request, written, written_request, written_source, Handoff};
+use support::handoff::{Handoff, join_budget, request, written, written_request, written_source};
 
 fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
     let files = HandoffFiles {
@@ -83,10 +84,11 @@ fn linked_lists_and_edges_equal_the_owners_view_and_relation() {
     assert_eq!(linked.requirement_terms().len(), view.requirements().len());
     // Bindings are keyed by `declaration`: one per clocked required clause.
     for binding in linked.temporal_bindings() {
-        assert!(view
-            .requirements()
-            .iter()
-            .any(|clause| **clause == binding.declaration));
+        assert!(
+            view.requirements()
+                .iter()
+                .any(|clause| **clause == binding.declaration)
+        );
     }
     assert_eq!(linked.temporal_bindings().len(), view.requirements().len());
     assert_eq!(linked.run(), view.run());
@@ -255,7 +257,7 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // `protocol_reference`.
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(&mut json)
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"]
         .as_array_mut()
@@ -290,7 +292,7 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     entry["ordinal"] = Value::from(0);
     entry["role"] = Value::from("expression");
     map.push(entry);
-    fsl_semantics::check::wire_id::write_operand_rows(&mut json);
+    fsl_package::wire_id::write_operand_rows(&mut json);
     let bytes = serde_json::to_vec(&json).expect("respelled package");
     let result = read_checked_package(
         &bytes,
@@ -334,11 +336,13 @@ fn window_is_an_evaluation_input_not_a_package_binding() {
     let (_handoff, package) = recipe("event_position");
     let clause = form_node(&package, "protocol_clause").node_id.clone();
     assert!(link(&package, &clause).is_ok());
-    assert!(package
-        .graph()
-        .nodes
-        .iter()
-        .all(|node| node.semantic_form.as_ref() != "window"));
+    assert!(
+        package
+            .graph()
+            .nodes
+            .iter()
+            .all(|node| node.semantic_form.as_ref() != "window")
+    );
 
     let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/link.rs"))
         .expect("link module source");
@@ -434,7 +438,7 @@ fn operation(package: &CheckedPackageV2, id: &CheckedNodeId) -> Option<ControlOp
 /// The nodes reachable from `start` along `edges`, `start` included, never
 /// entering `stop`.
 fn reach(
-    edges: &[CausalEdge],
+    edges: &[ProtocolCausalEdge],
     start: &CheckedNodeId,
     stop: Option<&CheckedNodeId>,
 ) -> BTreeSet<CheckedNodeId> {
@@ -720,7 +724,7 @@ fn duplicate_role_authority_is_refused_at_the_later_role() {
 /// Recipe R with its first choice control respelled as a `repeat` whose
 /// `maximum` argument is the given term value; admitted by the checked reader.
 fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
-    use fsl_package::protocol_view::{control_operation, ControlOperation};
+    use fsl_package::protocol_view::{ControlOperation, control_operation};
 
     let (handoff, package) = recipe("event_position");
     let sequence = package
@@ -731,7 +735,7 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
         .expect("recipe R includes a choice control");
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(&mut json)
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"].as_array().expect("nodes");
     let index = package
@@ -826,7 +830,7 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
     dependencies.dedup();
     repeat["dependencies"] = Value::Array(dependencies);
 
-    fsl_semantics::check::wire_id::write_operand_rows(&mut json);
+    fsl_package::wire_id::write_operand_rows(&mut json);
     let bytes = serde_json::to_vec(&json).expect("mutated package");
     let result = read_checked_package(
         &bytes,

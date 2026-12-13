@@ -13,7 +13,6 @@
 
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::Cancel;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
@@ -26,13 +25,14 @@ use fsl_analyze::protocol_analysis::{
     realizability_item,
 };
 use fsl_foundation::RequestIndex;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_package::CheckedPackage;
 use fsl_package::wire_id::WireGraph;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
-    InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TerminalValue,
-    Truth,
+    Cancel, CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
+    TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
 
@@ -218,7 +218,6 @@ impl BackendResult for EngineResult {
 /// request for each bound claim; the engine decides it.
 pub struct FslEngine<'p, S> {
     engines: Engines,
-    cancel: Cancel,
     package: &'p CheckedPackageV2,
     supply: S,
 }
@@ -232,7 +231,6 @@ impl<'p, S> FslEngine<'p, S> {
     pub fn new(package: &'p CheckedPackageV2, supply: S) -> Result<Self, RegistrationRefusal> {
         Ok(Self {
             engines: Engines::fsl()?,
-            cancel: Cancel::new(),
             package,
             supply,
         })
@@ -258,7 +256,7 @@ fn settled_failure(value: TerminalValue, code: Option<CatalogCode>) -> FailureCa
 }
 
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
-fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
+pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
     match record.settlement {
         AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
@@ -335,6 +333,8 @@ impl<S> FslEngine<'_, S> {
         &self,
         binding: &Binding<A>,
         request: &FiniteReplayRequest<'_>,
+        cancel: &Cancel,
+        certification: CertificationPolicy,
     ) -> FslReport<EngineResult> {
         let [negotiated] = request.request.items.as_slice() else {
             return FslReport::Refusal(INAPPLICABLE_KIND);
@@ -345,12 +345,14 @@ impl<S> FslEngine<'_, S> {
         if !self.is_the_bound_claim(binding, negotiated.item.claim.node()) {
             return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
         }
+        let mut analyze_request = request.request.clone();
+        analyze_request.certification = certification;
         let outcome = match analyze(
             request.package,
-            &request.request,
+            &analyze_request,
             &self.engines,
             &request.limits,
-            &self.cancel,
+            cancel,
         ) {
             Ok(staged) => staged.into_value(),
             Err(failure) => {
@@ -391,12 +393,18 @@ impl<'p, A, S> FslBoundary<Binding<A>, EngineResult> for FslEngine<'p, S>
 where
     S: FnMut(&Binding<A>) -> EngineRequest<'p>,
 {
-    fn report(&mut self, binding: &Binding<A>) -> FslReport<EngineResult> {
+    fn report(
+        &mut self,
+        binding: &Binding<A>,
+        output_admission: &mut OutputAdmission,
+        certification: CertificationPolicy,
+        cancel: &Cancel,
+    ) -> FslReport<EngineResult> {
         let index = RequestIndex::new(0);
         // The request the caller supplies must be the claim's own kind.
         let item = match ((self.supply)(binding), binding.request.kind) {
             (EngineRequest::FiniteReplay(request), ProtocolClaimKind::FiniteReplay) => {
-                return self.replay(binding, &request);
+                return self.replay(binding, &request, cancel, certification);
             }
             (EngineRequest::Projection(request), ProtocolClaimKind::LocalProjection) => {
                 projection_item(index, self.package, *request)
@@ -407,7 +415,18 @@ where
             // The supplied request is another kind than the claim's.
             _ => return FslReport::Refusal(INAPPLICABLE_KIND),
         };
-        let mut records = analyze_items(&self.engines, vec![item], &self.cancel);
+        let mut records = match analyze_items(
+            &self.engines,
+            vec![item],
+            cancel,
+            certification,
+            output_admission,
+        ) {
+            Ok(records) => records,
+            Err(refusal) => {
+                return FslReport::Failed(FailureCause::AnalyzeRefused(refusal.to_string()));
+            }
+        };
         let Some(record) = records.pop() else {
             return FslReport::Failed(FailureCause::NoRecord);
         };

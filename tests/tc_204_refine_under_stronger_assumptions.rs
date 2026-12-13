@@ -17,13 +17,13 @@ mod support {
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::{ClaimDisposition, Fragment};
 use filament_protocol::refinement::{
-    decide, step_system, AssessedSubject, Party, Refinement, RefinementOutcome, RefinementRequest,
-    Side, StrongerAssumption, Verdict,
+    AssessedSubject, Party, Refinement, RefinementOutcome, RefinementRequest, Side,
+    StrongerAssumption, Verdict, decide, step_system,
 };
 use fsl_replay::Truth;
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
-use support::projection::{assessed_root, CANCELLED, PICK};
+use support::projection::{CANCELLED, PICK, assessed_root};
 use support::realizability::Realizability;
 
 const CHANNELS: [&str; 3] = ["Order", "Pick", "Cancelled"];
@@ -191,11 +191,21 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
     let other = asked(&rests, &free, vec![due(&rests)]);
     let stronger = asked(&rests, &free, Vec::new());
     let settle = |requests: Vec<Claims>| -> Vec<Settled> {
+        let mut admission = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 100_000,
+            },
+        );
+        let cancel = fsl_replay::Cancel::new();
         filament_protocol::dispatch::dispatch_claims(
             &mut Boundary::new(),
             rests.linked().declarations(),
             &[rests.linked().declarations(), free.linked().declarations()],
             &requests,
+            &mut admission,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &cancel,
         )
     };
     let without = settle(vec![

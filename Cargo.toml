@@ -34,7 +34,7 @@ filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic
 # Contract IR's checked-package reader (FR-043); the one reader of the format.
 # The tag follows FSL main's own pin so the types unify.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ac524cd0665b32931998fb0d90b4e16ac70b36c3" }
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
 # Owner of the scenario record Quoin's intake takes (FR-206): `ScenarioEvidence`
 # and `write_scenario_evidence`. Default features only; `schema` stays off.
 quoin-evidence = { git = "https://github.com/agent-ix/quoin", branch = "main" }
@@ -48,7 +48,7 @@ sha2 = "=0.10.9"
 
 [dev-dependencies]
 # The owner's static-bundle test fixture (tc_003_compensation).
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "main", features = ["test-support"] }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99", features = ["test-support"] }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 # FSL's public front end, which a realizability subject is built from in tests
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).

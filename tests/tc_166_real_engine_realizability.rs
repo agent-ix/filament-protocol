@@ -11,16 +11,26 @@ mod support {
 
 use filament_protocol::dispatch::BackendResult;
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::Cancel;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
-use fsl_replay::{SettlementBasis, Truth};
+use fsl_replay::{CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::projection::{CANCELLED, PICK};
-use support::realizability::{channel, settle, Realizability};
+use support::realizability::{Realizability, channel, settle};
 
 #[test]
 #[trace("TC-166", "FR-150-AC-16")]
 fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
-    let result = settle(&Realizability::worked(PICK, CANCELLED));
+    let result = settle(
+        &Realizability::worked(PICK, CANCELLED),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
@@ -33,7 +43,15 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
 #[test]
 #[trace("TC-166", "FR-150-AC-17")]
 fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
-    let result = settle(&Realizability::worked(PICK, ""));
+    let result = settle(
+        &Realizability::worked(PICK, ""),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
     let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
@@ -59,7 +77,15 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         receive R1r via Ready of R1 as (s1: PickMsg) { true };";
     let cancel = "send R2 via Ready as (r2: PickMsg) { true };\n\
         receive R2r via Ready of R2 as (s2: PickMsg) { true };";
-    let result = settle(&Realizability::worked_with(&extra, ship, cancel));
+    let result = settle(
+        &Realizability::worked_with(&extra, ship, cancel),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
     let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
@@ -82,12 +108,12 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
 #[trace("TC-164", "FR-150-AC-19")]
 fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_kind() {
     use filament_protocol::dispatch::{
-        dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+        Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
     };
     use filament_protocol::disposition::{ClaimSettlement, Disposition};
-    use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
+    use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
     use fsl_route::ProviderOrigin;
-    use support::projection::{claim_of, Asked};
+    use support::projection::{Asked, claim_of};
 
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
@@ -108,8 +134,19 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(refused))) =
-        dispatch(&mut boundary, fixture.linked().declarations(), &asked)
+        dispatch(
+            &mut boundary,
+            fixture.linked().declarations(),
+            &asked,
+            &mut output_admission,
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        )
     else {
         panic!("a refusal");
     };

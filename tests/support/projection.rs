@@ -11,13 +11,13 @@ use filament_exact::{
     UniverseId,
 };
 use filament_protocol::dispatch::{
-    dispatch, Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind,
-    ProtocolOutcome, ProtocolRequest, ProviderBoundary,
+    Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind, ProtocolOutcome,
+    ProtocolRequest, ProviderBoundary, dispatch,
 };
-use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
+use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_protocol::link::LinkedProtocol;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
-use fsl_foundation::witness::ObservationIdentity;
+use fsl_foundation::runtime_value_path::ObservationIdentity;
 use fsl_replay::protocol_analysis::{AssessedRootDraft, ProjectionBoundsDraft, RunBudget};
 use fsl_route::ProviderOrigin;
 
@@ -169,11 +169,17 @@ pub fn settle(
     dynamic: &Dynamic,
     role: &'static str,
     profile: &'static str,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    certification: fsl_replay::CertificationPolicy,
+    cancel: &fsl_replay::Cancel,
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let mut boundary = boundary(dynamic, role, profile);
     dispatch(
         &mut boundary,
         dynamic.linked().declarations(),
         &claim(dynamic),
+        output_admission,
+        certification,
+        cancel,
     )
 }

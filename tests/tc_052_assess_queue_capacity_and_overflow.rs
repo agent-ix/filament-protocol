@@ -8,20 +8,21 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_protocol::declarations::Capacity;
-use filament_protocol::dispatch::{dispatch, ProtocolClaimKind, ProtocolOutcome};
+use filament_protocol::dispatch::{ProtocolClaimKind, ProtocolOutcome, dispatch};
 use filament_protocol::disposition::{AssessmentUnsupported, UnsupportedCause};
 use filament_protocol::dynamics::{
-    assess_channels, ChannelAssessment, ChannelEvent, ChannelFact, ChannelOutcome, OverflowOutcome,
-    PremiseBreach, QueueViolation,
+    ChannelAssessment, ChannelEvent, ChannelFact, ChannelOutcome, OverflowOutcome, PremiseBreach,
+    QueueViolation, assess_channels,
 };
+use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
-use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
-use fsl_semantics::check::{ChannelOverflow, LossSelector};
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
-use support::dynamic::{at, message, Dynamic};
-use support::standin::{always, request, serve, Boundary, Sentinel};
+use support::dynamic::{Dynamic, at, message};
+use support::standin::{Boundary, Sentinel, always, request, serve};
 
 fn enqueue(name: &str, key: &str) -> ChannelEvent {
     ChannelEvent::Enqueue {
@@ -411,7 +412,17 @@ fn a_symbolic_capacity_is_carried_unchanged_through_link_and_dispatch_not_steppe
         )),
     );
     let asked = request(&dynamic, ProtocolClaimKind::Realizability, &["Symbolic"]);
-    let outcome = dispatch(&mut boundary, declarations, &asked);
+    let outcome = dispatch(
+        &mut boundary,
+        declarations,
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert!(
         matches!(outcome, ProtocolOutcome::Settled(_)),
         "{outcome:?}"
