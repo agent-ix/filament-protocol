@@ -246,6 +246,7 @@ fn an_unbound_symbolic_capacity_is_requires_bound_with_fsls_list_carried_unchang
 }
 
 #[test]
+#[ignore = "QSL-4627: FSL v0.3.0 analyzer record drops RequiresBound domains; returns at v0.3.1 repin"]
 #[trace("TC-209", "FR-058-AC-4")]
 fn beside_an_unbounded_root_fsls_requires_bound_names_the_capacity_with_the_domains() {
     // The recipe model as FSL ships it (unbounded `Total` and `Amount`) with a

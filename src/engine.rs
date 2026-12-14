@@ -16,14 +16,15 @@ use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
-    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, Disposed, DispositionKind,
-    Engines, analyze, analyze_items,
+    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, DispositionDiagnostic,
+    Disposed, DispositionKind, Engines, Payload, analyze, analyze_items,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
     ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityRequest, projection_item,
     realizability_item,
 };
+use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_package::CheckedPackage;
@@ -35,6 +36,7 @@ use fsl_replay::{
     TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
+use ix_trace_rs::implements;
 
 use crate::dispatch::{BackendResult, Binding, ProtocolClaimKind, replay_settlement};
 use crate::disposition::{FailureCause, FslBoundary, FslReport, UnsupportedCause};
@@ -256,8 +258,45 @@ fn settled_failure(value: TerminalValue, code: Option<CatalogCode>) -> FailureCa
 }
 
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
+#[implements("FR-058-AC-4")]
 pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
     match record.settlement {
+        // FSL carries the unbound symbolic capacities unchanged (FSpec FR-785).
+        AnalysisSettlement::Disposed(Disposed {
+            kind: DispositionKind::RequiresBound,
+            diagnostic:
+                Some(DispositionDiagnostic {
+                    payload: Payload::UnboundProtocolCapacities(capacities),
+                    ..
+                }),
+            ..
+        }) => FslReport::UnboundCapacity {
+            capacities,
+            construct: None,
+        },
+        // A requires-bound refusal, or an unbounded extent FSL refuses as
+        // unsupported (FR-272), stays the typed requires-bound disposition.
+        // The analyze record names no domain, so none is stated.
+        AnalysisSettlement::Disposed(Disposed {
+            kind: DispositionKind::RequiresBound,
+            ..
+        })
+        | AnalysisSettlement::Disposed(Disposed {
+            kind: DispositionKind::Unsupported,
+            diagnostic:
+                Some(DispositionDiagnostic {
+                    payload: Payload::Unbounded { .. },
+                    ..
+                }),
+            ..
+        }) => FslReport::RequiresBound {
+            outcome: RequiresBound {
+                domains: None,
+                capacities: Vec::new(),
+                clock_references: Vec::new(),
+            },
+            construct: None,
+        },
         AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
             diagnostic,
@@ -277,9 +316,6 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
             diagnostic: Some(found),
             ..
         }) => FslReport::Refusal(found.code),
-        // A `Disposed` record holds no domain, so a requires-bound outcome
-        // cannot be rebuilt from it: it is reported as FSL's own diagnostic
-        // on a failure, never as a result.
         AnalysisSettlement::Disposed(Disposed {
             kind, diagnostic, ..
         }) => FslReport::Failed(disposed_failure(
