@@ -6,11 +6,12 @@ mod support {
     pub mod handoff;
 }
 
+use filament_checked::model::protocol::CheckedOutstanding;
 use filament_protocol::declarations::{Capacity, JoinPolicy, Ordering};
 use filament_protocol::link::link;
+use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_package::protocol_view::{delivery, queue_capacity, Delivery, QueueCapacity};
 use fsl_package::{RoleLifetime, RoleReplication};
-use fsl_semantics::check::{ChannelOverflow, CheckedOutstanding, LossSelector};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 
@@ -181,8 +182,8 @@ fn every_channel_field_equals_the_checked_node_and_the_owners_accessors() {
         let node = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|n| n.node_id == id)
             .unwrap();
         // FSL's own accessors, read from the same checked nodes.
@@ -191,8 +192,8 @@ fn every_channel_field_equals_the_checked_node_and_the_owners_accessors() {
         let queue = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|n| n.node_id == declared.queue)
             .unwrap();
         match (queue_capacity(queue), &declared.capacity) {

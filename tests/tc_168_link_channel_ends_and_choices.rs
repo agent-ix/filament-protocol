@@ -11,10 +11,11 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{dispatch, ProtocolClaimKind};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::{channel_endpoints, choice_visibility};
-use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{worked, CANCELLED, PICK};
@@ -37,8 +38,8 @@ fn a_linked_channel_carries_its_ends_and_message_type_as_fsl_reads_them() {
         let graph_node = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|candidate| candidate.node_id == node)
             .expect("the channel node");
         let ends = channel_endpoints(graph_node).expect("FSL reads the ends");
@@ -65,8 +66,8 @@ fn a_linked_choice_carries_its_owner_and_visible_set() {
     let graph_node = dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|candidate| candidate.node_id == choice.control)
         .expect("the choice node");
     let evidence = choice_visibility(graph_node).expect("FSL reads the choice");
@@ -101,7 +102,17 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         ProtocolClaimKind::Realizability,
         &["Head", "Reject"],
     );
-    dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");
@@ -115,8 +126,8 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         let graph_node = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|candidate| &candidate.node_id == node)
             .expect("the channel node");
         let ends = channel_endpoints(graph_node).expect("FSL reads the ends");

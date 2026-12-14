@@ -9,7 +9,7 @@ mod support {
     pub mod realizability;
 }
 
-use std::cell::Cell;
+use std::{cell::Cell, convert::Infallible};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
@@ -20,20 +20,24 @@ use filament_protocol::conformance::{
     engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
 };
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, Binding, ClaimDisposition, ClaimRequest, DispositionRefusal,
-    Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+    dispatch, dispatch_claims, BackendResult, Binding, ClaimDisposition, ClaimRequest,
+    DispositionRefusal, Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::ClaimSettlement;
 use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_protocol::outcome::OperationOutcome;
 use filament_protocol::scenario::{compose, Scenario, Unexecuted};
 use filament_protocol::version_lock::{EntryKey, ManifestEntry, VersionLockManifest};
-use fsl_analyze::analyze::ProtocolItem;
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::BackendId;
 use fsl_replay::protocol_analysis::{ProjectionBoundsDraft, RunBudget};
-use fsl_replay::{ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest, ReplayRefusal};
+use fsl_replay::{
+    Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, OwnedCheckItem,
+    ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal,
+};
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
@@ -45,8 +49,8 @@ use support::dynamic::Dynamic;
 use support::projection::{assessed_root, claim, claim_of, worked, CANCELLED, PICK};
 use support::realizability::Realizability;
 
-type Request = ClaimRequest<ConformanceResult, (), CheckedNodeId>;
-type Disposition = ClaimDisposition<ConformanceResult, (), CheckedNodeId, EngineResult>;
+type Request = ClaimRequest<Infallible, (), CheckedNodeId>;
+type Disposition = ClaimDisposition<Infallible, (), CheckedNodeId, EngineResult>;
 
 const SCENARIO: &str = "IT-001-SC-01";
 const CRITERION: &str = "FR-206-AC-2";
@@ -80,6 +84,9 @@ fn dispatch_projections(
     dynamic: &Dynamic,
     profiles: &'static [&'static str],
     tamper: impl Fn(usize, &mut filament_protocol::dispatch::ProtocolRequest<()>),
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> (Vec<Request>, Vec<Disposition>) {
     let call = Cell::new(0usize);
     let mut boundary = ProviderBoundary::<Binding<()>, EngineResult>::new();
@@ -116,6 +123,9 @@ fn dispatch_projections(
         dynamic.linked().declarations(),
         &[],
         &requests,
+        output_admission,
+        certification,
+        cancel,
     );
     (requests, dispositions)
 }
@@ -165,8 +175,17 @@ fn identities(record: &ScenarioEvidence) -> Vec<&str> {
 #[trace("TC-179", "FR-206-AC-1", "FR-206-AC-2")]
 fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
     let dynamic = worked(PICK, "");
-    let (requests, dispositions) =
-        dispatch_projections(&dynamic, &["bounded-static", "unbounded"], untampered);
+    let (requests, dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static", "unbounded"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let record = record_of(&requests, dispositions).expect("every component is retained");
     assert_eq!(record.contract, INTAKE_CONTRACT);
     assert!(matches!(record.resolution, ResolutionState::Full { .. }));
@@ -199,10 +218,29 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
 #[trace("TC-179", "FR-206-AC-2")]
 fn the_axes_of_one_claim_do_not_change_with_another_claim() {
     let dynamic = worked(PICK, "");
-    let (requests, dispositions) = dispatch_projections(&dynamic, &["bounded-static"], untampered);
+    let (requests, dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let alone = record_of(&requests, dispositions).expect("composes");
-    let (requests, dispositions) =
-        dispatch_projections(&dynamic, &["bounded-static", "unbounded"], untampered);
+    let (requests, dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static", "unbounded"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let together = record_of(&requests, dispositions).expect("composes");
     let (alone, together) = (identities(&alone), identities(&together));
     // The projected claim is violated on a decisive counterexample, the request
@@ -219,8 +257,17 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
     );
 
     let sound = worked(PICK, CANCELLED);
-    let (requests, dispositions) =
-        dispatch_projections(&sound, &["bounded-static", "unbounded"], untampered);
+    let (requests, dispositions) = dispatch_projections(
+        &sound,
+        &["bounded-static", "unbounded"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let satisfied = record_of(&requests, dispositions).expect("composes");
     let satisfied = identities(&satisfied);
     assert_eq!(
@@ -235,8 +282,17 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
 #[trace("TC-179", "FR-206-AC-2")]
 fn two_claims_of_one_kind_and_axes_are_told_apart_by_position() {
     let dynamic = worked(PICK, "");
-    let (requests, dispositions) =
-        dispatch_projections(&dynamic, &["bounded-static", "bounded-static"], untampered);
+    let (requests, dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static", "bounded-static"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let record = record_of(&requests, dispositions).expect("composes");
     let identities = identities(&record);
     assert_eq!(identities.len(), 2);
@@ -253,10 +309,19 @@ fn a_refused_claim_keeps_its_kind() {
     let dynamic = worked(PICK, CANCELLED);
     // A fragment naming a role the checked package does not declare is refused
     // under FR-030 before any backend is asked.
-    let (requests, dispositions) =
-        dispatch_projections(&dynamic, &["bounded-static"], |_, request| {
+    let (requests, dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static"],
+        |_, request| {
             request.fragment.roles.push(node("NoSuchRole"));
-        });
+        },
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert!(matches!(
         &dispositions[0],
         ClaimDisposition::Protocol(ProtocolOutcome::Refused(
@@ -288,6 +353,12 @@ fn a_refused_claim_keeps_its_kind() {
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         std::slice::from_ref(&composition),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let ClaimDisposition::Composition(refused) = &dispositions[0] else {
         panic!("a composition disposition");
@@ -308,12 +379,26 @@ type Checked<'p> = ProviderBoundary<'p, Binding<()>, ConformanceResult>;
 /// A deadlock-freedom item over the fixture's protocol; a handoff carries no
 /// source to recompile, so the caller's replay refuses.
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
+    let subject = fixture.subject();
+    let certificate_subject = fixture.subject();
+    let checked_subject = ProtocolCheckSubject {
+        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        protocol: certificate_subject.protocol,
+        over: certificate_subject.over,
+        roles: certificate_subject.roles,
+        capacities: certificate_subject.capacities,
+        memory: certificate_subject.memory,
+    };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: fixture.subject(),
+            subject,
+            workers: 1,
             temporal_clock_selections: &[],
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             max_store_buffer: None,
             max_messages: None,
             ignore_memory_constraints: false,
@@ -321,14 +406,16 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             limits: ModelCheckLimits::default(),
         },
         certificate: ProtocolCertificateRequest {
-            subject: fixture.subject(),
+            subject: checked_subject,
+            package_provision: Ok(None),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_| Err(ReplayRefusal::SourceCount(0))),
+        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        engines: EngineBounds::default(),
     }
 }
 
@@ -337,7 +424,8 @@ fn checked(fixture: &Realizability) -> Checked<'_> {
     boundary
         .register(
             conformance_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture)),
+            FslProtocolCheck::new(move |_: &Binding<()>| fixture.conformance(item(fixture)))
+                .expect("FSL's engines register"),
         )
         .expect("the registration is accepted");
     boundary
@@ -353,20 +441,27 @@ fn conformance_claim(fixture: &Realizability) -> filament_protocol::dispatch::Pr
 }
 
 /// The real checker's result for the fixture, if it settles one.
-fn conformance_result(fixture: &Realizability) -> Option<ConformanceResult> {
+fn conformance_result(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Option<ConformanceResult> {
     match dispatch(
         &mut checked(fixture),
         fixture.linked().declarations(),
         &conformance_claim(fixture),
+        output_admission,
+        CertificationPolicy::AdmitAny,
+        cancel,
     ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) => Some(result),
         _ => None,
     }
 }
 
-fn compose_conformance(
-    requests: &[ClaimRequest<ConformanceResult, (), CheckedNodeId>],
-    dispositions: Vec<ClaimDisposition<ConformanceResult, (), CheckedNodeId, ConformanceResult>>,
+fn compose_conformance<G: BackendResult>(
+    requests: &[ClaimRequest<G, (), CheckedNodeId>],
+    dispositions: Vec<ClaimDisposition<G, (), CheckedNodeId, ConformanceResult>>,
 ) -> ScenarioEvidence {
     let budget = Budget::nothing_granted();
     let inventory = production_inventory().expect("the inventory reconciles");
@@ -393,10 +488,27 @@ fn compose_conformance(
 fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() {
     // A passed-through result of FSL's checker is read, not assumed completed.
     let sound = Realizability::worked(PICK, CANCELLED);
-    let result = conformance_result(&sound).expect("the checker decides the claim");
+    let requested_result = conformance_result(
+        &sound,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker decides the claim");
+    let disposition_result = conformance_result(
+        &sound,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker decides the same claim again");
     let record = compose_conformance(
-        &[ClaimRequest::GlobalConformance(result.clone())],
-        vec![ClaimDisposition::GlobalConformance(result)],
+        &[ClaimRequest::GlobalConformance(requested_result)],
+        vec![ClaimDisposition::GlobalConformance(disposition_result)],
     );
     assert_eq!(
         identities(&record),
@@ -409,22 +521,46 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let ship = "send C1 via Cap as (c1: PickMsg) { true };\n\
         send C2 via Cap as (c2: PickMsg) { true };";
     let deadlocked = Realizability::worked_with(&extra, ship, CANCELLED);
-    let result = conformance_result(&deadlocked).expect("the checker settles a record");
+    let requested_result = conformance_result(
+        &deadlocked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker settles a record");
+    let disposition_result = conformance_result(
+        &deadlocked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker settles the same record again");
     let record = compose_conformance(
-        &[ClaimRequest::GlobalConformance(result.clone())],
-        vec![ClaimDisposition::GlobalConformance(result)],
+        &[ClaimRequest::GlobalConformance(requested_result)],
+        vec![ClaimDisposition::GlobalConformance(disposition_result)],
     );
     assert!(!identities(&record)[0].contains(":violated:"));
 
     // A requires-bound outcome of the same checker is a refusal, not a row and
     // not completed.
     let unbounded = Realizability::unbounded();
-    let request = ClaimRequest::Protocol(conformance_claim(&unbounded));
-    let dispositions = dispatch_claims::<ConformanceResult, (), CheckedNodeId, ConformanceResult>(
+    let request: ClaimRequest<Infallible, (), CheckedNodeId> =
+        ClaimRequest::Protocol(conformance_claim(&unbounded));
+    let dispositions = dispatch_claims::<Infallible, (), CheckedNodeId, ConformanceResult>(
         &mut checked(&unbounded),
         unbounded.linked().declarations(),
         &[],
         std::slice::from_ref(&request),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     let record = compose_conformance(std::slice::from_ref(&request), dispositions);
     assert_eq!(
@@ -446,8 +582,17 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
     let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let key = key();
     let compose_with = |manifest: &VersionLockManifest, owners: &[(&str, &EntryKey)]| {
-        let (requests, dispositions) =
-            dispatch_projections(&dynamic, &["bounded-static"], untampered);
+        let (requests, dispositions) = dispatch_projections(
+            &dynamic,
+            &["bounded-static"],
+            untampered,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 100_000,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         compose(
             &Scenario {
                 integration: Integration::It001,
@@ -495,8 +640,17 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
     assert!(!refused.expect("refused").to_string().is_empty());
 
     // Dispositions that are not one per requested claim are not a record.
-    let (requests, mut dispositions) =
-        dispatch_projections(&dynamic, &["bounded-static"], untampered);
+    let (requests, mut dispositions) = dispatch_projections(
+        &dynamic,
+        &["bounded-static"],
+        untampered,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     dispositions.clear();
     assert_eq!(
         record_of(&requests, dispositions).err(),

@@ -29,11 +29,21 @@ type Decided = CompositionOutcome<Entry>;
 
 /// Settle `requests` through the one dispatch path, in order.
 fn settle(dynamic: &Dynamic, requests: Vec<Claims>) -> Vec<Settled> {
+    let mut admission = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        },
+    );
+    let cancel = fsl_replay::Cancel::new();
     dispatch_claims(
         &mut Boundary::new(),
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         &requests,
+        &mut admission,
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &cancel,
     )
 }
 
@@ -54,6 +64,36 @@ fn composed(disposition: Settled) -> Decided {
         ClaimDisposition::Composition(outcome) => outcome,
         other => panic!("not a composition disposition: {other:?}"),
     }
+}
+
+fn composition_ref(disposition: &Settled) -> &Composition<Entry> {
+    match disposition {
+        ClaimDisposition::Composition(CompositionOutcome::Decided(composition)) => composition,
+        other => panic!("not a decided composition disposition: {other:?}"),
+    }
+}
+
+fn refusal_ref(disposition: &Settled) -> &DispositionRefusal {
+    match disposition {
+        ClaimDisposition::Composition(CompositionOutcome::Refused(refusal)) => refusal,
+        other => panic!("not a refused composition disposition: {other:?}"),
+    }
+}
+
+fn assert_same_composition(actual: &Composition<Entry>, expected: &Composition<Entry>) {
+    assert_eq!(actual.verdict(), expected.verdict());
+    assert_eq!(actual.binding, expected.binding);
+    assert_eq!(actual.discharges, expected.discharges);
+    assert_eq!(actual.undischarged, expected.undischarged);
+    assert_eq!(actual.cycles, expected.cycles);
+    assert_eq!(actual.counterexamples, expected.counterexamples);
+}
+
+fn assert_global_conformance(disposition: &Settled) {
+    assert!(matches!(
+        disposition,
+        ClaimDisposition::GlobalConformance(CONFORMANT)
+    ));
 }
 
 fn decided(outcome: Decided) -> Composition<Entry> {
@@ -132,12 +172,13 @@ fn a_refused_composition_leaves_another_claim_unchanged() {
             Claims::Composition(sound),
         ],
     );
-    assert!(matches!(
-        composed(together[1].clone()),
-        CompositionOutcome::Refused(_)
-    ));
-    assert_eq!(together[0], alone[0]);
-    assert_eq!(together[2], alone[1]);
+    assert_eq!(
+        refusal_ref(&together[1]),
+        &DispositionRefusal::NoSourceIdentity
+    );
+    assert_global_conformance(&together[0]);
+    assert_global_conformance(&alone[0]);
+    assert_same_composition(composition_ref(&together[2]), composition_ref(&alone[1]));
 }
 
 // ---------------------------------------------------------------- TC-200
@@ -155,8 +196,8 @@ fn a_conformance_result_neither_decides_nor_is_decided_by_a_composition() {
             Claims::Composition(asked.clone()),
         ],
     );
-    assert_eq!(beside[0], ClaimDisposition::GlobalConformance(CONFORMANT));
-    assert_eq!(composed(beside[1].clone()), alone);
+    assert_global_conformance(&beside[0]);
+    assert_same_composition(composition_ref(&beside[1]), &decided(alone));
     // A composition that is not proved stays so beside a conformant result.
     let mut unproved = asked;
     unproved.guarantees[0].label = ItemLabel::Inconclusive;
@@ -167,37 +208,49 @@ fn a_conformance_result_neither_decides_nor_is_decided_by_a_composition() {
             Claims::Composition(unproved),
         ],
     );
-    assert_eq!(
-        decided(composed(beside[1].clone())).verdict(),
-        Verdict::Unproved
-    );
+    assert_eq!(composition_ref(&beside[1]).verdict(), Verdict::Unproved,);
 }
 
 /// One claim per component, each with that component removed or substituted.
-fn broken_components(dynamic: &Dynamic, whole: &Req) -> Vec<(&'static str, Req)> {
+fn broken_components(
+    dynamic: &Dynamic,
+    whole: &Req,
+) -> Vec<(&'static str, Req, DispositionRefusal)> {
     let stranger = foreign(dynamic);
     let mut cases = Vec::new();
-    let mut vary = |name, change: &dyn Fn(&mut Req)| {
+    let mut vary = |name, refusal, change: &dyn Fn(&mut Req)| {
         let mut broken = whole.clone();
         change(&mut broken);
-        cases.push((name, broken));
+        cases.push((name, broken, refusal));
     };
-    vary("fragment removed", &|r| r.fragment = Default::default());
-    vary("fragment substituted", &|r| {
-        r.fragment.channels = vec![stranger.clone()];
+    vary("fragment removed", DispositionRefusal::NoFragment, &|r| {
+        r.fragment = Default::default()
     });
-    vary("assumption substituted", &|r| {
-        r.assumptions = vec![stranger.clone()];
-    });
-    vary("source substituted", &|r| {
-        r.sources = vec![stranger.clone()]
-    });
-    vary("guarantee substituted", &|r| {
-        r.guarantees[0].id = stranger.clone();
-    });
-    vary("proof edge substituted", &|r| {
-        r.guarantees[0].uses = vec![stranger.clone()];
-    });
+    vary(
+        "fragment substituted",
+        DispositionRefusal::UndeclaredChannel(stranger.clone()),
+        &|r| r.fragment.channels = vec![stranger.clone()],
+    );
+    vary(
+        "assumption substituted",
+        DispositionRefusal::UndeclaredAssumption(stranger.clone()),
+        &|r| r.assumptions = vec![stranger.clone()],
+    );
+    vary(
+        "source substituted",
+        DispositionRefusal::UndeclaredSource(stranger.clone()),
+        &|r| r.sources = vec![stranger.clone()],
+    );
+    vary(
+        "guarantee substituted",
+        DispositionRefusal::UndeclaredGuarantee(stranger.clone()),
+        &|r| r.guarantees[0].id = stranger.clone(),
+    );
+    vary(
+        "proof edge substituted",
+        DispositionRefusal::UndeclaredGuarantee(stranger.clone()),
+        &|r| r.guarantees[0].uses = vec![stranger.clone()],
+    );
     cases
 }
 
@@ -208,7 +261,7 @@ fn removing_or_substituting_a_component_refuses_only_that_disposition() {
     let whole = request(&dynamic);
     let alone = compose(&dynamic, &whole);
     assert_eq!(decided(alone.clone()).verdict(), Verdict::Proved);
-    for (name, broken) in broken_components(&dynamic, &whole) {
+    for (name, broken, expected_refusal) in broken_components(&dynamic, &whole) {
         let settled = settle(
             &dynamic,
             vec![
@@ -216,9 +269,8 @@ fn removing_or_substituting_a_component_refuses_only_that_disposition() {
                 Claims::Composition(whole.clone()),
             ],
         );
-        let first = composed(settled[0].clone());
-        assert!(matches!(first, CompositionOutcome::Refused(_)), "{name}");
-        assert_eq!(composed(settled[1].clone()), alone, "{name}");
+        assert_eq!(refusal_ref(&settled[0]), &expected_refusal, "{name}");
+        assert_same_composition(composition_ref(&settled[1]), &decided(alone.clone()));
     }
     // A decisive verdict retaining no source identity is refused.
     let mut unsourced = whole;
@@ -589,7 +641,7 @@ fn a_cyclic_claim_leaves_an_acyclic_claim_unchanged() {
             Claims::Composition(acyclic),
         ],
     );
-    assert_eq!(composed(beside[1].clone()), alone);
+    assert_same_composition(composition_ref(&beside[1]), &decided(alone));
 }
 
 #[test]

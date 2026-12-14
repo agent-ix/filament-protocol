@@ -5,6 +5,8 @@
 mod support {
     pub mod handoff;
     pub mod limits;
+    #[allow(dead_code)]
+    pub mod observation_owner;
 }
 
 use std::collections::BTreeMap;
@@ -23,13 +25,15 @@ use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, CompletenessRecord, EvidencePackage,
     EvidencePosition, EvidenceRef, EvidenceRequest, ExecutionDisposition, ExecutionOrigin,
     Indeterminate, Payload, Receipt, Relation, SemanticTriggerIdentity, TemporalEvidenceLimits,
-    TraceBinding, TriggerDelivery, TriggerEvidence,
+    TemporalEvidenceSettlement, TraceBinding, TriggerDelivery, TriggerEvidence,
 };
-use fsl_eval::temporal::{ClockCover, ProgressClosure, ProgressCompleteness, Valuation};
+use fsl_eval::temporal::{ClockCover, Valuation};
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::{BarePackage, BareSupply};
 use ix_trace_rs::trace;
 use support::handoff::{join_budget, written};
 use support::limits::UNLIMITED;
+use support::observation_owner::admitted_producer;
 
 fn handoff(kind: &str) -> AdmittedHandoff {
     let handoff = written(kind, Corpus::None);
@@ -50,6 +54,7 @@ fn handoff(kind: &str) -> AdmittedHandoff {
 
 fn bare(admitted: &AdmittedHandoff) -> BarePackage<'_> {
     BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
             BareSupply {
                 identities: admitted.identities(),
@@ -137,6 +142,7 @@ fn unlimited() -> Meter {
 #[test]
 #[trace("FR-046-AC-1", "TC-152")]
 fn the_record_is_what_fsls_evidence_call_reports() {
+    let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
     let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
@@ -145,9 +151,10 @@ fn the_record_is_what_fsls_evidence_call_reports() {
     for clause in &ids {
         let asked = request(&evidence, clause, 3);
         let direct = evidence
-            .evaluate_temporal_evidence(clause, &asked, &mut unlimited())
+            .evaluate_temporal_evidence(&producer, clause, &asked, &mut unlimited())
             .expect("FSL's call");
-        let record = assess(&evidence, clause, &asked, &mut unlimited()).expect("the record");
+        let record =
+            assess(&evidence, &producer, clause, &asked, &mut unlimited()).expect("the record");
         assert_eq!(record, EvidenceRecord::from(direct.result()));
         assert_eq!(record.activation, ActivationState::Active);
         assert_eq!(
@@ -156,7 +163,7 @@ fn the_record_is_what_fsls_evidence_call_reports() {
         );
         assert_eq!(
             record.settlement,
-            Some(fsl_eval::temporal::evidence::Settlement::ClosedScope)
+            Some(TemporalEvidenceSettlement::ClosedScope)
         );
         assert_eq!(record.support.len(), 3, "one supporting atom per position");
 
@@ -164,7 +171,8 @@ fn the_record_is_what_fsls_evidence_call_reports() {
         for position in &mut falsified.positions {
             position.valuations = BTreeMap::from([(0, Valuation::False)]);
         }
-        let changed = assess(&evidence, clause, &falsified, &mut unlimited()).expect("record");
+        let changed =
+            assess(&evidence, &producer, clause, &falsified, &mut unlimited()).expect("record");
         assert_ne!(changed, record, "a changed valuation changes the record");
     }
 }
@@ -256,6 +264,7 @@ fn cause(failure: &CallFailure) -> String {
 #[test]
 #[trace("FR-046-AC-4", "TC-152")]
 fn call_refusals_keep_their_cause_names_and_charge_nothing() {
+    let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
     let evidence = package(&bare, &mut join_budget()).expect("constructs");
@@ -264,8 +273,8 @@ fn call_refusals_keep_their_cause_names_and_charge_nothing() {
     let model = admitted
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &*node.node_tag == "model")
         .expect("a model node")
         .node_id
@@ -297,10 +306,12 @@ fn call_refusals_keep_their_cause_names_and_charge_nothing() {
     for (expected, node, asked) in cases {
         let mut meter = unlimited();
         let direct = evidence
-            .evaluate_temporal_evidence(node, asked, &mut unlimited())
+            .evaluate_temporal_evidence(&producer, node, asked, &mut unlimited())
             .expect_err(expected);
         assert_eq!(cause(&direct), expected, "FSL's own cause");
-        let Err(EvidenceRefusal::Call(failure)) = assess(&evidence, node, asked, &mut meter) else {
+        let Err(EvidenceRefusal::Call(failure)) =
+            assess(&evidence, &producer, node, asked, &mut meter)
+        else {
             panic!("{expected}: a call refusal");
         };
         assert_eq!(
@@ -315,7 +326,7 @@ fn call_refusals_keep_their_cause_names_and_charge_nothing() {
         );
     }
     // The control: the unedited request is answered.
-    assert!(assess(&evidence, clause, &base, &mut unlimited()).is_ok());
+    assert!(assess(&evidence, &producer, clause, &base, &mut unlimited()).is_ok());
 }
 
 /// FR-046-AC-5: the bytes reader refuses two name rows for one clause
@@ -331,8 +342,8 @@ fn the_reader_refuses_the_rows_that_would_be_ambiguous() {
     let names = json["temporal_clause_names"]
         .as_array_mut()
         .expect("name rows");
-    let first = names[0]["declaration"].clone();
-    names[1]["declaration"] = first;
+    let first = names[0].clone();
+    names[1] = first;
     let bytes = serde_json::to_vec(&json).expect("edited package");
     let result = read_checked_package(
         &bytes,
@@ -355,12 +366,13 @@ fn the_reader_refuses_the_rows_that_would_be_ambiguous() {
 #[test]
 #[trace("FR-046-AC-6", "TC-152")]
 fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
+    let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
     let evidence = package(&bare, &mut join_budget()).expect("constructs");
     let clause = &clauses(&evidence)[0];
     let base = request(&evidence, clause, 3);
-    let held = assess(&evidence, clause, &base, &mut unlimited()).expect("a record");
+    let held = assess(&evidence, &producer, clause, &base, &mut unlimited()).expect("a record");
     assert_eq!(held.truth, Some(fsl_eval::temporal::evidence::Truth::True));
 
     let mut no_anchor = base.clone();
@@ -374,7 +386,8 @@ fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
         ("withdrawn anchor", unknown_anchor),
         ("no positions", no_positions),
     ] {
-        let record = assess(&evidence, clause, &asked, &mut unlimited()).expect("a record");
+        let record =
+            assess(&evidence, &producer, clause, &asked, &mut unlimited()).expect("a record");
         assert_eq!(record.truth, None, "{name} has no truth");
         assert_eq!(record.settlement, None, "{name} settles nothing");
         assert_eq!(record.activation, ActivationState::Unavailable, "{name}");
@@ -395,6 +408,7 @@ fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
 #[test]
 #[trace("FR-046-AC-1", "TC-152")]
 fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
+    let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
     let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
@@ -406,11 +420,13 @@ fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
                 BTreeMap::from([(id("o1"), BTreeMap::from([(0, Valuation::False)]))]);
         }
         let direct = evidence
-            .evaluate_temporal_evidence(clause, &carried, &mut unlimited())
+            .evaluate_temporal_evidence(&producer, clause, &carried, &mut unlimited())
             .expect("FSL accepts the per-instance valuations");
-        let record = assess(&evidence, clause, &carried, &mut unlimited()).expect("the record");
+        let record =
+            assess(&evidence, &producer, clause, &carried, &mut unlimited()).expect("the record");
         assert_eq!(record, EvidenceRecord::from(direct.result()));
-        let baseline = assess(&evidence, clause, &shared, &mut unlimited()).expect("baseline");
+        let baseline =
+            assess(&evidence, &producer, clause, &shared, &mut unlimited()).expect("baseline");
         assert_eq!(record, baseline, "R's atoms are shared, not instance-bound");
     }
 }
@@ -425,6 +441,7 @@ fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
 #[test]
 #[trace("FR-046-AC-7", "TC-152")]
 fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
+    let producer = admitted_producer();
     let admitted = handoff("instance_bound");
     let bare = bare(&admitted);
     let evidence = package(&bare, &mut join_budget()).expect("the package constructs");
@@ -457,8 +474,16 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
         }
         asked
     };
-    let record =
-        |entry| assess(&evidence, clause, &asked(entry), &mut unlimited()).expect("record");
+    let record = |entry| {
+        assess(
+            &evidence,
+            &producer,
+            clause,
+            &asked(entry),
+            &mut unlimited(),
+        )
+        .expect("record")
+    };
     let held = record(Some(Valuation::True));
     let broken = record(Some(Valuation::False));
     let absent = record(None);
@@ -468,7 +493,7 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
         position.valuations = BTreeMap::from([(0, Valuation::True)]);
     }
     assert_eq!(
-        assess(&evidence, clause, &shared_true, &mut unlimited()).expect("record"),
+        assess(&evidence, &producer, clause, &shared_true, &mut unlimited()).expect("record"),
         broken,
         "a shared valuation does not stand in for the instance's"
     );

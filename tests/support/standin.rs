@@ -9,23 +9,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{
     BackendResult, Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind,
     ProtocolRequest, ProviderBoundary,
 };
 use filament_protocol::disposition::{FslBoundary, FslReport};
-use fsl_foundation::source::provenance::OccurrenceKey;
-use fsl_foundation::witness::{
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_foundation::BackendId;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TracePosition,
-    Truth,
+    DecidingElement, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord,
+    TracePosition, Truth,
 };
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
-use fsl_semantics::check::Capability;
 
 use super::dynamic::Dynamic;
 
@@ -38,7 +38,7 @@ pub type Asked = Binding<Assumptions>;
 pub type Boundary = ProviderBoundary<'static, Asked, Sentinel>;
 
 /// The result a stand-in returns, with the parts the dispatcher reads.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct Sentinel {
     pub label: &'static str,
     pub truth: Truth,
@@ -48,6 +48,45 @@ pub struct Sentinel {
     pub terminal: Option<TerminalRecord>,
     pub inconclusive: Option<InconclusiveCause>,
     pub artifact: Option<&'static str>,
+}
+
+/// The protocol-family witness fields relevant to carrying a stand-in result.
+#[derive(Debug, Eq, PartialEq)]
+pub struct WitnessIdentity {
+    pub quantifier: Option<OccurrenceKey>,
+    pub deciding_element: DecidingElement,
+    pub index: Option<u64>,
+    pub observation: ObservationIdentity,
+    pub subject: ValuePathSubject,
+    pub trace_position: Option<TracePosition>,
+}
+
+/// Capture the equality-bearing protocol witness identity without cloning an FSL record.
+pub fn witness_identity(witness: &SeparatingWitnessRecord) -> WitnessIdentity {
+    assert!(witness.deciding_comparison.is_none());
+    assert!(witness.operands.is_none());
+    assert!(witness.decision_path.is_none());
+    assert!(witness.value_path.steps.is_empty());
+    WitnessIdentity {
+        quantifier: witness.quantifier.clone(),
+        deciding_element: witness.deciding_element.clone(),
+        index: witness.index,
+        observation: witness.value_path.observation.clone(),
+        subject: witness.value_path.subject.clone(),
+        trace_position: witness.trace_position.clone(),
+    }
+}
+
+/// Assert the simple stand-in payload without requiring structural equality on FSL records.
+pub fn assert_simple_result(actual: &Sentinel, label: &'static str) {
+    assert_eq!(actual.label, label);
+    assert_eq!(actual.truth(), Truth::Satisfied);
+    assert_eq!(actual.basis(), SettlementBasis::ClosedScope);
+    assert!(actual.witness.is_none());
+    assert!(actual.record.is_none());
+    assert!(actual.terminal.is_none());
+    assert!(actual.inconclusive.is_none());
+    assert!(actual.artifact.is_none());
 }
 
 impl Sentinel {
@@ -86,7 +125,7 @@ impl BackendResult for Sentinel {
     }
 }
 
-pub type Reply = Box<dyn Fn(&Bind) -> FslReport<Sentinel>>;
+pub type Reply = Box<dyn FnMut(&Bind) -> FslReport<Sentinel>>;
 
 /// The calls a stand-in received.
 #[derive(Clone, Default)]
@@ -113,7 +152,13 @@ impl Standin {
 }
 
 impl FslBoundary<Asked, Sentinel> for Standin {
-    fn report(&mut self, bound: &Asked) -> FslReport<Sentinel> {
+    fn report(
+        &mut self,
+        bound: &Asked,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        _certification: fsl_replay::CertificationPolicy,
+        _cancel: &fsl_replay::Cancel,
+    ) -> FslReport<Sentinel> {
         self.calls.0.borrow_mut().push(bound.clone());
         (self.answer)(bound)
     }
@@ -153,7 +198,27 @@ pub fn serve(boundary: &mut Boundary, name: &str, kinds: &[Capability], answer: 
 
 /// An answer that returns `result` for every call.
 pub fn always(result: Sentinel) -> Reply {
-    Box::new(move |_| FslReport::Result(result.clone()))
+    let repeatable = result.witness.is_none()
+        && result.record.is_none()
+        && result.terminal.is_none()
+        && result.inconclusive.is_none();
+    let label = result.label;
+    let truth = result.truth;
+    let basis = result.basis;
+    let artifact = result.artifact;
+    let mut first = Some(result);
+    Box::new(move |_| {
+        let result = first.take().unwrap_or_else(|| {
+            assert!(
+                repeatable,
+                "a non-cloneable stand-in result was requested again"
+            );
+            let mut result = Sentinel::new(label, truth, basis);
+            result.artifact = artifact;
+            result
+        });
+        FslReport::Result(result)
+    })
 }
 
 /// A request over the fragment of the channels `channels` and roles `S`, `R`,
@@ -202,6 +267,9 @@ pub fn witness(dynamic: &Dynamic, steps: Vec<ValuePathStep>) -> SeparatingWitnes
     let occurrence = OccurrenceKey::generated(dynamic.key(dynamic.clause()));
     SeparatingWitnessRecord {
         quantifier: Some(occurrence.clone()),
+        deciding_comparison: None,
+        operands: None,
+        decision_path: None,
         deciding_element: fsl_replay::DecidingElement::Value(filament_exact::Value::Integer(
             filament_exact::Integer::from(600_i64),
         )),

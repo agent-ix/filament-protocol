@@ -17,7 +17,7 @@ use filament_protocol::dynamics::ObservationRef;
 use filament_protocol::ids::{MessageId, RoleInstanceId, WorkflowInstanceId};
 use filament_protocol::link::{link, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
-use fsl_semantics::check::wire_id::WireGraph;
+use fsl_package::wire_id::WireGraph;
 
 use super::handoff::{join_budget, request, written_request};
 
@@ -198,8 +198,8 @@ impl Dynamic {
         };
         let clause = package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| &*node.semantic_form == "protocol_clause")
             .expect("a protocol clause")
             .node_id
@@ -231,8 +231,8 @@ impl Dynamic {
     pub fn named(&self, form: &str, name: &str) -> CheckedNodeId {
         self.package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| {
                 &*node.semantic_form == form
                     && node

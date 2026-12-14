@@ -12,14 +12,18 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_exact::{Integer, Value};
 use filament_protocol::dispatch::{
     dispatch, result_contract, BackendResult, DispositionRefusal, ProtocolClaimKind,
     ProtocolOutcome, WITNESS_RESULT_CONTRACT,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
-use fsl_replay::{DecidingElement, SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::{
+    runtime_value_path_json, Cancel, CertificationPolicy, DecidingElement, SeparatingWitnessRecord,
+    SettlementBasis, Truth,
+};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{CANCELLED, PICK};
@@ -28,7 +32,33 @@ use support::standin::{always, request, serve, Boundary, Sentinel};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
-fn dispatched(result: Sentinel) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
+fn assert_same_witness(actual: &SeparatingWitnessRecord, expected: &SeparatingWitnessRecord) {
+    assert_eq!(actual.quantifier, expected.quantifier);
+    assert_eq!(actual.deciding_comparison, expected.deciding_comparison);
+    assert_eq!(actual.decision_path, expected.decision_path);
+    assert_eq!(actual.deciding_element, expected.deciding_element);
+    assert_eq!(actual.index, expected.index);
+    assert_eq!(actual.trace_position, expected.trace_position);
+    assert!(actual.operands.is_none());
+    assert!(expected.operands.is_none());
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_000_000,
+    });
+    assert_eq!(
+        runtime_value_path_json(&actual.value_path, Some(&mut admission))
+            .expect("the actual witness path has a wire projection"),
+        runtime_value_path_json(&expected.value_path, Some(&mut admission))
+            .expect("the expected witness path has a wire projection")
+    );
+}
+
+fn dispatched(
+    result: Sentinel,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
+) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     serve(
@@ -41,6 +71,9 @@ fn dispatched(result: Sentinel) -> ProtocolOutcome<Sentinel, support::standin::B
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, KIND, &["Head"]),
+        output_admission,
+        certification,
+        cancel,
     )
 }
 
@@ -60,14 +93,28 @@ fn decisive(
 #[trace("TC-148", "FR-302-AC-1")]
 fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     let fixture = Realizability::worked(PICK, "");
-    let result = settle(&fixture);
+    let result = settle(
+        &fixture,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let record = result
         .run_record()
         .expect("a realizability result has its record");
     let witness = result
         .witness()
         .expect("a decisive result carries a witness");
-    assert!(record.witness_is(witness));
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_000_000,
+    });
+    assert!(record
+        .witness_is(witness, &mut output_admission)
+        .expect("witness comparison"));
     assert_eq!(
         record.trace_position().map(|position| position.to_string()),
         witness
@@ -80,21 +127,37 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     assert!(record.deciding_node().is_some());
     // A stand-in agreeing with the record carries the same witness.
     let (_, held) = refuted_record();
-    let outcome = dispatched(decisive(
-        SettlementBasis::DecisiveCounterexample,
-        Some(held.clone()),
-    ));
+    let outcome = dispatched(
+        decisive(SettlementBasis::DecisiveCounterexample, Some(held.clone())),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");
     };
-    assert_eq!(result.witness, Some(held));
+    assert_same_witness(
+        result.witness.as_ref().expect("the dispatched witness"),
+        &held,
+    );
 }
 
 #[test]
 #[trace("TC-148", "FR-302-AC-2")]
 fn a_basis_that_is_not_decisive_carries_no_witness() {
     let fixture = Realizability::worked(PICK, CANCELLED);
-    let result = settle(&fixture);
+    let result = settle(
+        &fixture,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
     assert!(!result
@@ -109,17 +172,37 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
         let (_, held) = refuted_record();
         let mut stray = decisive(basis, Some(held));
         stray.truth = Truth::Satisfied;
-        assert_eq!(
-            dispatched(stray),
-            ProtocolOutcome::Refused(DispositionRefusal::WitnessWithoutDecisiveBasis),
-            "{basis:?}"
+        let outcome = dispatched(
+            stray,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 1_000_000,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                ProtocolOutcome::Refused(DispositionRefusal::WitnessWithoutDecisiveBasis)
+            ),
+            "{basis:?}: {outcome:?}"
         );
     }
     // A decisive basis without its witness refuses the result.
-    assert_eq!(
-        dispatched(decisive(SettlementBasis::DecisiveCounterexample, None)),
-        ProtocolOutcome::Refused(DispositionRefusal::DecisiveWithoutWitness)
+    let outcome = dispatched(
+        decisive(SettlementBasis::DecisiveCounterexample, None),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
+    assert!(matches!(
+        outcome,
+        ProtocolOutcome::Refused(DispositionRefusal::DecisiveWithoutWitness)
+    ));
 }
 
 #[test]
@@ -138,19 +221,25 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     changed.push(display);
     let mut quantified = held.clone();
     quantified.quantifier = Some(
-        fsl_foundation::source::provenance::OccurrenceKey::generated(
+        filament_semantic_value::provenance::OccurrenceKey::generated(
             Dynamic::with("workflow", 3).key(Dynamic::with("workflow", 3).clause()),
         ),
     );
     changed.push(quantified);
     for witness in changed {
-        assert_eq!(
-            dispatched(decisive(
-                SettlementBasis::DecisiveCounterexample,
-                Some(witness)
-            )),
-            ProtocolOutcome::Refused(DispositionRefusal::WitnessNotTheRecords)
+        let outcome = dispatched(
+            decisive(SettlementBasis::DecisiveCounterexample, Some(witness)),
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 1_000_000,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         );
+        assert!(matches!(
+            outcome,
+            ProtocolOutcome::Refused(DispositionRefusal::WitnessNotTheRecords)
+        ));
     }
 }
 
@@ -161,7 +250,15 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
     let mut bare = decisive(SettlementBasis::DecisiveCounterexample, Some(held));
     bare.record = None;
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(found))) =
-        dispatched(bare)
+        dispatched(
+            bare,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 1_000_000,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        )
     else {
         panic!("settles unsupported");
     };
@@ -179,7 +276,17 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
     // FSL's own engine writes the record, so its refutation is carried
     // (FR-150-AC-17).
     let fixture = Realizability::worked(PICK, "");
-    assert!(settle(&fixture).witness().is_some());
+    assert!(settle(
+        &fixture,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new()
+    )
+    .witness()
+    .is_some());
 }
 
 #[test]
@@ -190,7 +297,15 @@ fn a_witness_bearing_result_is_produced_under_the_draft_two_contract() {
         "filament.protocol.result/v1-draft.2"
     );
     let fixture = Realizability::worked(PICK, "");
-    let result = settle(&fixture);
+    let result = settle(
+        &fixture,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result_contract(&result), Some(WITNESS_RESULT_CONTRACT));
     let mut recordless = Sentinel::new("none", Truth::Satisfied, SettlementBasis::ClosedScope);
     recordless.record = None;

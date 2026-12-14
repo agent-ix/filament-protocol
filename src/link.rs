@@ -28,6 +28,7 @@
 //! ```
 
 use crate::declarations::Declarations;
+use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedProtocolActivationRow, CheckedSemanticNodeV2,
     CheckedSourceMapEntry, CheckedTerm, LiteralKind, TemporalBinding,
@@ -35,9 +36,8 @@ use filament_contract_model::{
 use fsl_package::checked_views::temporal_subject;
 use fsl_package::protocol_view::{
     causal_relation, control_operation, delivery, locus, protocol_view, temporal_binding,
-    CausalEdge, ControlOperation, ProtocolView, Scheduling, ViewRefusal,
+    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal,
 };
-use fsl_semantics::check::TemporalProfile;
 
 /// A consumer-owned refusal produced while linking an admitted protocol.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,9 +105,9 @@ pub(crate) fn node<'a>(
 ) -> Option<&'a CheckedSemanticNodeV2> {
     package
         .graph()
-        .nodes
-        .iter()
-        .find(|node| &node.node_id == id)
+        .nodes()
+        .find(|node| node.node_id.as_ref() == id)
+        .map(|node| node.resolved_node())
 }
 
 pub(crate) fn argument<'a>(
@@ -119,7 +119,9 @@ pub(crate) fn argument<'a>(
         return None;
     };
     arguments.iter().find_map(|argument| match argument {
-        CheckedTerm::Binding { name: bound, value } if &**bound == name => Some(value.as_ref()),
+        CheckedTerm::Binding {
+            name: bound, value, ..
+        } if &**bound == name => Some(value.as_ref()),
         _ => None,
     })
 }
@@ -132,7 +134,7 @@ pub(crate) fn reference(term: &CheckedTerm) -> Option<&CheckedNodeId> {
 }
 
 fn integer(term: &CheckedTerm) -> Option<u64> {
-    let CheckedTerm::Aggregate { members } = term else {
+    let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
     let [CheckedTerm::Literal {
@@ -199,7 +201,7 @@ pub struct LinkedProtocol {
     terminal: Option<CheckedNodeId>,
     scheduling: Option<Scheduling>,
     activation: Vec<CheckedProtocolActivationRow>,
-    edges: Vec<CausalEdge>,
+    edges: Vec<ProtocolCausalEdge>,
     declarations: Declarations,
 }
 
@@ -210,7 +212,7 @@ fn owned(ids: &[&CheckedNodeId]) -> Vec<CheckedNodeId> {
 impl LinkedProtocol {
     fn of(
         view: &ProtocolView<'_>,
-        edges: &[CausalEdge],
+        edges: &[ProtocolCausalEdge],
         requirement_terms: Vec<CheckedTerm>,
         temporal_bindings: Vec<TemporalBinding>,
         declarations: Declarations,
@@ -315,20 +317,24 @@ impl LinkedProtocol {
     }
 
     /// The causal edges, exactly as FSL's `causal_relation` returns them.
-    pub fn edges(&self) -> &[CausalEdge] {
+    pub fn edges(&self) -> &[ProtocolCausalEdge] {
         &self.edges
     }
 }
 
 /// Whether the profile `identity` selects a clock: the reader's rule for which
-/// clauses own a `temporal_bindings` row.
+/// clauses own a `temporal_bindings` row. An identity that names no
+/// profile selects none.
 fn is_clock_configured(identity: &str) -> bool {
-    TemporalProfile::from_identity(identity).is_some_and(|profile| {
-        !matches!(
-            profile,
-            TemporalProfile::InfiniteTrace | TemporalProfile::Timed
-        )
-    })
+    TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == identity)
+        .is_some_and(|profile| {
+            !matches!(
+                profile,
+                TemporalProfile::InfiniteTrace | TemporalProfile::Timed
+            )
+        })
 }
 
 /// Link the protocol clause `protocol` of `package`.

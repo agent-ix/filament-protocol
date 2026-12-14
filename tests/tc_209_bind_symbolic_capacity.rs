@@ -13,22 +13,24 @@ mod support {
     pub mod realizability;
 }
 
-use filament_exact::Cancel;
 use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
 use filament_protocol::dispatch::{
     dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition};
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine};
-use fsl_analyze::analyze::ProtocolItem;
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::protocol::{ProtocolRefusal, UnboundCapacity};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{AnalysisOutcome, UnsupportedSlug};
+use fsl_replay::Cancel;
 use fsl_replay::{
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProtocolCertificateRequest, ReplayRefusal,
-    Truth,
+    Certification, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, OwnedCheckItem, ProofBasis, ProtocolCertificateRequest, ProtocolCheckSubject,
+    ReplayRefusal, TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
@@ -52,12 +54,26 @@ fn symbolic() -> Realizability {
 }
 
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
+    let subject = fixture.subject();
+    let certificate_subject = fixture.subject();
+    let checked_subject = ProtocolCheckSubject {
+        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        protocol: certificate_subject.protocol,
+        over: certificate_subject.over,
+        roles: certificate_subject.roles,
+        capacities: certificate_subject.capacities,
+        memory: certificate_subject.memory,
+    };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: fixture.subject(),
+            subject,
+            workers: 1,
             temporal_clock_selections: &[],
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             max_store_buffer: None,
             max_messages: None,
             ignore_memory_constraints: false,
@@ -65,23 +81,74 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             limits: ModelCheckLimits::default(),
         },
         certificate: ProtocolCertificateRequest {
-            subject: fixture.subject(),
+            subject: checked_subject,
+            package_provision: Ok(None),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_| Err(ReplayRefusal::SourceCount(0))),
+        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        engines: EngineBounds::default(),
     }
 }
 
-fn conformance(fixture: &Realizability) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
+fn assert_same_record<D>(
+    actual: &ModelCheckRecord<ProtocolTransition, D>,
+    expected: &ModelCheckRecord<ProtocolTransition>,
+) {
+    assert_eq!(actual.label, expected.label);
+    assert_eq!(actual.basis, expected.basis);
+    assert_eq!(actual.execution, expected.execution);
+    assert_eq!(actual.truth, expected.truth);
+    assert_eq!(actual.method, expected.method);
+    assert_eq!(actual.depth, expected.depth);
+    assert_eq!(actual.limits, expected.limits);
+    assert_eq!(actual.limit_reached, expected.limit_reached);
+    assert_eq!(actual.memory_bound, expected.memory_bound);
+    assert_eq!(actual.instance_bound, expected.instance_bound);
+    assert_eq!(actual.exploration, expected.exploration);
+    assert_eq!(actual.checker, expected.checker);
+    assert_eq!(actual.hints, expected.hints);
+    assert!(actual.canonical_refusal.is_none());
+    assert!(expected.canonical_refusal.is_none());
+    assert!(actual.counterexample.is_none());
+    assert!(expected.counterexample.is_none());
+    assert!(actual.warnings.is_empty());
+    assert!(expected.warnings.is_empty());
+    let (actual_basis, actual_certification) = match &actual.value {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (basis, certification),
+        other => panic!("expected FSL's proved terminal value: {other:?}"),
+    };
+    let (expected_basis, expected_certification) = match &expected.value {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (basis, certification),
+        other => panic!("expected FSL's proved terminal value: {other:?}"),
+    };
+    assert_eq!(actual_basis, expected_basis);
+    assert_eq!(actual_certification, expected_certification);
+    assert!(matches!(actual_basis, ProofBasis::Exhaustive));
+    assert!(matches!(actual_certification, Certification::Certified));
+}
+
+fn conformance(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
+) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
     let mut boundary: ProviderBoundary<'_, Asked, ConformanceResult> = ProviderBoundary::new();
     boundary
         .register(
             engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture)),
+            FslProtocolCheck::new(move |_: &Binding<()>| fixture.conformance(item(fixture)))
+                .expect("FSL's engines register"),
         )
         .expect("the registration is accepted");
     let asked = claim_of(
@@ -90,10 +157,22 @@ fn conformance(fixture: &Realizability) -> ProtocolOutcome<ConformanceResult, Bi
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    dispatch(&mut boundary, fixture.linked().declarations(), &asked)
+    dispatch(
+        &mut boundary,
+        fixture.linked().declarations(),
+        &asked,
+        output_admission,
+        certification,
+        cancel,
+    )
 }
 
-fn realizability(fixture: &Realizability) -> ProtocolOutcome<EngineResult, Binding<()>> {
+fn realizability(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
+) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
     let engine = FslEngine::new(fixture.package(), |_: &Binding<()>| {
         EngineRequest::Realizability(Box::new(fixture.request()))
@@ -112,14 +191,22 @@ fn realizability(fixture: &Realizability) -> ProtocolOutcome<EngineResult, Bindi
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    dispatch(&mut boundary, fixture.linked().declarations(), &asked)
+    dispatch(
+        &mut boundary,
+        fixture.linked().declarations(),
+        &asked,
+        output_admission,
+        certification,
+        cancel,
+    )
 }
 
 /// What the checker itself does with the fixture's deadlock-freedom item.
 fn direct(
     fixture: &Realizability,
+    cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol(item(fixture).request, &Cancel::new())
+    check_protocol(item(fixture).request, cancel)
 }
 
 fn unbound_bound() -> Vec<UnboundCapacity> {
@@ -135,11 +222,20 @@ fn an_unbound_symbolic_capacity_is_requires_bound_with_fsls_list_carried_unchang
     let fixture = symbolic();
     // The checker itself explores nothing and names the capacity and the
     // channel whose queue uses it.
-    let Err(ModelCheckRefusal::UnboundCapacity(direct)) = direct(&fixture) else {
+    let Err(ModelCheckRefusal::UnboundCapacity(direct)) = direct(&fixture, &Cancel::new()) else {
         panic!("the checker reports the unbound capacity");
     };
     assert_eq!(direct, unbound_bound());
-    let outcome = conformance(&fixture);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let outcome = conformance(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::UnboundCapacity(found))) =
         outcome
@@ -150,6 +246,7 @@ fn an_unbound_symbolic_capacity_is_requires_bound_with_fsls_list_carried_unchang
 }
 
 #[test]
+#[ignore = "QSL-4627: FSL v0.3.0 analyzer record drops RequiresBound domains; returns at v0.3.1 repin"]
 #[trace("TC-209", "FR-058-AC-4")]
 fn beside_an_unbounded_root_fsls_requires_bound_names_the_capacity_with_the_domains() {
     // The recipe model as FSL ships it (unbounded `Total` and `Amount`) with a
@@ -159,20 +256,32 @@ fn beside_an_unbounded_root_fsls_requires_bound_names_the_capacity_with_the_doma
         "capacity symbolic(Bound) overflow block",
     );
     let fixture = Realizability::unbounded_with(&extra);
-    let Err(ModelCheckRefusal::RequiresBound(direct)) = direct(&fixture) else {
+    let Err(ModelCheckRefusal::RequiresBound(direct)) = direct(&fixture, &Cancel::new()) else {
         panic!("the checker reports a requires-bound outcome");
     };
     assert!(!direct.capacities.is_empty());
     assert!(direct.domains.iter().next().is_some());
-    let outcome = conformance(&fixture);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let outcome = conformance(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::RequiresBound(found))) =
         outcome
     else {
         panic!("the typed requires-bound disposition (FR-058): {outcome:?}");
     };
-    assert_eq!(found.outcome, direct);
-    assert_eq!(found.outcome.capacities, unbound_bound());
+    assert_eq!(found.outcome.as_ref(), Some(&direct));
+    assert_eq!(
+        found.outcome.as_ref().map(|bound| bound.capacities.clone()),
+        Some(unbound_bound())
+    );
 }
 
 #[test]
@@ -183,7 +292,10 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
     for (value, literal) in [(1, "1"), (2, "2")] {
         let bound = symbolic().bound(&[("Bound", value)]);
         let written = blocking(literal);
-        let (Ok(with_binding), Ok(with_literal)) = (direct(&bound), direct(&written)) else {
+        let (Ok(with_binding), Ok(with_literal)) = (
+            direct(&bound, &Cancel::new()),
+            direct(&written, &Cancel::new()),
+        ) else {
             panic!("FSL checks the bound subject");
         };
         assert_eq!(
@@ -196,9 +308,16 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
             std::mem::discriminant(&with_literal)
         );
     }
-    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) =
-        conformance(&symbolic().bound(&[("Bound", 2)]))
-    else {
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = conformance(
+        &symbolic().bound(&[("Bound", 2)]),
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    ) else {
         panic!("FSL decides a bound subject");
     };
     assert_eq!(result.truth(), Truth::Satisfied);
@@ -206,15 +325,22 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
     let bound = symbolic().bound(&[("Bound", 2)]);
     let direct_item = item(&bound);
     let limits = direct_item.request.limits;
-    let outcome = check_protocol(direct_item.request, &Cancel::new()).expect("checks");
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let cancel = Cancel::new();
+    let outcome = check_protocol(direct_item.request, &cancel).expect("checks");
     let settled = fsl_replay::settle_protocol_check(
-        &outcome,
+        outcome,
         &limits,
         &direct_item.certificate,
-        &Cancel::new(),
+        &mut output_admission,
+        &cancel,
         direct_item.replay,
-    );
-    assert_eq!(*result.record(), settled);
+    )
+    .expect("the protocol outcome settles");
+    assert_same_record(result.record(), &settled);
 }
 
 #[test]
@@ -225,12 +351,22 @@ fn a_refused_capacity_binding_is_fsls_invalid_runtime_input_carried_unchanged() 
         (&[("Bound", 2), ("Bound", 2)][..], "duplicate-member"),
     ] {
         let fixture = symbolic().bound(bindings);
-        let Err(ModelCheckRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) = direct(&fixture)
+        let Err(ModelCheckRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) =
+            direct(&fixture, &Cancel::new())
         else {
             panic!("FSL refuses the binding {bindings:?}");
         };
         assert_eq!(refusal.cause(), cause);
-        let outcome = conformance(&fixture);
+        let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        });
+        let outcome = conformance(
+            &fixture,
+            &mut output_admission,
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         assert_eq!(outcome.truth(), Truth::Unavailable);
         let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(found))) =
             outcome
@@ -246,9 +382,17 @@ fn a_refused_capacity_binding_is_fsls_invalid_runtime_input_carried_unchanged() 
 /// only, so FSL settles a symbolic one `unsupported` (`symbolic-queue-capacity`)
 /// whatever the binding is; its bounded profile is not available yet. The
 /// library carries FSL's record as it is and defines no cause of its own.
-fn assert_unsupported_symbolic_queue_capacity(fixture: &Realizability) {
-    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = realizability(fixture)
-    else {
+fn assert_unsupported_symbolic_queue_capacity(
+    fixture: &Realizability,
+    output_admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) {
+    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = realizability(
+        fixture,
+        output_admission,
+        CertificationPolicy::AdmitAny,
+        cancel,
+    ) else {
         panic!("FSL settles the item");
     };
     assert_eq!(result.truth(), Truth::Unavailable);
@@ -265,20 +409,41 @@ fn assert_unsupported_symbolic_queue_capacity(fixture: &Realizability) {
 #[test]
 #[trace("TC-209", "FR-150-AC-21")]
 fn realizability_over_an_unbound_symbolic_capacity_is_fsls_unsupported_cause_unchanged() {
-    assert_unsupported_symbolic_queue_capacity(&symbolic());
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    assert_unsupported_symbolic_queue_capacity(&symbolic(), &mut output_admission, &Cancel::new());
 }
 
 #[test]
 #[trace("TC-209", "FR-150-AC-21")]
 fn realizability_over_a_bound_symbolic_capacity_is_still_fsls_unsupported_cause_unchanged() {
-    assert_unsupported_symbolic_queue_capacity(&symbolic().bound(&[("Bound", 2)]));
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    assert_unsupported_symbolic_queue_capacity(
+        &symbolic().bound(&[("Bound", 2)]),
+        &mut output_admission,
+        &Cancel::new(),
+    );
 }
 
 #[test]
 #[trace("TC-209", "FR-150-AC-21")]
 fn realizability_over_a_refused_capacity_binding_carries_fsls_refusal() {
     let fixture = symbolic().bound(&[("Nope", 3)]);
-    let outcome = realizability(&fixture);
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let outcome = realizability(
+        &fixture,
+        &mut output_admission,
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(found))) =
         outcome

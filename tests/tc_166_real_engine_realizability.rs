@@ -11,16 +11,42 @@ mod support {
 
 use filament_protocol::dispatch::BackendResult;
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
-use fsl_replay::{SettlementBasis, Truth};
+use fsl_replay::Cancel;
+use fsl_replay::{CertificationPolicy, SeparatingWitnessRecord, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::projection::{CANCELLED, PICK};
 use support::realizability::{channel, settle, Realizability};
 
+fn assert_witness_preserved(actual: &SeparatingWitnessRecord, expected: &SeparatingWitnessRecord) {
+    assert!(actual.quantifier.is_none() && expected.quantifier.is_none());
+    assert!(actual.deciding_comparison.is_none() && expected.deciding_comparison.is_none());
+    assert!(actual.operands.is_none() && expected.operands.is_none());
+    assert!(actual.decision_path.is_none() && expected.decision_path.is_none());
+    assert_eq!(actual.deciding_element, expected.deciding_element);
+    assert!(actual.index.is_none() && expected.index.is_none());
+    assert_eq!(
+        actual.value_path.observation,
+        expected.value_path.observation
+    );
+    assert_eq!(actual.value_path.subject, expected.value_path.subject);
+    assert!(actual.value_path.steps.is_empty() && expected.value_path.steps.is_empty());
+    assert_eq!(actual.trace_position, expected.trace_position);
+}
+
 #[test]
 #[trace("TC-166", "FR-150-AC-16")]
 fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
-    let result = settle(&Realizability::worked(PICK, CANCELLED));
+    let result = settle(
+        &Realizability::worked(PICK, CANCELLED),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
@@ -33,7 +59,15 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
 #[test]
 #[trace("TC-166", "FR-150-AC-17")]
 fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
-    let result = settle(&Realizability::worked(PICK, ""));
+    let result = settle(
+        &Realizability::worked(PICK, ""),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
     let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
@@ -46,7 +80,10 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
     else {
         panic!("indistinguishable histories");
     };
-    assert_eq!(result.witness(), Some(separating_witness));
+    assert_witness_preserved(
+        result.witness().expect("the result carries a witness"),
+        separating_witness,
+    );
 }
 
 #[test]
@@ -59,7 +96,15 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         receive R1r via Ready of R1 as (s1: PickMsg) { true };";
     let cancel = "send R2 via Ready as (r2: PickMsg) { true };\n\
         receive R2r via Ready of R2 as (s2: PickMsg) { true };";
-    let result = settle(&Realizability::worked_with(&extra, ship, cancel));
+    let result = settle(
+        &Realizability::worked_with(&extra, ship, cancel),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 1_000_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
     let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
@@ -75,7 +120,10 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         panic!("indistinguishable histories");
     };
     assert_ne!(action_a, action_b, "the branches need different actions");
-    assert_eq!(result.witness(), Some(separating_witness));
+    assert_witness_preserved(
+        result.witness().expect("the result carries a witness"),
+        separating_witness,
+    );
 }
 
 #[test]
@@ -108,8 +156,19 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(refused))) =
-        dispatch(&mut boundary, fixture.linked().declarations(), &asked)
+        dispatch(
+            &mut boundary,
+            fixture.linked().declarations(),
+            &asked,
+            &mut output_admission,
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        )
     else {
         panic!("a refusal");
     };

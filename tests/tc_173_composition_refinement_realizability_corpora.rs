@@ -27,8 +27,10 @@ use filament_protocol::refinement::{
     RefinementRequest, Side, Undecidable, Verdict,
 };
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::planner::ClauseForm;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
+use fsl_replay::Cancel;
 use fsl_replay::{ItemLabel, SettlementBasis, Truth, UnsteppedConstruct};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
@@ -255,11 +257,14 @@ fn decided(
 
 /// The outcome the dispatcher settles for `request`, beside a conformance
 /// result that must stay as it was.
-fn dispatched(
+fn assert_dispatched_matches(
     implementation: &Realizability,
     specification: &Realizability,
     request: &RefinementRequest,
-) -> RefinementOutcome {
+    expected: &Refinement,
+    admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) {
     let settled: Vec<Settled> = dispatch_claims(
         &mut Boundary::new(),
         implementation.linked().declarations(),
@@ -268,13 +273,33 @@ fn dispatched(
             Claims::GlobalConformance("conformant"),
             Claims::Refinement(request.clone()),
         ],
+        admission,
+        fsl_replay::CertificationPolicy::AdmitAny,
+        cancel,
     );
-    assert_eq!(
-        settled[0],
+    assert!(matches!(
+        &settled[0],
         ClaimDisposition::GlobalConformance("conformant")
-    );
-    match settled[1].clone() {
-        ClaimDisposition::Refinement(outcome) => outcome,
+    ));
+    match &settled[1] {
+        ClaimDisposition::Refinement(RefinementOutcome::Decided(found)) => {
+            assert_eq!(found.request, expected.request);
+            assert_eq!(found.undecidable, expected.undecidable);
+            assert_eq!(found.counterexamples, expected.counterexamples);
+            assert_eq!(found.stronger_assumptions, expected.stronger_assumptions);
+            assert_eq!(found.explored, expected.explored);
+            assert_eq!(found.complete, expected.complete);
+            assert_eq!(found.verdict(), expected.verdict());
+            let wire = |witness: &fsl_replay::RefinementWitness| {
+                witness
+                    .to_bytes()
+                    .expect("the witness has a wire projection")
+            };
+            assert_eq!(
+                found.witness.as_ref().map(wire),
+                expected.witness.as_ref().map(wire)
+            );
+        }
         other => panic!("not a refinement disposition: {other:?}"),
     }
 }
@@ -285,15 +310,23 @@ fn has_fault(found: &Refinement, wanted: impl Fn(&Fault) -> bool) -> bool {
 
 #[test]
 #[trace("TC-173", "FR-301-AC-3")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn each_refinement_case_of_the_reference_workflow_family_is_decided_alike_by_decide_and_dispatch() {
     for case in &REFINEMENT_CORPUS {
         let (implementation, specification, request) = built(case);
         let found = decided(&implementation, &specification, &request);
-        assert_eq!(
-            dispatched(&implementation, &specification, &request),
-            RefinementOutcome::Decided(found.clone()),
-            "{}",
-            case.name
+        let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        });
+        let cancel = Cancel::new();
+        assert_dispatched_matches(
+            &implementation,
+            &specification,
+            &request,
+            &found,
+            &mut admission,
+            &cancel,
         );
         let (verdict, execution, truth, basis) = match case.expect {
             Expect::Refines => (
@@ -372,6 +405,7 @@ fn the_deadlock_case_carries_a_replayable_pair_of_runs() {
 
 #[test]
 #[trace("TC-173", "FR-202-AC-3")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn the_divergence_case_carries_a_replayable_lasso_of_hidden_steps() {
     let (implementation, specification, request) =
         built(case_named("a hidden loop diverges where narrow stops"));
@@ -500,7 +534,18 @@ fn settled_truth(result: &EngineResult) -> (Truth, SettlementBasis) {
 #[trace("TC-173", "FR-150-AC-17")]
 fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_unchanged() {
     for case in &REALIZABILITY_CORPUS {
-        let result = realize(&(case.fixture)());
+        let fixture = (case.fixture)();
+        let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1_000_000,
+            output_bytes: 1_000_000,
+        });
+        let cancel = Cancel::new();
+        let result = realize(
+            &fixture,
+            &mut admission,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &cancel,
+        );
         assert_eq!(
             settled_truth(&result),
             (case.truth, case.basis),
@@ -529,7 +574,21 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
                 }),
                 Truth::Violated,
                 false,
-            ) => assert_eq!(result.witness(), Some(separating_witness), "{}", case.name),
+            ) => {
+                let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+                    work_units: 1_000_000,
+                    output_bytes: 1_000_000,
+                });
+                assert!(
+                    result
+                        .run_record()
+                        .expect("the protocol record")
+                        .witness_is(separating_witness, &mut admission)
+                        .expect("witness comparison is admitted"),
+                    "{}",
+                    case.name
+                );
+            }
             (other, _, _) => panic!("{}: unexpected outcome {other:?}", case.name),
         }
     }
@@ -540,8 +599,17 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
 type Request = AssumeGuaranteeRequest<filament_contract_model::CheckedNodeId>;
 
 /// FSL's label for the result the real engine settled.
-fn label_of(fixture: &Realizability) -> ItemLabel {
-    let settled = realize(fixture);
+fn label_of(
+    fixture: &Realizability,
+    admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> ItemLabel {
+    let settled = realize(
+        fixture,
+        admission,
+        fsl_replay::CertificationPolicy::AdmitAny,
+        cancel,
+    );
     let settlement = settled
         .settlement()
         .expect("a realizability result has FSL's settlement");
@@ -582,7 +650,14 @@ impl Components {
         owner.named("channel", name)
     }
 
-    fn guarantee(&self, name: &str, form: ClauseForm, uses: &[&str]) -> Guarantee {
+    fn guarantee(
+        &self,
+        name: &str,
+        form: ClauseForm,
+        uses: &[&str],
+        admission: &mut OutputAdmission,
+        cancel: &Cancel,
+    ) -> Guarantee {
         let owner = match name {
             "GuaranteeA" => &self.a,
             "GuaranteeB" => &self.b,
@@ -593,14 +668,14 @@ impl Components {
             form,
             // FSL's label for the realizability of the component that
             // owns the guarantee, as the real engine settled it.
-            label: label_of(owner),
+            label: label_of(owner, admission, cancel),
             uses: uses.iter().map(|used| self.node(used)).collect(),
         }
     }
 
     /// A relies on nothing but its environment; B relies on A's guarantee and
     /// its own fairness assumption.
-    fn request(&self) -> Request {
+    fn request(&self, admission: &mut OutputAdmission, cancel: &Cancel) -> Request {
         Request {
             fragment: Fragment {
                 channels: vec![self.a.named("channel", "Order")],
@@ -615,14 +690,31 @@ impl Components {
                 fairness: vec![self.node("FairB")],
             },
             guarantees: vec![
-                self.guarantee("GuaranteeA", ClauseForm::Safety, &["EnvA"]),
-                self.guarantee("GuaranteeB", ClauseForm::Liveness, &["GuaranteeA", "FairB"]),
+                self.guarantee(
+                    "GuaranteeA",
+                    ClauseForm::Safety,
+                    &["EnvA"],
+                    admission,
+                    cancel,
+                ),
+                self.guarantee(
+                    "GuaranteeB",
+                    ClauseForm::Liveness,
+                    &["GuaranteeA", "FairB"],
+                    admission,
+                    cancel,
+                ),
             ],
             sources: vec![self.a.clause().clone()],
         }
     }
 
-    fn compose(&self, asked: &Request) -> Composition<filament_contract_model::CheckedNodeId> {
+    fn compose(
+        &self,
+        asked: &Request,
+        admission: &mut OutputAdmission,
+        cancel: &Cancel,
+    ) -> Composition<filament_contract_model::CheckedNodeId> {
         let declarations = [
             self.a.linked().declarations(),
             self.b.linked().declarations(),
@@ -633,6 +725,9 @@ impl Components {
             self.a.linked().declarations(),
             &declarations,
             &[Claims::Composition(asked.clone())],
+            admission,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            cancel,
         );
         match settled.into_iter().next() {
             Some(ClaimDisposition::Composition(CompositionOutcome::Decided(found))) => found,
@@ -645,17 +740,36 @@ impl Components {
 #[trace("TC-173", "FR-150-AC-16")]
 fn the_guarantee_labels_come_from_the_real_engine_results_of_the_components() {
     let parts = components_of_three();
-    assert_eq!(label_of(&parts.a), ItemLabel::Proved);
-    assert_eq!(label_of(&parts.b), ItemLabel::Proved);
-    assert_eq!(label_of(&parts.c), ItemLabel::Refuted);
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    assert_eq!(
+        label_of(&parts.a, &mut admission, &cancel),
+        ItemLabel::Proved
+    );
+    assert_eq!(
+        label_of(&parts.b, &mut admission, &cancel),
+        ItemLabel::Proved
+    );
+    assert_eq!(
+        label_of(&parts.c, &mut admission, &cancel),
+        ItemLabel::Refuted
+    );
 }
 
 #[test]
 #[trace("TC-173", "FR-200-AC-1")]
 fn real_components_whose_premises_are_all_discharged_compose_to_proved() {
     let parts = components_of_three();
-    let asked = parts.request();
-    let found = parts.compose(&asked);
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    let asked = parts.request(&mut admission, &cancel);
+    let found = parts.compose(&asked, &mut admission, &cancel);
     assert_eq!(found.verdict(), ComposedVerdict::Proved, "{found:?}");
     let discharge = |list, by| Discharge {
         premise: PremiseRef { list, index: 0 },
@@ -691,20 +805,31 @@ fn real_components_whose_premises_are_all_discharged_compose_to_proved() {
 #[trace("TC-173", "FR-200-AC-6")]
 fn a_relied_on_guarantee_whose_real_label_is_not_proved_leaves_the_composition_unproved() {
     let parts = components_of_three();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
     // Each label is the one FSL's engine settles for a real component.
     let labels = [
         (
-            label_of(&Realizability::worked(PICK, "")),
+            label_of(&Realizability::worked(PICK, ""), &mut admission, &cancel),
             ItemLabel::Refuted,
         ),
-        (label_of(&replicated()), ItemLabel::Unsupported),
-        (label_of(&wide().with_depth(1)), ItemLabel::Inconclusive),
+        (
+            label_of(&replicated(), &mut admission, &cancel),
+            ItemLabel::Unsupported,
+        ),
+        (
+            label_of(&wide().with_depth(1), &mut admission, &cancel),
+            ItemLabel::Inconclusive,
+        ),
     ];
     for (label, expected) in labels {
         assert_eq!(label, expected);
-        let mut asked = parts.request();
+        let mut asked = parts.request(&mut admission, &cancel);
         asked.guarantees[0].label = label;
-        let found = parts.compose(&asked);
+        let found = parts.compose(&asked, &mut admission, &cancel);
         assert_eq!(found.verdict(), ComposedVerdict::Unproved, "{expected:?}");
         assert_ne!(found.truth(), Truth::Satisfied);
         assert!(
@@ -721,12 +846,29 @@ fn a_relied_on_guarantee_whose_real_label_is_not_proved_leaves_the_composition_u
 #[trace("TC-173", "FR-203-AC-1")]
 fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
     let parts = components_of_three();
-    let mut asked = parts.request();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    let mut asked = parts.request(&mut admission, &cancel);
     asked.guarantees = vec![
-        parts.guarantee("GuaranteeA", ClauseForm::Safety, &["GuaranteeB"]),
-        parts.guarantee("GuaranteeB", ClauseForm::Liveness, &["GuaranteeA"]),
+        parts.guarantee(
+            "GuaranteeA",
+            ClauseForm::Safety,
+            &["GuaranteeB"],
+            &mut admission,
+            &cancel,
+        ),
+        parts.guarantee(
+            "GuaranteeB",
+            ClauseForm::Liveness,
+            &["GuaranteeA"],
+            &mut admission,
+            &cancel,
+        ),
     ];
-    let found = parts.compose(&asked);
+    let found = parts.compose(&asked, &mut admission, &cancel);
     assert_eq!(found.verdict(), ComposedVerdict::Circular, "{found:?}");
     assert_ne!(found.truth(), Truth::Satisfied);
     // One cycle of the two, in node order.
@@ -735,9 +877,9 @@ fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
     assert_eq!(found.cycles, vec![members]);
 
     // A guarantee that uses itself is a cycle of one.
-    let mut own = parts.request();
+    let mut own = parts.request(&mut admission, &cancel);
     own.guarantees[0].uses.push(parts.node("GuaranteeA"));
-    let found = parts.compose(&own);
+    let found = parts.compose(&own, &mut admission, &cancel);
     assert_eq!(found.verdict(), ComposedVerdict::Circular, "{found:?}");
     assert_eq!(found.cycles, vec![vec![parts.node("GuaranteeA")]]);
 }
@@ -747,9 +889,14 @@ fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
 fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_with_a_replayable_counterexample(
 ) {
     let parts = components_of_three();
-    let mut asked = parts.request();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    let mut asked = parts.request(&mut admission, &cancel);
     asked.guarantees[0].uses.push(parts.node("Stronger"));
-    let found = parts.compose(&asked);
+    let found = parts.compose(&asked, &mut admission, &cancel);
     assert_eq!(found.verdict(), ComposedVerdict::Incompatible, "{found:?}");
     // The relied-on guarantee and the liveness dependency that uses it each
     // rest on the unoffered assumption.
@@ -767,16 +914,24 @@ fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_wi
         // Offering the stronger assumption removes the counterexample.
         assert!(!counter.replay(&offered));
     }
-    assert_eq!(parts.compose(&offered).verdict(), ComposedVerdict::Proved);
+    assert_eq!(
+        parts.compose(&offered, &mut admission, &cancel).verdict(),
+        ComposedVerdict::Proved
+    );
 }
 
 #[test]
 #[trace("TC-173", "FR-204-AC-11")]
 fn the_verdict_and_counterexample_do_not_depend_on_the_order_of_guarantees_or_components() {
     let parts = components_of_three();
-    let mut asked = parts.request();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    let mut asked = parts.request(&mut admission, &cancel);
     asked.guarantees[0].uses.push(parts.node("Stronger"));
-    let found = parts.compose(&asked);
+    let found = parts.compose(&asked, &mut admission, &cancel);
     let mut reversed = asked.clone();
     reversed.guarantees.reverse();
     reversed.subjects.reverse();
@@ -784,37 +939,45 @@ fn the_verdict_and_counterexample_do_not_depend_on_the_order_of_guarantees_or_co
         guarantee.uses.reverse();
     }
     assert_ne!(reversed.subjects, asked.subjects);
-    let again = parts.compose(&reversed);
+    let again = parts.compose(&reversed, &mut admission, &cancel);
     assert_eq!(again.verdict(), found.verdict());
     assert_eq!(again.counterexamples, found.counterexamples);
     // The proved case is order independent too.
-    let proved = parts.request();
+    let proved = parts.request(&mut admission, &cancel);
     let mut shuffled = proved.clone();
     shuffled.guarantees.reverse();
-    assert_eq!(parts.compose(&shuffled).verdict(), ComposedVerdict::Proved);
+    assert_eq!(
+        parts.compose(&shuffled, &mut admission, &cancel).verdict(),
+        ComposedVerdict::Proved
+    );
 }
 
 #[test]
 #[trace("TC-173", "FR-204-AC-11")]
 fn a_counterexample_is_still_found_through_an_unproved_or_cycle_member_guarantee() {
     let parts = components_of_three();
-    let mut asked = parts.request();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 1_000_000,
+        output_bytes: 1_000_000,
+    });
+    let cancel = Cancel::new();
+    let mut asked = parts.request(&mut admission, &cancel);
     asked.guarantees[0].uses.push(parts.node("Stronger"));
-    let found = parts.compose(&asked);
+    let found = parts.compose(&asked, &mut admission, &cancel);
     assert_eq!(found.verdict(), ComposedVerdict::Incompatible);
 
     // The relied-on guarantee is not proved.
     let mut unproved = asked.clone();
-    unproved.guarantees[0].label = label_of(&wide().with_depth(1));
+    unproved.guarantees[0].label = label_of(&wide().with_depth(1), &mut admission, &cancel);
     assert_ne!(unproved.guarantees[0].label, ItemLabel::Proved);
-    let again = parts.compose(&unproved);
+    let again = parts.compose(&unproved, &mut admission, &cancel);
     assert_eq!(again.verdict(), ComposedVerdict::Incompatible, "{again:?}");
     assert_eq!(again.counterexamples, found.counterexamples);
 
     // The relied-on guarantee is a cycle member: B uses A, A now uses B.
     let mut cyclic = asked.clone();
     cyclic.guarantees[0].uses.push(parts.node("GuaranteeB"));
-    let again = parts.compose(&cyclic);
+    let again = parts.compose(&cyclic, &mut admission, &cancel);
     // The cycle reads as circular, and the counterexample is kept beside it.
     assert!(!again.cycles.is_empty(), "{again:?}");
     assert_eq!(again.verdict(), ComposedVerdict::Circular, "{again:?}");

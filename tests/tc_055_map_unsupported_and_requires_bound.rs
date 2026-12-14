@@ -17,9 +17,13 @@ use filament_protocol::disposition::{
     settle_claims, AssessmentUnsupported, ClaimSettlement, Construct, Disposition, FslBoundary,
     FslReport, UnsupportedCause, UnsupportedDisposition,
 };
+use filament_semantic_value::bound::DomainKey;
 use fsl_eval::simulation::protocol::Unsupported;
 use fsl_eval::simulation::RequiresBound;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::Cancel;
+use fsl_replay::CertificationPolicy;
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
@@ -38,9 +42,37 @@ struct Standin {
 }
 
 impl FslBoundary<Claim, &'static str> for Standin {
-    fn report(&mut self, claim: &Claim) -> FslReport<&'static str> {
+    fn report(
+        &mut self,
+        claim: &Claim,
+        _output_admission: &mut OutputAdmission,
+        _certification: CertificationPolicy,
+        _cancel: &Cancel,
+    ) -> FslReport<&'static str> {
         self.calls.push(claim.clone());
-        self.answers.get(claim.0).cloned().expect("an answer")
+        clone_report(self.answers.get(claim.0).expect("an answer"))
+    }
+}
+
+fn clone_report(report: &FslReport<&'static str>) -> FslReport<&'static str> {
+    match report {
+        FslReport::Result(result) => FslReport::Result(*result),
+        FslReport::Unsupported { cause, construct } => FslReport::Unsupported {
+            cause: cause.clone(),
+            construct: construct.clone(),
+        },
+        FslReport::RequiresBound {
+            outcome,
+            diagnostic,
+            construct,
+        } => FslReport::RequiresBound {
+            outcome: outcome.clone(),
+            diagnostic: diagnostic.clone(),
+            construct: construct.clone(),
+        },
+        other => panic!(
+            "the stand-in only stores result, unsupported, or requires-bound reports: {other:?}"
+        ),
     }
 }
 
@@ -70,7 +102,16 @@ fn each_adr_listed_cause_is_carried_by_its_fsl_name_with_the_constructs_node() {
             )]),
             calls: Vec::new(),
         };
-        let settled = settle_claims(&mut standin, &[premises(&claim)]);
+        let settled = settle_claims(
+            &mut standin,
+            &[premises(&claim)],
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         let [ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
             cause: carried,
             construct: carried_construct,
@@ -118,14 +159,38 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
             calls: Vec::new(),
         };
         let requests: Vec<_> = claims.iter().map(|name| premises(&Claim(name))).collect();
-        (settle_claims(&mut standin, &requests), standin.calls)
+        (
+            settle_claims(
+                &mut standin,
+                &requests,
+                &mut OutputAdmission::new(OutputAdmissionLimits {
+                    work_units: 0,
+                    output_bytes: 0,
+                }),
+                CertificationPolicy::AdmitAny,
+                &Cancel::new(),
+            ),
+            standin.calls,
+        )
     };
     let (with, calls) = settle(&["first", "second", "third"], true);
     let (without, _) = settle(&["first", "third"], false);
     assert_eq!(with.len(), 3);
     assert_eq!(calls, [Claim("first"), Claim("second"), Claim("third")]);
-    assert_eq!(with[0], without[0]);
-    assert_eq!(with[2], without[1]);
+    assert!(matches!(
+        (&with[0], &without[0]),
+        (
+            ClaimSettlement::Result { result: left, premises: left_premises },
+            ClaimSettlement::Result { result: right, premises: right_premises },
+        ) if left == right && left_premises == right_premises
+    ));
+    assert!(matches!(
+        (&with[2], &without[1]),
+        (
+            ClaimSettlement::Result { result: left, premises: left_premises },
+            ClaimSettlement::Result { result: right, premises: right_premises },
+        ) if left == right && left_premises == right_premises
+    ));
     assert!(matches!(
         with[1],
         ClaimSettlement::Disposition(Disposition::Unsupported(_))
@@ -208,7 +273,16 @@ fn an_unrecognised_cause_is_retained_unchanged_and_mapped_to_no_known_cause() {
         answers: BTreeMap::from([(claim.0, unsupported(cause.clone(), &construct))]),
         calls: Vec::new(),
     };
-    let settled = settle_claims(&mut standin, &[premises(&claim)]);
+    let settled = settle_claims(
+        &mut standin,
+        &[premises(&claim)],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let [ClaimSettlement::Disposition(Disposition::Unsupported(carried))] = settled.as_slice()
     else {
         panic!("{settled:?}");
@@ -244,8 +318,9 @@ fn requires_bound(dynamic: &Dynamic) -> (RequiresBound, [(DomainKey, DomainKind)
     };
     (
         RequiresBound {
-            domains: domains_of,
+            domains: Some(domains_of),
             capacities: Vec::new(),
+            clock_references: Vec::new(),
         },
         domains,
     )
@@ -262,18 +337,28 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
         answers: BTreeMap::from([(
             claim.0,
             FslReport::RequiresBound {
-                outcome: outcome.clone(),
+                outcome: Some(outcome.clone()),
+                diagnostic: None,
                 construct: Some(construct.clone()),
             },
         )]),
         calls: Vec::new(),
     };
-    let settled = settle_claims(&mut standin, &[premises(&claim)]);
+    let settled = settle_claims(
+        &mut standin,
+        &[premises(&claim)],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let [ClaimSettlement::Disposition(Disposition::RequiresBound(carried))] = settled.as_slice()
     else {
         panic!("{settled:?}");
     };
-    assert_eq!(carried.outcome, outcome);
+    assert_eq!(carried.outcome, Some(outcome));
     assert_eq!(carried.construct, Some(construct));
     let carried_domains: Vec<_> = carried
         .domains()
@@ -298,13 +383,23 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
         answers: BTreeMap::from([(
             claim.0,
             FslReport::RequiresBound {
-                outcome,
+                outcome: Some(outcome),
+                diagnostic: None,
                 construct: Some(dynamic.construct(&dynamic.named("control", "Bounded"))),
             },
         )]),
         calls: Vec::new(),
     };
-    let settled = settle_claims(&mut standin, &[premises(&claim)]);
+    let settled = settle_claims(
+        &mut standin,
+        &[premises(&claim)],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     // Exactly one call, and what it received is the claim: `Claim` has no
     // field a bound could ride on, and `FslBoundary::report` has no other
     // parameter.
@@ -317,6 +412,7 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
     // FSL's outcome, the construct and the premises, and nothing chosen here.
     let filament_protocol::disposition::RequiresBoundDisposition {
         outcome: _,
+        diagnostic: _,
         construct: _,
         premises,
     } = carried;
@@ -357,7 +453,8 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
             answers.insert(
                 "safety",
                 FslReport::RequiresBound {
-                    outcome: outcome.clone(),
+                    outcome: Some(outcome.clone()),
+                    diagnostic: None,
                     construct: Some(construct.clone()),
                 },
             );
@@ -369,6 +466,12 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
                 calls: Vec::new(),
             },
             &claims,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
         )
     };
     let with = settle(true);
@@ -379,7 +482,10 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
         settled
             .iter()
             .filter(|settlement| matches!(settlement, ClaimSettlement::Result { .. }))
-            .cloned()
+            .filter_map(|settlement| match settlement {
+                ClaimSettlement::Result { result, premises } => Some((*result, *premises)),
+                ClaimSettlement::Disposition(_) => None,
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(results(&with), results(&without));

@@ -8,6 +8,7 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::declarations::Ordering;
 use filament_protocol::dispatch::{
@@ -15,11 +16,13 @@ use filament_protocol::dispatch::{
     ProtocolClaimKind, ProtocolOutcome,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FslReport};
+use filament_semantic_value::bound::DomainKey;
 use fsl_eval::simulation::RequiresBound;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
-use fsl_replay::{InconclusiveCause, SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_replay::{
+    Cancel, CertificationPolicy, DomainKind, InconclusiveCause, SettlementBasis, Truth,
+};
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
@@ -48,7 +51,17 @@ fn the_backend_receives_and_the_disposition_retains_the_premises_as_authored() {
     let dynamic = Dynamic::with("workflow", 3);
     let (mut boundary, calls) = serving();
     let asked = request(&dynamic, KIND, &["Head", "Reject"]);
-    let outcome = dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    let outcome = dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");
@@ -80,7 +93,17 @@ fn requests_differing_in_one_premise_component_differ_in_identity_and_provenance
     let dynamic = Dynamic::with("workflow", 3);
     let base = request(&dynamic, KIND, &["Head"]);
     let (mut boundary, _) = serving();
-    let base_binding = match dispatch(&mut boundary, dynamic.linked().declarations(), &base) {
+    let base_binding = match dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &base,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { premises, .. }) => premises,
         other => panic!("{other:?}"),
     };
@@ -93,7 +116,17 @@ fn requests_differing_in_one_premise_component_differ_in_identity_and_provenance
         *stated = Internality::External;
         assert_ne!(base, other);
         let (mut boundary, _) = serving();
-        let settled = dispatch(&mut boundary, dynamic.linked().declarations(), &other);
+        let settled = dispatch(
+            &mut boundary,
+            dynamic.linked().declarations(),
+            &other,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         let ProtocolOutcome::Settled(ClaimSettlement::Result { premises, .. }) = settled else {
             panic!("{settled:?}");
         };
@@ -129,23 +162,29 @@ fn an_omitted_premise_refuses_only_that_disposition_and_calls_no_backend() {
             ClaimRequest::Protocol(no_channel),
             ClaimRequest::Protocol(no_role),
         ],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
-    assert_eq!(
-        settled[1],
+    assert!(matches!(
+        &settled[1],
         ClaimDisposition::Protocol(ProtocolOutcome::Refused(
-            DispositionRefusal::AbsentChannelPremise(head)
-        ))
-    );
-    assert_eq!(
-        settled[2],
+            DispositionRefusal::AbsentChannelPremise(found)
+        )) if found == &head
+    ));
+    assert!(matches!(
+        &settled[2],
         ClaimDisposition::Protocol(ProtocolOutcome::Refused(
-            DispositionRefusal::AbsentRoleInternality(role)
-        ))
-    );
-    assert_eq!(
-        settled[0],
+            DispositionRefusal::AbsentRoleInternality(found)
+        )) if found == &role
+    ));
+    assert!(matches!(
+        &settled[0],
         ClaimDisposition::GlobalConformance("conformant")
-    );
+    ));
     assert_eq!(calls.len(), 0);
 }
 
@@ -160,7 +199,17 @@ fn an_external_role_reaches_the_backend_as_external_and_nothing_more() {
         .roles
         .insert(role.clone(), Internality::External);
     let (mut boundary, calls) = serving();
-    dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");
@@ -175,29 +224,44 @@ fn an_external_role_reaches_the_backend_as_external_and_nothing_more() {
 fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
     let dynamic = Dynamic::with("workflow", 3);
     let asked = request(&dynamic, KIND, &["Head"]);
-    let cause = InconclusiveCause::BoundReached { depth: 3 };
     // The backend's own `pending` is carried; a decided `satisfied` beside an
     // Inconclusive verdict is not.
     for (stated, expected) in [
         (Truth::Pending, Truth::Pending),
         (Truth::Satisfied, Truth::Unavailable),
     ] {
+        let cause = InconclusiveCause::BoundReached { depth: 3 };
         let mut inconclusive = Sentinel::new("v6", stated, SettlementBasis::Unsettled);
-        inconclusive.inconclusive = Some(cause.clone());
+        inconclusive.inconclusive = Some(cause);
         let mut boundary = Boundary::new();
         serve(
             &mut boundary,
             "backend",
             &[Capability::Realizability],
-            always(inconclusive.clone()),
+            always(inconclusive),
         );
-        let outcome = dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+        let outcome = dispatch(
+            &mut boundary,
+            dynamic.linked().declarations(),
+            &asked,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new(),
+        );
         assert_eq!(outcome.truth(), expected);
         let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
             panic!("{outcome:?}");
         };
-        assert_eq!(result, inconclusive);
-        assert_eq!(result.inconclusive, Some(cause.clone()));
+        assert_eq!(result.label, "v6");
+        assert_eq!(result.truth, stated);
+        assert_eq!(result.basis, SettlementBasis::Unsettled);
+        assert!(matches!(
+            result.inconclusive.as_ref(),
+            Some(InconclusiveCause::BoundReached { depth: 3 })
+        ));
     }
 
     let node = dynamic.key(&dynamic.named("control", "Bounded"));
@@ -209,8 +273,9 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
         panic!("an unbounded domain");
     };
     let bound = RequiresBound {
-        domains,
+        domains: Some(domains),
         capacities: Vec::new(),
+        clock_references: Vec::new(),
     };
     let mut boundary = Boundary::new();
     let reported = bound.clone();
@@ -219,11 +284,22 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
         "backend",
         &[Capability::Realizability],
         Box::new(move |_| FslReport::RequiresBound {
-            outcome: reported.clone(),
+            outcome: Some(reported.clone()),
+            diagnostic: None,
             construct: None,
         }),
     );
-    let outcome = dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    let outcome = dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert!(!matches!(
         outcome.truth(),
         Truth::Satisfied | Truth::Violated
@@ -233,7 +309,7 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
     else {
         panic!("{outcome:?}");
     };
-    assert_eq!(carried.outcome, bound);
+    assert_eq!(carried.outcome, Some(bound));
 }
 
 #[test]
@@ -245,17 +321,28 @@ fn a_refused_disposition_holds_no_decided_truth_and_the_restored_premise_is_sent
     let mut omitted = complete.clone();
     omitted.premises.channels.remove(&head);
     let (mut boundary, calls) = serving();
-    let refused = dispatch(&mut boundary, dynamic.linked().declarations(), &omitted);
+    let refused = dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &omitted,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert!(matches!(refused, ProtocolOutcome::Refused(_)));
     assert!(!matches!(
         refused.truth(),
         Truth::Satisfied | Truth::Violated
     ));
     // The refusal names the node only; it holds no value for the premise.
-    assert_eq!(
-        refused,
-        ProtocolOutcome::Refused(DispositionRefusal::AbsentChannelPremise(head.clone()))
-    );
+    assert!(matches!(
+        &refused,
+        ProtocolOutcome::Refused(DispositionRefusal::AbsentChannelPremise(found))
+            if found == &head
+    ));
     assert_eq!(calls.len(), 0);
 
     let mut restored = omitted;
@@ -264,7 +351,17 @@ fn a_refused_disposition_holds_no_decided_truth_and_the_restored_premise_is_sent
         .premises
         .channels
         .insert(head.clone(), value.clone());
-    dispatch(&mut boundary, dynamic.linked().declarations(), &restored);
+    dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &restored,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");
@@ -312,19 +409,25 @@ fn a_requester_premise_that_disagrees_with_the_package_is_refused_alone() {
             ClaimRequest::Protocol(wrong_delivery),
             ClaimRequest::GlobalConformance("conformant"),
         ],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     for refused in &settled[..2] {
-        assert_eq!(
-            *refused,
+        assert!(matches!(
+            refused,
             ClaimDisposition::Protocol(ProtocolOutcome::Refused(
-                DispositionRefusal::SubstitutedChannelPremise(head.clone())
-            ))
-        );
+                DispositionRefusal::SubstitutedChannelPremise(found)
+            )) if found == &head
+        ));
     }
-    assert_eq!(
-        settled[2],
+    assert!(matches!(
+        &settled[2],
         ClaimDisposition::GlobalConformance("conformant")
-    );
+    ));
     assert_eq!(calls.len(), 0);
 }
 
@@ -344,7 +447,17 @@ fn each_role_internality_is_the_bindings_own_and_an_omitted_one_is_refused() {
         .roles
         .insert(receiver.clone(), Internality::External);
     let (mut boundary, calls) = serving();
-    dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
+    dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     let received = calls.all();
     let [call] = received.as_slice() else {
         panic!("one call");
@@ -359,10 +472,21 @@ fn each_role_internality_is_the_bindings_own_and_an_omitted_one_is_refused() {
     // backend call, never defaulted from the package.
     asked.premises.roles.remove(&receiver);
     let (mut boundary, calls) = serving();
-    let outcome = dispatch(&mut boundary, dynamic.linked().declarations(), &asked);
-    assert_eq!(
-        outcome,
-        ProtocolOutcome::Refused(DispositionRefusal::AbsentRoleInternality(receiver))
+    let outcome = dispatch(
+        &mut boundary,
+        dynamic.linked().declarations(),
+        &asked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
+    assert!(matches!(
+        &outcome,
+        ProtocolOutcome::Refused(DispositionRefusal::AbsentRoleInternality(found))
+            if found == &receiver
+    ));
     assert_eq!(calls.len(), 0);
 }

@@ -110,8 +110,8 @@ fn recipe_choice() -> &'static ChoiceVisibilityEvidence {
         let choice = admitted
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|node| control_operation(node) == Ok(ControlOperation::Choice))
             .expect("recipe R includes a choice control");
         ChoiceVisibilityEvidence::read(choice).expect("accessor reads the choice")

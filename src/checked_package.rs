@@ -16,11 +16,12 @@ use std::fmt;
 
 use filament_contract_model::{
     read_checked_package, CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
-    NativeJoinBudget,
+    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
+    CheckedPackageRefusal, CheckedPackageV2, NativeJoinBudget,
 };
-use fsl_command::checked_handoff::{Selection, SelectionReadError, SelectionRefusal};
+use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};
+use ix_trace_rs::implements;
 
 /// The bytes of the four handoff files [`admit`] reads.
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +42,7 @@ pub struct HandoffFiles<'a> {
 #[derive(Debug)]
 pub struct AdmittedHandoff {
     package: Box<CheckedPackageV2>,
+    canonical_bytes: Box<[u8]>,
     identities: ReadIdentityRows,
     equality: ReadEqualityRows,
 }
@@ -50,6 +52,12 @@ impl AdmittedHandoff {
     #[must_use]
     pub fn package(&self) -> &CheckedPackageV2 {
         &self.package
+    }
+
+    /// The exact checked-package bytes admitted by the reader.
+    #[must_use]
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
     }
 
     /// The selected model identity rows of `identities.json`.
@@ -72,6 +80,8 @@ pub enum Refusal {
     /// The reader could not read its operation catalog. This is not a judgment
     /// about the offered package; the owner's path and message are unchanged.
     CatalogUnavailable(CatalogReadError),
+    /// The host refused an allocation required by the reader.
+    HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// `read_checked_package` refused the package.
     Reader(Box<CheckedPackageRefusal>),
     /// `read_checked_package` reached a read limit before a conclusion. This
@@ -91,6 +101,9 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CatalogUnavailable(error) => write!(f, "{error}"),
+            Self::HostAllocationFailed(error) => {
+                write!(f, "the package reader could not allocate: {error:?}")
+            }
             Self::Reader(refusal) => write!(f, "the reader refused the package: {refusal:?}"),
             Self::Incomplete(incomplete) => {
                 write!(f, "the reader reached a limit: {incomplete:?}")
@@ -121,6 +134,7 @@ impl std::error::Error for Refusal {}
 /// If the package reader cannot read its operation catalog,
 /// [`Refusal::CatalogUnavailable`] carries that owner's error unchanged before
 /// any selection, identity-row or equality-row check.
+#[implements("FR-043-AC-1")]
 pub fn admit(
     files: &HandoffFiles<'_>,
     evidence: &CheckedPackageEvidence,
@@ -130,16 +144,19 @@ pub fn admit(
     let package = match read_checked_package(files.checked_package, limits, evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(refusal) => {
-            return Err(Refusal::Reader(Box::new(refusal)))
+            return Err(Refusal::Reader(Box::new(refusal)));
         }
         CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            return Err(Refusal::Incomplete(incomplete))
+            return Err(Refusal::Incomplete(incomplete));
         }
         CheckedPackageDispatchResult::CatalogUnavailable(error) => {
-            return Err(Refusal::CatalogUnavailable(error))
+            return Err(Refusal::CatalogUnavailable(error));
+        }
+        CheckedPackageDispatchResult::HostAllocationFailed(error) => {
+            return Err(Refusal::HostAllocationFailed(error));
         }
     };
-    Selection::read(files.selection)
+    CheckedHandoffSelection::read(files.selection)
         .map_err(Refusal::SelectionFile)?
         .check(&package)
         .map_err(Refusal::Selection)?;
@@ -148,6 +165,7 @@ pub fn admit(
     let equality = ReadEqualityRows::read(files.equality, &package).map_err(Refusal::Equality)?;
     Ok(AdmittedHandoff {
         package,
+        canonical_bytes: files.checked_package.into(),
         identities,
         equality,
     })

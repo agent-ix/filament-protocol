@@ -15,7 +15,7 @@ use filament_eval::CallFailure;
 use filament_exact::Meter;
 use fsl_eval::temporal::evidence::{
     ActivationState, EvidencePackage, EvidenceRequest, EvidenceResult, Indeterminate, NonValue,
-    PackageMismatch, Settlement, SupportRef, Truth,
+    PackageMismatch, SupportRef, TemporalEvidenceSettlement, Truth,
 };
 use fsl_package::BarePackage;
 
@@ -27,7 +27,7 @@ pub struct EvidenceRecord {
     /// The truth, absent when the obligation has none.
     pub truth: Option<Truth>,
     /// The settlement, absent when the obligation has none.
-    pub settlement: Option<Settlement>,
+    pub settlement: Option<TemporalEvidenceSettlement>,
     /// Why there is no value: inactive, unknown, missing, refused.
     pub non_value: Option<NonValue>,
     /// What the evidence leaves indeterminate.
@@ -81,12 +81,13 @@ pub fn package<'p>(
 /// for an admission refusal.
 pub fn assess(
     package: &EvidencePackage<'_>,
+    producer: &filament_observation::AdmittedStaticBundle,
     clause: &CheckedNodeId,
     request: &EvidenceRequest,
     meter: &mut Meter,
 ) -> Result<EvidenceRecord, EvidenceRefusal> {
     package
-        .evaluate_temporal_evidence(clause, request, meter)
+        .evaluate_temporal_evidence(producer, clause, request, meter)
         .map(|result| EvidenceRecord::from(result.result()))
         .map_err(EvidenceRefusal::Call)
 }

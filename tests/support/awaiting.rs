@@ -4,10 +4,11 @@
 //! event, and the clock the await selects. Written by FSL's writer and
 //! admitted by Contract IR's reader.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits};
+use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits, ClockConfiguration};
 use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::link::{link, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
+use fsl_command::package_inputs::ClockSelection;
 
 use super::handoff::{join_budget, request, written_request};
 
@@ -36,6 +37,12 @@ impl Awaiting {
         std::fs::write(&path, source).expect("source file");
         let mut asked = request("event_position", Corpus::None);
         asked.emit.source = path;
+        asked.emit.temporal_selections.push(ClockSelection {
+            clause: "await Flow::Wait".into(),
+            clock: ClockConfiguration::EventPosition {
+                sequence_authority: "events-authority".into(),
+            },
+        });
         let handoff = written_request(asked);
         let files = HandoffFiles {
             checked_package: &handoff.files["checked-package.json"],
@@ -54,8 +61,8 @@ impl Awaiting {
         };
         let clause = package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| &*node.semantic_form == "protocol_clause")
             .expect("a protocol clause")
             .node_id

@@ -16,7 +16,7 @@ use filament_protocol::dynamics::{
     assess_roles, HistoryRefusal, LifetimeViolation, PopulationViolation, RoleAssessment,
     RoleEvent, RoleFact,
 };
-use fsl_package::protocol_view::{CausalEdge, PortRef};
+use fsl_package::protocol_view::{PortRef, ProtocolCausalEdge};
 use ix_trace_rs::trace;
 use support::dynamic::{at, instance, workflow, Dynamic};
 
@@ -164,7 +164,7 @@ fn a_spawn_retire_or_end_fact_for_a_static_role_refuses_the_history() {
 
 /// Whether any port of `to` is reachable from any port of `from` over the
 /// causal edges, following each edge from its source port to its target port.
-fn reaches(edges: &[CausalEdge], from: &CheckedNodeId, to: &CheckedNodeId) -> bool {
+fn reaches(edges: &[ProtocolCausalEdge], from: &CheckedNodeId, to: &CheckedNodeId) -> bool {
     let mut frontier: Vec<&PortRef> = edges
         .iter()
         .map(|edge| &edge.from)

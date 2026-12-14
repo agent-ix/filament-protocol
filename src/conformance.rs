@@ -16,34 +16,40 @@
 //! A counterexample whose replay the caller cannot supply is settled by FSL as
 //! a refused replay, never as `refuted`.
 
-use filament_exact::Cancel;
-use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::ProtocolItem;
+use filament_checked::model::capability::Capability;
+use fsl_analyze::analyze::{
+    analyze_items, derived_protocol_item, Engines, ProtocolDiagnosticSource, ProtocolItem,
+};
 use fsl_analyze::model_check::manifest::descriptor;
-use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
-use fsl_eval::simulation::protocol::ProtocolRefusal;
+use fsl_analyze::zone_check::manifest as zone_manifest;
 use fsl_eval::simulation::protocol::ProtocolTransition;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    settle_protocol_check, InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord,
+    Cancel, CertificationPolicy, InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord,
     SettlementBasis, TerminalValue, Truth,
 };
-use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
+use fsl_route::deadlock::ProtocolTemporalItem;
+use fsl_route::model_request::ModelRequest;
+use fsl_route::request::{DerivedLimits, ItemKind};
+use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal, Registry};
+use fsl_semantics::family::{ClaimExtent, Requirements};
+use ix_trace_rs::implements;
 
 use crate::dispatch::{BackendResult, Binding};
 use crate::disposition::{FailureCause, FslBoundary, FslReport};
 
 /// FSL's settled record of one protocol check, unchanged.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ConformanceResult {
-    record: ModelCheckRecord<ProtocolTransition>,
+    record: ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 }
 
 impl ConformanceResult {
     /// FSL's record: terminal value, label, basis, truth, the limits the run
     /// used, and the counterexample FSL's replay reproduced.
     #[must_use]
-    pub const fn record(&self) -> &ModelCheckRecord<ProtocolTransition> {
+    pub const fn record(&self) -> &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource> {
         &self.record
     }
 }
@@ -89,66 +95,107 @@ pub fn engine_descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Re
     descriptor(origin)
 }
 
-/// FSL's protocol checker as a provider. `supply` states FSL's item for each
-/// bound claim; EN-1 decides it.
+/// What the caller states for one bound claim: FSL's protocol subject as the
+/// request writer reads it, the EN-1 run over that subject, and the settings of
+/// the derived items the request writes.
+///
+/// Deadlock freedom is a derived item of the protocol subject (FSpec FR-368):
+/// its identity and the models its obligation resolves come from a written
+/// request, never from the caller's statement of the run. The provider writes
+/// that request from `temporal` and `limits`, and runs `run` as the item the
+/// request writes.
+pub struct ProtocolConformanceItem<'p, T> {
+    /// The protocol subject as FSL's request writer reads it.
+    pub temporal: ProtocolTemporalItem<'p, T>,
+    /// The EN-1 run, certificate request and replay over the same subject.
+    pub run: ProtocolItem<'p>,
+    /// The caller's settings of the derived items; FSL's own default when the
+    /// caller sets none.
+    pub limits: DerivedLimits,
+}
+
+/// FSL's protocol checker as a provider. `supply` states the
+/// [`ProtocolConformanceItem`] for each bound claim; EN-1 decides it.
 pub struct FslProtocolCheck<S> {
-    cancel: Cancel,
+    engines: Engines,
+    registry: Registry,
     supply: S,
 }
 
 impl<S> FslProtocolCheck<S> {
     /// The provider that asks `supply` for the item of each claim.
-    #[must_use]
-    pub fn new(supply: S) -> Self {
-        Self {
-            cancel: Cancel::new(),
+    pub fn new(supply: S) -> Result<Self, RegistrationRefusal> {
+        let mut registry = Registry::new();
+        registry.register(descriptor(ProviderOrigin::Linked)?)?;
+        registry.register(zone_manifest::descriptor(ProviderOrigin::Linked)?)?;
+        Ok(Self {
+            engines: Engines::fsl()?,
+            registry,
             supply,
-        }
+        })
     }
 }
 
-impl<'p, A, S> FslBoundary<Binding<A>, ConformanceResult> for FslProtocolCheck<S>
+impl<'p, A, T, S> FslBoundary<Binding<A>, ConformanceResult> for FslProtocolCheck<S>
 where
-    S: FnMut(&Binding<A>) -> ProtocolItem<'p>,
+    T: Clone + Eq + 'p,
+    S: FnMut(&Binding<A>) -> ProtocolConformanceItem<'p, T>,
 {
-    fn report(&mut self, binding: &Binding<A>) -> FslReport<ConformanceResult> {
-        let ProtocolItem {
-            request,
-            certificate,
-            replay,
+    #[implements("FR-205-AC-1")]
+    fn report(
+        &mut self,
+        binding: &Binding<A>,
+        output_admission: &mut OutputAdmission,
+        certification: CertificationPolicy,
+        cancel: &Cancel,
+    ) -> FslReport<ConformanceResult> {
+        let ProtocolConformanceItem {
+            temporal,
+            run,
+            limits,
         } = (self.supply)(binding);
-        let limits = request.limits;
-        // FSL's requires-bound refusal is a public typed value (FSL FR-336):
-        // it is carried as the typed outcome FR-058 specifies. Every other
-        // refusal is classified by FSL's FR-281 table in a crate-private map
-        // (ADR-010 G9); this library does not restate it, so it is carried as
-        // the checker's own text.
-        match check_protocol(request, &self.cancel) {
-            Ok(outcome) => FslReport::Result(ConformanceResult {
-                record: settle_protocol_check(
-                    &outcome,
-                    &limits,
-                    &certificate,
-                    &self.cancel,
-                    replay,
-                ),
-            }),
-            Err(ModelCheckRefusal::RequiresBound(outcome)) => FslReport::RequiresBound {
-                outcome,
-                construct: None,
-            },
-            // FSpec FR-785: a symbolic capacity the subject's binding leaves
-            // unbound is requires-bound, FSL's list carried unchanged.
-            Err(ModelCheckRefusal::UnboundCapacity(capacities)) => FslReport::UnboundCapacity {
-                capacities,
-                construct: None,
-            },
-            // A binding defect is FSL's `invalid_runtime_input` refusal; FSL
-            // publishes its code and cause on the refusal itself.
-            Err(ModelCheckRefusal::Protocol(ProtocolRefusal::Capacity(refusal))) => {
-                FslReport::Refusal(CatalogCode::new(refusal.code().as_str(), refusal.cause()))
+        let mut request = ModelRequest::new();
+        request.protocol(
+            &temporal,
+            &Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded),
+        );
+        let written = request.derived(&self.registry, None, &limits);
+        let Some(derived) = written
+            .items()
+            .iter()
+            .find(|item| item.item_kind() == Some(ItemKind::DeadlockFreedom))
+        else {
+            return FslReport::Failed(FailureCause::AnalyzeRefused(
+                "the protocol subject's request writes no deadlock-freedom item".to_owned(),
+            ));
+        };
+        let Some(obligation) = written.obligation(derived.index()) else {
+            return FslReport::Failed(FailureCause::NoRecord);
+        };
+        let item = match derived_protocol_item(derived, obligation, run) {
+            Ok(item) => item,
+            Err(refusal) => {
+                return FslReport::Failed(FailureCause::AnalyzeRefused(refusal.to_string()));
             }
-            Err(refusal) => FslReport::Failed(FailureCause::CheckerRefused(refusal.to_string())),
+        };
+        let mut records = match analyze_items(
+            &self.engines,
+            vec![item],
+            cancel,
+            certification,
+            output_admission,
+        ) {
+            Ok(records) => records,
+            Err(refusal) => {
+                return FslReport::Failed(FailureCause::AnalyzeRefused(refusal.to_string()));
+            }
+        };
+        let Some(record) = records.pop() else {
+            return FslReport::Failed(FailureCause::NoRecord);
+        };
+        match record.protocol_check {
+            Some(record) => FslReport::Result(ConformanceResult { record: *record }),
+            None => crate::engine::without_result(record),
         }
     }
 }

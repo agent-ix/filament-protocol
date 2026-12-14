@@ -15,19 +15,33 @@ use filament_protocol::dispatch::{
     dispatch_claims, BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use fsl_replay::Truth;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::{Cancel, CertificationPolicy, Truth};
 use ix_trace_rs::trace;
 use support::projection::{boundary, claim, settle, worked, CANCELLED, PICK, PICK2};
 
 /// The truth the engine settles for projecting `ship`/`cancel` onto each role.
-fn truths(ship: &str, cancel: &str) -> Vec<(&'static str, Truth)> {
+fn truths(
+    ship: &str,
+    cancel: &str,
+    output_admissions: &mut [OutputAdmission; 3],
+    certification: CertificationPolicy,
+    cancels: &[Cancel; 3],
+) -> Vec<(&'static str, Truth)> {
     let dynamic = worked(ship, cancel);
     ["Buyer", "Seller", "Warehouse"]
         .into_iter()
-        .map(|role| {
-            let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) =
-                settle(&dynamic, role, "bounded-static")
-            else {
+        .zip(output_admissions.iter_mut())
+        .zip(cancels)
+        .map(|((role, output_admission), cancel)| {
+            let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = settle(
+                &dynamic,
+                role,
+                "bounded-static",
+                output_admission,
+                certification,
+                cancel,
+            ) else {
                 panic!("{role}: the engine decides the claim");
             };
             (role, result.truth())
@@ -35,12 +49,29 @@ fn truths(ship: &str, cancel: &str) -> Vec<(&'static str, Truth)> {
         .collect()
 }
 
+fn admissions() -> [OutputAdmission; 3] {
+    std::array::from_fn(|_| {
+        OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        })
+    })
+}
+
 #[test]
 #[trace("TC-165", "FR-150-AC-14")]
 fn the_corpus_settles_each_role_of_each_workflow_by_the_engines_own_decision() {
     // Branches the warehouse can tell apart: every role projects.
+    let mut output_admissions = admissions();
+    let cancels = std::array::from_fn(|_| Cancel::new());
     assert_eq!(
-        truths(PICK, CANCELLED),
+        truths(
+            PICK,
+            CANCELLED,
+            &mut output_admissions,
+            CertificationPolicy::AdmitAny,
+            &cancels,
+        ),
         [
             ("Buyer", Truth::Satisfied),
             ("Seller", Truth::Satisfied),
@@ -48,8 +79,16 @@ fn the_corpus_settles_each_role_of_each_workflow_by_the_engines_own_decision() {
         ]
     );
     // Branches it cannot tell apart: only the uninformed role is refuted.
+    let mut output_admissions = admissions();
+    let cancels = std::array::from_fn(|_| Cancel::new());
     assert_eq!(
-        truths(PICK, ""),
+        truths(
+            PICK,
+            "",
+            &mut output_admissions,
+            CertificationPolicy::AdmitAny,
+            &cancels,
+        ),
         [
             ("Buyer", Truth::Satisfied),
             ("Seller", Truth::Satisfied),
@@ -57,7 +96,18 @@ fn the_corpus_settles_each_role_of_each_workflow_by_the_engines_own_decision() {
         ]
     );
     // Equal first actions merge.
-    assert_eq!(truths(PICK, PICK2)[2], ("Warehouse", Truth::Satisfied));
+    let mut output_admissions = admissions();
+    let cancels = std::array::from_fn(|_| Cancel::new());
+    assert_eq!(
+        truths(
+            PICK,
+            PICK2,
+            &mut output_admissions,
+            CertificationPolicy::AdmitAny,
+            &cancels,
+        )[2],
+        ("Warehouse", Truth::Satisfied)
+    );
 }
 
 #[test]
@@ -73,6 +123,12 @@ fn a_projection_claim_leaves_a_global_conformance_result_untouched() {
             ClaimRequest::Protocol(claim(&dynamic)),
             ClaimRequest::GlobalConformance("conformant"),
         ],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert!(matches!(
         settled[1],

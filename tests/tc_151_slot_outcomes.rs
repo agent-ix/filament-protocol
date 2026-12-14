@@ -27,8 +27,8 @@ use filament_protocol::ids::{AttemptId, DefinitionId, EffectId};
 use filament_protocol::slot::{attempts_maximum, evaluate, SlotEvaluation, SlotOutcome};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue};
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
-use fsl_semantics::check::wire_id::WireGraph;
 use support::handoff::{join_budget, written};
 use support::limits::UNLIMITED;
 
@@ -51,6 +51,7 @@ fn handoff() -> AdmittedHandoff {
 
 fn bare(admitted: &AdmittedHandoff) -> BarePackage<'_> {
     BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
             BareSupply {
                 identities: admitted.identities(),
@@ -404,8 +405,8 @@ fn the_attempts_maximum_bounds_the_attempt_ledger() {
     for name in ["Full", "Partial"] {
         let node = package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|node| {
                 &*node.semantic_form == "compensation"
                     && node
@@ -625,7 +626,12 @@ fn a_bound_that_is_absent_or_malformed_is_read_exactly() {
     use filament_protocol::slot::BoundRefusal;
 
     let admitted = handoff();
-    let nodes = &admitted.package().graph().nodes;
+    let nodes: Vec<_> = admitted
+        .package()
+        .graph()
+        .nodes()
+        .map(|view| view.resolved_node())
+        .collect();
     let role = nodes
         .iter()
         .find(|node| &*node.node_tag == "protocol" && &*node.semantic_form == "role")
@@ -674,8 +680,8 @@ fn a_bound_that_is_absent_or_malformed_is_read_exactly() {
     let bounds = |package: &filament_contract_model::CheckedPackageV2| {
         package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .filter(|node| &*node.semantic_form == "compensation")
             .map(|node| attempts_maximum(node).map_err(|refusal| refusal.node == node.node_id))
             .collect::<Vec<_>>()
@@ -728,8 +734,8 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
     let bound = admitted
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| {
             &*node.semantic_form == "compensation"
                 && node.declaration.as_ref().is_some_and(|declaration| {

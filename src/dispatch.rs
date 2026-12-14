@@ -15,20 +15,21 @@
 //! (FR-150, FR-152). While no backend serves the kind it settles the claim
 //! `unsupported` (FR-153).
 
-use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::BackendId;
 use fsl_package::protocol_view::Delivery;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    InconclusiveCause, OutcomeAxes, SeparatingWitnessRecord, SettlementBasis, TerminalRecord,
-    TerminalValue, Truth, TruthAxis,
+    CauseCodecError, CertificationPolicy, InconclusiveCause, OutcomeAxes, SeparatingWitnessRecord,
+    SettlementBasis, TerminalRecord, TerminalValue, Truth, TruthAxis,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, RegistrationRefusal, Registry};
-use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 use crate::assume_guarantee::AssumeGuaranteeRequest;
 use crate::composition::{decide, CompositionOutcome, Premise};
@@ -285,7 +286,7 @@ pub trait BackendResult {
 }
 
 /// The settlement of one requested claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolOutcome<R, B> {
     /// The selected backend answered, or the claim settled `unsupported`.
     Settled(ClaimSettlement<R, B>),
@@ -350,7 +351,7 @@ pub enum ClaimRequest<G, A, T> {
 // One disposition per requested claim, held briefly; boxing would only hide the
 // settlement the caller matches on.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClaimDisposition<G, A, T, P> {
     /// The global conformance result, unchanged.
     GlobalConformance(G),
@@ -409,28 +410,26 @@ impl<'p, K, R> ProviderBoundary<'p, K, R> {
     /// # Errors
     ///
     /// [`RegistrationError::Registry`] with FSL's `duplicate-backend` refusal
-    /// when the identity conflicts; the identity is then served by no
-    /// provider. [`RegistrationError::ProviderHeld`] when the identity
-    /// already has a provider; the held provider is kept and `provider` is
-    /// dropped.
+    /// when the identity conflicts; `provider` is dropped and nothing is
+    /// held under the identity. [`RegistrationError::ProviderHeld`] when the
+    /// identity already has a provider; the held provider is kept and
+    /// `provider` is dropped.
+    #[implements("FR-150-AC-11")]
     pub fn register(
         &mut self,
         descriptor: BackendDescriptor,
         provider: impl FslBoundary<K, R> + 'p,
     ) -> Result<(), RegistrationError> {
         let id = descriptor.id().clone();
+        if self.providers.contains_key(&id) {
+            return Err(RegistrationError::ProviderHeld(id));
+        }
         match self.registry.register(descriptor) {
-            Ok(()) => match self.providers.entry(id) {
-                Entry::Occupied(held) => Err(RegistrationError::ProviderHeld(held.key().clone())),
-                Entry::Vacant(slot) => {
-                    slot.insert(Box::new(provider));
-                    Ok(())
-                }
-            },
-            Err(refusal) => {
-                self.providers.remove(&id);
-                Err(RegistrationError::Registry(refusal))
+            Ok(()) => {
+                self.providers.insert(id, Box::new(provider));
+                Ok(())
             }
+            Err(refusal) => Err(RegistrationError::Registry(refusal)),
         }
     }
 }
@@ -544,6 +543,8 @@ pub(crate) enum Rejected {
     /// The backend returned no `native-run-result/2` record for a decisive
     /// result (FR-302-AC-4): the claim settles `unsupported`.
     NoRunRecord,
+    /// A result and its run record could not be compared.
+    Failed(crate::disposition::FailureCause),
 }
 
 impl From<DispositionRefusal> for Rejected {
@@ -574,13 +575,20 @@ impl BackendResult for std::convert::Infallible {
 /// The steps every claim kind shares once its premises are bound: take
 /// FR-290's candidate set from FSL's registry, send the claim to the one
 /// candidate, carry what returns, and refuse a result that `refuse` rejects.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the three per-call resources FSL's route takes, beside the claim's own members"
+)]
 pub(crate) fn settle_bound<K, R, B: Clone>(
     boundary: &mut ProviderBoundary<'_, K, R>,
     binding: B,
     (capability, requested): (Capability, Option<&BackendId>),
     claim_of: impl FnOnce(&B) -> K,
     mark_selected: impl FnOnce(&mut B, BackendId),
-    refuse: impl FnOnce(&R, &B) -> Option<Rejected>,
+    refuse: impl FnOnce(&R, &B, &mut OutputAdmission) -> Option<Rejected>,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &fsl_replay::Cancel,
 ) -> ProtocolOutcome<R, B> {
     let (selected, mut binding) = match select(&boundary.registry, capability, requested, binding) {
         Ok(selected) => selected,
@@ -591,22 +599,38 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
         return ProtocolOutcome::Refused(DispositionRefusal::NoProvider(selected));
     };
     let claim = claim_of(&binding);
-    match settle_claim(provider.as_mut(), &claim, binding) {
-        ClaimSettlement::Result { result, premises } => match refuse(&result, &premises) {
-            Some(Rejected::Refused(refusal)) => ProtocolOutcome::Refused(refusal),
-            Some(Rejected::NoRunRecord) => ProtocolOutcome::Settled(ClaimSettlement::Disposition(
-                Disposition::Unsupported(UnsupportedDisposition {
-                    cause: UnsupportedCause::requested_capability(),
-                    construct: None,
-                    premises,
-                    warnings: vec![Warning::NoRunRecord {
-                        kind: capability,
-                        backend: selected,
-                    }],
-                }),
-            )),
-            None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
-        },
+    match settle_claim(
+        provider.as_mut(),
+        &claim,
+        binding,
+        output_admission,
+        certification,
+        cancel,
+    ) {
+        ClaimSettlement::Result { result, premises } => {
+            match refuse(&result, &premises, output_admission) {
+                Some(Rejected::Refused(refusal)) => ProtocolOutcome::Refused(refusal),
+                Some(Rejected::NoRunRecord) => {
+                    ProtocolOutcome::Settled(ClaimSettlement::Disposition(
+                        Disposition::Unsupported(UnsupportedDisposition {
+                            cause: UnsupportedCause::requested_capability(),
+                            construct: None,
+                            premises,
+                            warnings: vec![Warning::NoRunRecord {
+                                kind: capability,
+                                backend: selected,
+                            }],
+                        }),
+                    ))
+                }
+                Some(Rejected::Failed(cause)) => {
+                    ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Failed(
+                        crate::disposition::FailedDisposition { cause, premises },
+                    )))
+                }
+                None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
+            }
+        }
         ClaimSettlement::Disposition(disposition) => {
             ProtocolOutcome::Settled(ClaimSettlement::Disposition(disposition))
         }
@@ -620,6 +644,9 @@ pub fn dispatch<A, P>(
     boundary: &mut ProviderBoundary<'_, Binding<A>, P>,
     declarations: &Declarations,
     request: &ProtocolRequest<A>,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &fsl_replay::Cancel,
 ) -> ProtocolOutcome<P, Binding<A>>
 where
     A: Clone,
@@ -635,7 +662,12 @@ where
         (request.kind.capability(), request.backend.as_ref()),
         Clone::clone,
         |binding, selected| binding.selected = Some(selected),
-        |result, binding| carry_refusal(request.kind, result, &binding.request.sources),
+        |result, binding, admission| {
+            carry_refusal(request.kind, result, &binding.request.sources, admission)
+        },
+        output_admission,
+        certification,
+        cancel,
     )
 }
 
@@ -645,10 +677,12 @@ where
 /// it is refused, and without the record it settles `unsupported`. A result
 /// whose basis is not decisive carries no witness. The witness is compared with
 /// the record's, never read, normalised or reordered.
+#[implements("FR-302-AC-3")]
 fn carry_refusal<R: BackendResult>(
     kind: ProtocolClaimKind,
     result: &R,
     sources: &[CheckedNodeId],
+    output_admission: &mut OutputAdmission,
 ) -> Option<Rejected> {
     if kind == ProtocolClaimKind::FiniteReplay {
         return carry_replay_refusal(result, sources);
@@ -676,7 +710,14 @@ fn carry_refusal<R: BackendResult>(
     if record.truth() != result.truth() || record.basis() != result.basis() {
         return Some(DispositionRefusal::RecordNotTheResults.into());
     }
-    (!record.witness_is(witness)).then(|| DispositionRefusal::WitnessNotTheRecords.into())
+    match record.witness_is(witness, output_admission) {
+        Ok(true) => None,
+        Ok(false) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
+        Err(CauseCodecError::Shape(_)) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
+        Err(error) => Some(Rejected::Failed(
+            crate::disposition::FailureCause::WitnessComparison(error.to_string()),
+        )),
+    }
 }
 
 /// The truth and settlement basis of a `finite-replay` terminal record, read
@@ -731,6 +772,9 @@ pub fn dispatch_claims<G, A, T, P>(
     declarations: &Declarations,
     components: &[&Declarations],
     requests: &[ClaimRequest<G, A, T>],
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &fsl_replay::Cancel,
 ) -> Vec<ClaimDisposition<G, A, T, P>>
 where
     G: Clone,
@@ -744,9 +788,14 @@ where
             ClaimRequest::GlobalConformance(result) => {
                 ClaimDisposition::GlobalConformance(result.clone())
             }
-            ClaimRequest::Protocol(request) => {
-                ClaimDisposition::Protocol(dispatch(boundary, declarations, request))
-            }
+            ClaimRequest::Protocol(request) => ClaimDisposition::Protocol(dispatch(
+                boundary,
+                declarations,
+                request,
+                output_admission,
+                certification,
+                cancel,
+            )),
             ClaimRequest::Composition(request) => {
                 ClaimDisposition::Composition(decide(components, request))
             }

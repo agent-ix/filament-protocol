@@ -10,9 +10,10 @@
 //! execution, truth and settlement-basis axes. Nothing is stored or read back
 //! here: the value is handed to Quoin's `write_scenario_evidence`.
 
+use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
-use fsl_semantics::check::Capability;
+use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
     BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
     ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
@@ -243,13 +244,12 @@ fn protocol_claim<R: BackendResult, B>(
 
 /// The FR-290 label of the claim a request asks for.
 fn kind_of<G, A, T>(request: &ClaimRequest<G, A, T>) -> &'static str {
-    match request {
+    capability_wire(match request {
         ClaimRequest::GlobalConformance(_) => Capability::GlobalConformance,
         ClaimRequest::Protocol(request) => request.kind.capability(),
         ClaimRequest::Composition(_) => Capability::Composition,
         ClaimRequest::Refinement(_) => Capability::Refinement,
-    }
-    .to_wire()
+    })
 }
 
 fn claim<G, A, T, P>(claim: Claim, disposition: &ClaimDisposition<G, A, T, P>) -> ClaimOutcome

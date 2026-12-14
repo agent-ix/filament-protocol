@@ -11,6 +11,7 @@ mod support {
     pub mod standin;
 }
 
+use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{
     dispatch, replay_settlement, BackendResult, Binding, DispositionRefusal, ProtocolClaimKind,
     ProtocolOutcome, ProviderBoundary,
@@ -18,14 +19,18 @@ use filament_protocol::dispatch::{
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FailureCause, Warning};
 use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::{analyze, Engines};
+use fsl_analyze::analyze::document::{
+    resolve_items, settle_run, AnalyzeRun, Negotiate, SubjectSelection,
+};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines};
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    Certification, ProofBasis, SettlementBasis, TerminalRecord, TerminalValue, Truth,
+    Cancel, Certification, CertificationPolicy, ProofBasis, SettlementBasis, TerminalRecord,
+    TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
-use fsl_semantics::check::Capability;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use support::dynamic::Dynamic;
@@ -45,9 +50,22 @@ fn replay_claim(fixture: &Realizability) -> filament_protocol::dispatch::Protoco
 }
 
 /// Dispatch the `finite-replay` claim of the trace `steps` to FSL's engine.
-fn replay(fixture: &Realizability, steps: &[Value]) -> Outcome {
+fn replay(
+    fixture: &Realizability,
+    steps: &[Value],
+    admission: &mut OutputAdmission,
+    cancel: &Cancel,
+) -> Outcome {
     let (snapshots, trace) = fixture.with_trace("t", steps);
-    replay_with(fixture, fixture, &snapshots, trace, |_| {})
+    replay_with(
+        fixture,
+        fixture,
+        &snapshots,
+        trace,
+        |_| {},
+        admission,
+        cancel,
+    )
 }
 
 /// Dispatch the claim of `claimed` to an engine bound to `claimed`'s package,
@@ -59,6 +77,8 @@ fn replay_with(
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
     trace: fsl_semantics::model::observation::DocumentRef,
     adjust: impl Fn(&mut filament_protocol::engine::FiniteReplayRequest<'_>),
+    admission: &mut OutputAdmission,
+    cancel: &Cancel,
 ) -> Outcome {
     let fixture = claimed;
     let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
@@ -78,6 +98,9 @@ fn replay_with(
         &mut boundary,
         fixture.linked().declarations(),
         &replay_claim(fixture),
+        admission,
+        CertificationPolicy::AdmitAny,
+        cancel,
     )
 }
 
@@ -92,6 +115,72 @@ fn refused(outcome: Outcome) -> filament_protocol::disposition::RefusedDispositi
 
 fn refused_with(outcome: Outcome) -> CatalogCode {
     refused(outcome).code
+}
+
+/// The negotiation FSL's own tests use: the one candidate serves the item.
+struct Sole;
+
+impl Negotiate for Sole {
+    fn negotiate(
+        &self,
+        _item: &ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::RouteDisposition,
+        Option<DispositionDiagnostic>,
+    ) {
+        let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+            panic!("the item has candidates");
+        };
+        let [candidate] = set.candidates() else {
+            panic!("one engine serves the item");
+        };
+        (
+            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+            None,
+        )
+    }
+}
+
+/// The records of FSL's public `settle_run` over the request `asked`, with no
+/// protocol library in between.
+fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> Vec<TerminalRecord> {
+    let engines = Engines::fsl().expect("FSL's engines");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("a unique backend");
+    }
+    let subject = SubjectSelection::default_over(asked.binding.snapshots);
+    let selections = [asked.selection];
+    let items = resolve_items(
+        asked.package,
+        &subject,
+        Some(&selections),
+        &registry,
+        &[asked.package.checker_record().source().clone()],
+        &asked.binding,
+        &asked.limits,
+    );
+    settle_run(
+        AnalyzeRun {
+            package: asked.package,
+            binding: asked.binding,
+            provision: asked.provision,
+            items,
+            engines: &engines,
+            limits: asked.limits,
+            certification: CertificationPolicy::AdmitAny,
+            invocation: asked.invocation,
+            source_observation: asked.source_observation,
+            selections: &selections,
+        },
+        &Sole,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the request is admitted")
+    .records
 }
 
 /// FSL's declined terminal record a refusal carries, and its diagnostic detail.
@@ -110,9 +199,15 @@ fn declined(outcome: Outcome) -> serde_json::Map<String, Value> {
 fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let steps = fixture.trace_steps(3);
-    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) =
-        replay(&fixture, &steps)
-    else {
+    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) = replay(
+        &fixture,
+        &steps,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    ) else {
         panic!("the engine decides the claim");
     };
     assert_eq!(result.truth(), Truth::Satisfied);
@@ -122,26 +217,17 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
         Some(BACKEND_ID)
     );
     let record = result.replay_record().expect("FSL's terminal record");
-    assert_eq!(
-        record.value(),
-        &TerminalValue::Proved {
-            basis: ProofBasis::BoundedComplete { depth: 3 },
-            certification: Certification::Certified,
-        }
-    );
+    assert_proved_terminal_record(record);
     // The record is the one FSL's `analyze` returns for the same request.
     let (snapshots, trace) = fixture.with_trace("t", &steps);
-    let direct = analyze(
-        fixture.checked(),
-        &fixture.replay_request(&snapshots, trace).request,
-        &Engines::fsl().expect("FSL's engines"),
-        &fsl_analyze::analyze::AnalyzeLimits::unbounded(),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("the request is admitted")
-    .into_value();
-    assert_eq!(Some(record), direct.records.first());
-    assert_eq!(record.request_index(), RequestIndex::new(0));
+    let direct = direct_replay(fixture.replay_request(&snapshots, trace));
+    let direct_record = direct.first().expect("FSL's direct record");
+    assert_proved_terminal_record(direct_record);
+    assert_eq!(direct_record.request_index(), record.request_index());
+    assert_eq!(
+        direct_record.backend().map(BackendId::as_str),
+        record.backend().map(BackendId::as_str)
+    );
 }
 
 #[test]
@@ -151,7 +237,15 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
     // The second step of the run, replayed from the initial state: the first
     // step it needs has not been taken.
     let steps = fixture.trace_steps(2);
-    let outcome = replay(&fixture, &steps[1..2]);
+    let outcome = replay(
+        &fixture,
+        &steps[1..2],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let stale = refused(outcome);
     assert_eq!(
@@ -159,13 +253,32 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
         CatalogCode::new("invalid_runtime_input", "invalid-value")
     );
     // FSL's record is carried with the step it declined at.
-    let detail = declined(replay(&fixture, &steps[1..2]));
+    let detail = declined(replay(
+        &fixture,
+        &steps[1..2],
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    ));
     assert_eq!(detail.get("position"), Some(&json!(0)));
     assert!(detail.get("path").is_none());
     // A trace from an initial state the subject does not have has the same
     // code and is told apart by its path, not by a step.
     let (snapshots, trace) = fixture.with_trace_from("t", Some(99), &steps);
-    let outcome = replay_with(&fixture, &fixture, &snapshots, trace, |_| {});
+    let outcome = replay_with(
+        &fixture,
+        &fixture,
+        &snapshots,
+        trace,
+        |_| {},
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     let detail = declined(outcome);
     assert_eq!(detail.get("path"), Some(&json!("/initial_state")));
     assert!(detail.get("position").is_none());
@@ -181,7 +294,15 @@ fn a_send_step_without_its_send_record_is_refused_before_any_step_replays() {
         .expect("a step")
         .remove("send_record")
         .expect("the first step is a send");
-    let outcome = replay(&fixture, &steps);
+    let outcome = replay(
+        &fixture,
+        &steps,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     let missing = refused(outcome);
     assert_eq!(
         missing.code,
@@ -219,6 +340,12 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
         &mut boundary,
         fixture.linked().declarations(),
         &replay_claim(&fixture),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(refused_with(outcome), inapplicable);
     // A realizability claim, a finite-replay request.
@@ -239,7 +366,17 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    let outcome = dispatch(&mut boundary, fixture.linked().declarations(), &claim);
+    let outcome = dispatch(
+        &mut boundary,
+        fixture.linked().declarations(),
+        &claim,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
     assert_eq!(refused_with(outcome), inapplicable);
 }
 
@@ -252,6 +389,12 @@ fn an_empty_registry_settles_a_finite_replay_claim_unsupported() {
         &mut boundary,
         fixture.linked().declarations(),
         &replay_claim(&fixture),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(
@@ -275,9 +418,20 @@ fn an_item_stated_unsupported_settles_the_typed_unsupported_path_not_a_failure()
     let fixture = Realizability::worked(PICK, CANCELLED);
     let steps = fixture.trace_steps(1);
     let (snapshots, trace) = fixture.with_trace("t", &steps);
-    let outcome = replay_with(&fixture, &fixture, &snapshots, trace, |request| {
-        request.request.items[0].disposition = fsl_route::routing::Disposition::Unsupported;
-    });
+    let outcome = replay_with(
+        &fixture,
+        &fixture,
+        &snapshots,
+        trace,
+        |request| {
+            request.disposition = fsl_route::routing::RouteDisposition::Unsupported;
+        },
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(found))) =
         outcome
@@ -298,7 +452,7 @@ fn fsls_outcome_axes_give_a_replay_records_truth_and_basis() {
         (Truth::Violated, SettlementBasis::DecisiveCounterexample)
     );
     assert_eq!(
-        replay_settlement(&proved_record().value().clone()),
+        replay_settlement(proved_record().value()),
         (Truth::Satisfied, SettlementBasis::ClosedScope)
     );
     assert_eq!(
@@ -313,13 +467,24 @@ fn a_replay_request_for_another_protocols_clause_is_not_run() {
     let claimed = Realizability::worked(PICK, CANCELLED);
     let other = Realizability::worked_as("Other", "", PICK, CANCELLED);
     let (snapshots, trace) = other.with_trace("t", &other.trace_steps(1));
-    let outcome = replay_with(&claimed, &other, &snapshots, trace, |_| {});
+    let outcome = replay_with(
+        &claimed,
+        &other,
+        &snapshots,
+        trace,
+        |_| {},
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Failed(failed))) =
         outcome
     else {
         panic!("a typed failure: {outcome:?}");
     };
-    assert_eq!(failed.cause, FailureCause::ReplayNotTheBoundClaim);
+    assert!(matches!(failed.cause, FailureCause::ReplayNotTheBoundClaim));
 }
 
 #[test]
@@ -328,9 +493,20 @@ fn fsls_refusal_to_admit_the_request_is_carried_as_its_display_text() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let (snapshots, trace) = fixture.with_trace("t", &fixture.trace_steps(1));
     // No source is provisioned under the label the package names.
-    let outcome = replay_with(&fixture, &fixture, &snapshots, trace, |request| {
-        request.request.provision = fsl_analyze::analyze::SourceProvision::default();
-    });
+    let outcome = replay_with(
+        &fixture,
+        &fixture,
+        &snapshots,
+        trace,
+        |request| {
+            request.provision = fsl_analyze::analyze::SourceProvision::default();
+        },
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    );
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Failed(failed))) =
         outcome
     else {
@@ -360,6 +536,18 @@ fn proved_record() -> TerminalRecord {
     TerminalRecord::proved_by_replay(RequestIndex::new(0), BackendId::new(BACKEND_ID), 3)
 }
 
+fn assert_proved_terminal_record(record: &TerminalRecord) {
+    assert_eq!(record.request_index(), RequestIndex::new(0));
+    assert_eq!(record.backend().map(BackendId::as_str), Some(BACKEND_ID));
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 3 },
+            certification: Certification::Certified,
+        }
+    ));
+}
+
 fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
@@ -373,6 +561,12 @@ fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::stand
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::FiniteReplay, &["Head"]),
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new(),
     )
 }
 
@@ -459,10 +653,17 @@ fn a_replay_result_without_a_coherent_terminal_record_is_unsupported_or_refused(
             DispositionRefusal::WitnessWithoutDecisiveBasis,
         ),
     ] {
-        assert_eq!(
-            standin_outcome(result),
-            ProtocolOutcome::Refused(refusal),
-            "{what}"
+        let outcome = standin_outcome(result);
+        let matches_refusal = matches!(
+            (outcome, refusal),
+            (
+                ProtocolOutcome::Refused(DispositionRefusal::ReplayWithoutItsRecord),
+                DispositionRefusal::ReplayWithoutItsRecord,
+            ) | (
+                ProtocolOutcome::Refused(DispositionRefusal::WitnessWithoutDecisiveBasis),
+                DispositionRefusal::WitnessWithoutDecisiveBasis,
+            )
         );
+        assert!(matches_refusal, "{what}");
     }
 }

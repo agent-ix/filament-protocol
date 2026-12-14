@@ -42,8 +42,8 @@ use filament_protocol::slot::{evaluate, SlotOutcome};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue};
 use fsl_package::protocol_view::ChoiceVisibility;
+use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
-use fsl_semantics::check::wire_id::WireGraph;
 use ix_trace_rs::trace;
 
 use awaiting::Awaiting;
@@ -1398,6 +1398,7 @@ fn identical_captures_are_distinct_occurrences() {
 fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
     let admitted = admitted();
     let bare = BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
             BareSupply {
                 identities: admitted.identities(),

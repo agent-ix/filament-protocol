@@ -126,7 +126,7 @@ pub fn attempts_maximum(node: &CheckedSemanticNodeV2) -> Result<Option<NonZeroU3
     let Some(attempts) = named(arguments, "attempts") else {
         return Ok(None);
     };
-    let CheckedTerm::Aggregate { members } = attempts else {
+    let CheckedTerm::Aggregate { members, .. } = attempts else {
         return Err(refuse());
     };
     let Some(CheckedTerm::Literal {
@@ -147,7 +147,7 @@ pub fn attempts_maximum(node: &CheckedSemanticNodeV2) -> Result<Option<NonZeroU3
 
 fn named<'t>(terms: &'t [CheckedTerm], wanted: &str) -> Option<&'t CheckedTerm> {
     terms.iter().find_map(|term| match term {
-        CheckedTerm::Binding { name, value }
+        CheckedTerm::Binding { name, value, .. }
             if name.kind() == CheckedBindingNameKind::Other(wanted) =>
         {
             Some(&**value)

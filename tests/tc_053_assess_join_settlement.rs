@@ -7,6 +7,7 @@ mod support {
     pub mod handoff;
 }
 
+use filament_checked::model::protocol::CheckedOutstanding;
 use filament_exact::Integer;
 use filament_protocol::declarations::JoinPolicy;
 use filament_protocol::disposition::{AssessmentUnsupported, UnsupportedCause};
@@ -15,7 +16,6 @@ use filament_protocol::dynamics::{
     JoinViolation,
 };
 use fsl_package::OccurrenceKeyError;
-use fsl_semantics::check::CheckedOutstanding;
 use ix_trace_rs::trace;
 use support::dynamic::{at, workflow, Dynamic};
 

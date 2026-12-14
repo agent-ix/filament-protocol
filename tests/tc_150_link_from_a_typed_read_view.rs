@@ -10,6 +10,7 @@ mod support {
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use filament_checked::model::protocol::EdgeKind;
 use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
     CheckedPackageV2, CheckedSemanticNodeV2, ClockConfiguration,
@@ -18,8 +19,8 @@ use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::link::{link, LinkRefusal, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::protocol_view::{
-    causal_relation, control_operation, protocol_view, temporal_binding, CausalEdge,
-    ControlOperation, EdgeKind, ViewRefusal,
+    causal_relation, control_operation, protocol_view, temporal_binding, ControlOperation,
+    ProtocolCausalEdge, ViewRefusal,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -52,8 +53,8 @@ fn recipe(kind: &str) -> (Handoff, Box<CheckedPackageV2>) {
 fn form_node<'p>(package: &'p CheckedPackageV2, form: &str) -> &'p CheckedSemanticNodeV2 {
     package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &*node.semantic_form == form)
         .unwrap_or_else(|| panic!("no {form} node"))
 }
@@ -204,14 +205,14 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     let (_other_handoff, other) = recipe("fixed_sample");
     let absent = other
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .map(|node| &node.node_id)
         .find(|id| {
             !package
                 .graph()
-                .nodes
-                .iter()
+                .nodes()
+                .map(|view| view.resolved_node())
                 .any(|node| &node.node_id == *id)
         })
         .expect("a node only fixed_sample holds")
@@ -233,8 +234,8 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // Non-protocol: the model node that heads the graph.
     let model = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &*node.node_tag == "model")
         .expect("a model node")
         .node_id
@@ -255,7 +256,7 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // `protocol_reference`.
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(&mut json)
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"]
         .as_array_mut()
@@ -290,7 +291,7 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     entry["ordinal"] = Value::from(0);
     entry["role"] = Value::from("expression");
     map.push(entry);
-    fsl_semantics::check::wire_id::write_operand_rows(&mut json);
+    fsl_package::wire_id::write_operand_rows(&mut json);
     let bytes = serde_json::to_vec(&json).expect("respelled package");
     let result = read_checked_package(
         &bytes,
@@ -336,8 +337,8 @@ fn window_is_an_evaluation_input_not_a_package_binding() {
     assert!(link(&package, &clause).is_ok());
     assert!(package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .all(|node| node.semantic_form.as_ref() != "window"));
 
     let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/link.rs"))
@@ -425,8 +426,8 @@ fn recipe_r_retains_selected_clock_and_owner_causal_edges() {
 fn operation(package: &CheckedPackageV2, id: &CheckedNodeId) -> Option<ControlOperation> {
     package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &node.node_id == id)
         .and_then(|node| control_operation(node).ok())
 }
@@ -434,7 +435,7 @@ fn operation(package: &CheckedPackageV2, id: &CheckedNodeId) -> Option<ControlOp
 /// The nodes reachable from `start` along `edges`, `start` included, never
 /// entering `stop`.
 fn reach(
-    edges: &[CausalEdge],
+    edges: &[ProtocolCausalEdge],
     start: &CheckedNodeId,
     stop: Option<&CheckedNodeId>,
 ) -> BTreeSet<CheckedNodeId> {
@@ -725,19 +726,19 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
     let (handoff, package) = recipe("event_position");
     let sequence = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| control_operation(node) == Ok(ControlOperation::Choice))
         .expect("recipe R includes a choice control");
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_semantics::check::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(&mut json)
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"].as_array().expect("nodes");
     let index = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .position(|node| node.node_id == sequence.node_id)
         .expect("choice graph position");
     let arguments = nodes[index]["body"]["arguments"]
@@ -826,7 +827,7 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
     dependencies.dedup();
     repeat["dependencies"] = Value::Array(dependencies);
 
-    fsl_semantics::check::wire_id::write_operand_rows(&mut json);
+    fsl_package::wire_id::write_operand_rows(&mut json);
     let bytes = serde_json::to_vec(&json).expect("mutated package");
     let result = read_checked_package(
         &bytes,

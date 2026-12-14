@@ -13,16 +13,19 @@
 //! The premises are generic: the dispatcher of FR-005, FR-029 and FR-030 owns
 //! the premise record and supplies it; this module retains it byte for byte.
 
+use filament_checked::model::capability::Capability;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSourceMapEntry};
+use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::DispositionKind;
+use fsl_analyze::analyze::{DispositionDiagnostic, DispositionKind};
 use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
 use fsl_eval::simulation::RequiresBound;
-use fsl_foundation::bound::{DomainKey, DomainKind};
-use fsl_foundation::diagnostic::Stopped;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::BackendId;
-use fsl_replay::{SettlementBasis, TerminalRecord, TerminalValue, Truth};
-use fsl_semantics::check::Capability;
+use fsl_replay::{
+    Cancel, CertificationPolicy, SettlementBasis, TerminalRecord, TerminalValue, Truth,
+};
 
 use crate::closure::AssessmentExecution;
 use crate::declarations::LoopDeclaration;
@@ -184,12 +187,18 @@ impl<P> UnsupportedDisposition<P> {
 }
 
 /// A requires-bound disposition: FSL's outcome unchanged, with its unbounded
-/// domains. It is non-success on its own axis, folded into no conformance,
+/// domains, when FSL names them, and FSL's diagnostic of the record. It is
+/// non-success on its own axis, folded into no conformance,
 /// progress or closure value, and carries no partial result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RequiresBoundDisposition<P> {
-    /// FSL's outcome, unchanged.
-    pub outcome: RequiresBound,
+    /// FSL's outcome, unchanged; absent when FSL's analyze record names none
+    /// (an unbounded extent FSL refuses as unsupported), which is never
+    /// rebuilt here.
+    pub outcome: Option<RequiresBound>,
+    /// FSL's diagnostic of the record (its code and payload), unchanged;
+    /// absent when FSL wrote none.
+    pub diagnostic: Option<DispositionDiagnostic>,
     /// The construct the bound is missing for; absent when the report names
     /// none.
     pub construct: Option<Construct>,
@@ -200,7 +209,11 @@ pub struct RequiresBoundDisposition<P> {
 impl<P> RequiresBoundDisposition<P> {
     /// Each unbounded domain with the key and kind FSL names.
     pub fn domains(&self) -> impl Iterator<Item = (&DomainKey, DomainKind)> {
-        self.outcome.domains.iter()
+        self.outcome
+            .as_ref()
+            .and_then(|outcome| outcome.domains.as_ref())
+            .into_iter()
+            .flat_map(|domains| domains.iter())
     }
 }
 
@@ -223,7 +236,7 @@ pub struct UnboundCapacityDisposition<P> {
 }
 
 /// A typed non-success disposition. It has no success variant.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Disposition<P> {
     /// FSL reported an `Unsupported` cause, or no engine serves the request.
     Unsupported(UnsupportedDisposition<P>),
@@ -239,7 +252,7 @@ pub enum Disposition<P> {
 
 /// A refusal the backend returned, carried by its catalog code. It holds no
 /// truth `satisfied` or `violated`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct RefusedDisposition<P> {
     /// The backend's code, in its own vocabulary.
     pub code: CatalogCode,
@@ -253,7 +266,7 @@ pub struct RefusedDisposition<P> {
 
 /// Why a selected backend failed for one claim, in FSL's own vocabulary where
 /// FSL publishes one. No failure is reported without a cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum FailureCause {
     /// The backend reported this diagnostic code.
     Diagnostic(CatalogCode),
@@ -271,27 +284,24 @@ pub enum FailureCause {
     /// record (FSpec FR-352), which no settled result is meant to do. FSL's
     /// error text.
     RunRecordRefused(String),
-    /// EN-1 refused the item with a refusal FSL publishes no code for (ADR-010
-    /// G9: its refusal-to-code map is crate-private), so only the refusal's
-    /// `Display` text is carried. A requires-bound refusal is not this cause:
-    /// it is the typed `RequiresBound` disposition (FR-058).
-    CheckerRefused(String),
     /// FSL's `analyze` entry refused the request before running its item (an
     /// unadmitted subject binding or an unprovisioned source): the `Display`
     /// text of FSL's refusal (FR-303).
     AnalyzeRefused(String),
-    /// FSL's `analyze` entry stopped before settling the item: a reached
-    /// limit, a cancellation or an internal fault, as FSL's own value. The
-    /// request was not refused, and the run is incomplete (FR-303).
-    AnalyzeStopped(Stopped),
+    /// FSL's `settle_run` stopped without refusing the request: an engine
+    /// fault, an output-budget or codec failure or a failed allocation, as
+    /// FSL's own error. The run is incomplete (FR-303).
+    AnalyzeStopped(Box<fsl_analyze::analyze::document::AnalyzeDocumentError>),
     /// The replay request is not for the claim the engine was asked to settle:
     /// its item's claim is none of the dispatched claim's source identities in
     /// the engine's bound package (FR-303).
     ReplayNotTheBoundClaim,
+    /// FSL refused to compare the result witness with its run record.
+    WitnessComparison(String),
 }
 
 /// A selected backend's failure for one claim, with its cause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct FailedDisposition<P> {
     /// Why the backend failed.
     pub cause: FailureCause,
@@ -300,7 +310,7 @@ pub struct FailedDisposition<P> {
 }
 
 /// What FSL reported for one claim.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum FslReport<R> {
     /// FSL's result, carried unchanged by the caller's own result type.
     Result(R),
@@ -313,8 +323,10 @@ pub enum FslReport<R> {
     },
     /// FSL reported a requires-bound outcome for a construct.
     RequiresBound {
-        /// The outcome, unchanged.
-        outcome: RequiresBound,
+        /// The outcome, unchanged; absent when FSL names none.
+        outcome: Option<RequiresBound>,
+        /// FSL's diagnostic of the record, unchanged.
+        diagnostic: Option<DispositionDiagnostic>,
         /// The construct, when the report names one.
         construct: Option<Construct>,
     },
@@ -340,9 +352,15 @@ impl<R> FslReport<R> {
         match self {
             Self::Result(result) => FslReport::Result(f(result)),
             Self::Unsupported { cause, construct } => FslReport::Unsupported { cause, construct },
-            Self::RequiresBound { outcome, construct } => {
-                FslReport::RequiresBound { outcome, construct }
-            }
+            Self::RequiresBound {
+                outcome,
+                diagnostic,
+                construct,
+            } => FslReport::RequiresBound {
+                outcome,
+                diagnostic,
+                construct,
+            },
             Self::UnboundCapacity {
                 capacities,
                 construct,
@@ -366,11 +384,20 @@ impl<R> FslReport<R> {
 /// or a failure of the backend; a disposition carries its own warnings.
 pub trait FslBoundary<C, R> {
     /// Ask FSL about `claim`.
-    fn report(&mut self, claim: &C) -> FslReport<R>;
+    fn report(
+        &mut self,
+        claim: &C,
+        output_admission: &mut OutputAdmission,
+        certification: CertificationPolicy,
+        cancel: &Cancel,
+    ) -> FslReport<R>;
 }
 
 /// One claim's settlement, independent of every other claim's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+// A settlement is built once per claim and matched by the caller; boxing the
+// disposition would only hide the variant callers match on.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug)]
 pub enum ClaimSettlement<R, P> {
     /// FSL answered; the result is carried with the request's premises.
     Result {
@@ -388,8 +415,11 @@ pub fn settle_claim<C, R, P>(
     boundary: &mut (impl FslBoundary<C, R> + ?Sized),
     claim: &C,
     premises: P,
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> ClaimSettlement<R, P> {
-    match boundary.report(claim) {
+    match boundary.report(claim, output_admission, certification, cancel) {
         FslReport::Result(result) => ClaimSettlement::Result { result, premises },
         FslReport::Unsupported { cause, construct } => {
             ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
@@ -413,20 +443,23 @@ pub fn settle_claim<C, R, P>(
                 premises,
             })),
             None => ClaimSettlement::Disposition(Disposition::Failed(FailedDisposition {
-                cause: FailureCause::SettledWithoutDiagnostic(Box::new(record.value().clone())),
+                cause: FailureCause::SettledWithoutDiagnostic(Box::new((*record).into_value())),
                 premises,
             })),
         },
         FslReport::Failed(cause) => {
             ClaimSettlement::Disposition(Disposition::Failed(FailedDisposition { cause, premises }))
         }
-        FslReport::RequiresBound { outcome, construct } => {
-            ClaimSettlement::Disposition(Disposition::RequiresBound(RequiresBoundDisposition {
-                outcome,
-                construct,
-                premises,
-            }))
-        }
+        FslReport::RequiresBound {
+            outcome,
+            diagnostic,
+            construct,
+        } => ClaimSettlement::Disposition(Disposition::RequiresBound(RequiresBoundDisposition {
+            outcome,
+            diagnostic,
+            construct,
+            premises,
+        })),
         FslReport::UnboundCapacity {
             capacities,
             construct,
@@ -445,10 +478,22 @@ pub fn settle_claim<C, R, P>(
 pub fn settle_claims<C, R, P: Clone>(
     boundary: &mut (impl FslBoundary<C, R> + ?Sized),
     claims: &[(C, P)],
+    output_admission: &mut OutputAdmission,
+    certification: CertificationPolicy,
+    cancel: &Cancel,
 ) -> Vec<ClaimSettlement<R, P>> {
     claims
         .iter()
-        .map(|(claim, premises)| settle_claim(boundary, claim, premises.clone()))
+        .map(|(claim, premises)| {
+            settle_claim(
+                boundary,
+                claim,
+                premises.clone(),
+                output_admission,
+                certification,
+                cancel,
+            )
+        })
         .collect()
 }
 
