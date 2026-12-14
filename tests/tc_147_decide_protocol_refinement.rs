@@ -653,6 +653,7 @@ fn a_deadlock_where_the_specification_continues_yields_a_pair_of_runs() {
 
 #[test]
 #[trace("TC-202", "FR-202-AC-3")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn a_divergence_the_specification_lacks_yields_a_lasso() {
     let (spinning, narrow) = (spinning(), narrow());
     let request = asked_over(&spinning, &narrow, &["Order"]);
@@ -671,6 +672,7 @@ fn a_divergence_the_specification_lacks_yields_a_lasso() {
 
 #[test]
 #[trace("TC-202", "FR-202-AC-4")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn behaviour_the_specification_shares_is_not_a_fault() {
     let (wide, narrow, spinning) = (wide(), narrow(), spinning());
     // Stopping in a final state is not a deadlock.
@@ -778,6 +780,7 @@ fn the_precedence_does_not_depend_on_the_order_of_the_findings() {
 
 #[test]
 #[trace("TC-202", "FR-202-AC-7")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn a_counterexample_replays_and_an_altered_one_does_not() {
     let (wide, narrow, lossy, spinning) = (wide(), narrow(), lossy(), spinning());
     let extra = asked(&wide, &narrow);

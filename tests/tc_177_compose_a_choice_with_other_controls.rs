@@ -15,7 +15,7 @@ mod support {
 use filament_checked::model::protocol::EdgeKind;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::declarations::ChoiceDeclaration;
-use fsl_package::protocol_view::{choice_visibility, control_body, ControlBody};
+use fsl_package::protocol_view::{ControlBody, choice_visibility, control_body};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::handoff::MONEY_UNIT;
@@ -187,13 +187,19 @@ fn a_choice_inside_a_parallel_branch_a_loop_body_and_a_choice_is_linked_with_its
         );
         assert_eq!(choice.key, dynamic.key(&choice.control), "{name}: the key");
     }
-    // `InBranch` has its own owner, which is not merged with or shadowed by
-    // the `Seller` choices'. FSL identifies a visible node by the field read,
-    // so the one `ok` node is shared by every choice that names it.
+    // `InBranch` has its own owner and its own visible set, which is not
+    // merged with or shadowed by the `Seller` choices'. Each choice's set is
+    // what FSL reads for that choice (checked above); FSL gives a choice in a
+    // parallel branch its own visible nodes, so the sets of two choices are
+    // compared only where both sit in one sequence of controls.
     let branch = choice_named(&dynamic, "InBranch");
     let outer = choice_named(&dynamic, "Outer");
     assert_ne!(branch.owner, outer.owner);
-    assert_eq!(branch.visible, outer.visible);
+    assert_ne!(branch.control, outer.control);
+    assert!(
+        !branch.visible.is_empty(),
+        "the branch choice has its own visible set"
+    );
     assert_eq!(
         choice_named(&dynamic, "Inner").visible,
         outer.visible,

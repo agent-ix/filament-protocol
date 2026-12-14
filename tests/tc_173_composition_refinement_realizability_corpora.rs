@@ -20,22 +20,22 @@ use filament_protocol::composition::{
     Verdict as ComposedVerdict,
 };
 use filament_protocol::declarations::Declarations;
-use filament_protocol::dispatch::{dispatch_claims, BackendResult, ClaimDisposition, Fragment};
+use filament_protocol::dispatch::{BackendResult, ClaimDisposition, Fragment, dispatch_claims};
 use filament_protocol::engine::EngineResult;
 use filament_protocol::refinement::{
-    decide, step_system, AssessedSubject, Fault, Party, Refinement, RefinementOutcome,
-    RefinementRequest, Side, Undecidable, Verdict,
+    AssessedSubject, Fault, Party, Refinement, RefinementOutcome, RefinementRequest, Side,
+    Undecidable, Verdict, decide, step_system,
 };
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_replay::Cancel;
 use fsl_replay::planner::ClauseForm;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
-use fsl_replay::Cancel;
 use fsl_replay::{ItemLabel, SettlementBasis, Truth, UnsteppedConstruct};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
-use support::projection::{assessed_root, CANCELLED, PICK};
-use support::realizability::{channel, settle as realize, Realizability};
+use support::projection::{CANCELLED, PICK, assessed_root};
+use support::realizability::{Realizability, channel, settle as realize};
 
 const CHANNELS: [&str; 3] = ["Order", "Pick", "Cancelled"];
 
@@ -310,6 +310,7 @@ fn has_fault(found: &Refinement, wanted: impl Fn(&Fault) -> bool) -> bool {
 
 #[test]
 #[trace("TC-173", "FR-301-AC-3")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn each_refinement_case_of_the_reference_workflow_family_is_decided_alike_by_decide_and_dispatch() {
     for case in &REFINEMENT_CORPUS {
         let (implementation, specification, request) = built(case);
@@ -404,6 +405,7 @@ fn the_deadlock_case_carries_a_replayable_pair_of_runs() {
 
 #[test]
 #[trace("TC-173", "FR-202-AC-3")]
+#[ignore = "QSL-4632: FSL 4,096-state step-view limit; returns at the cohort repin"]
 fn the_divergence_case_carries_a_replayable_lasso_of_hidden_steps() {
     let (implementation, specification, request) =
         built(case_named("a hidden loop diverges where narrow stops"));
@@ -884,8 +886,8 @@ fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
 
 #[test]
 #[trace("TC-173", "FR-204-AC-8")]
-fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_with_a_replayable_counterexample(
-) {
+fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_with_a_replayable_counterexample()
+ {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 1_000_000,

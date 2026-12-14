@@ -147,7 +147,7 @@ fn conformance(
     boundary
         .register(
             engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture))
+            FslProtocolCheck::new(move |_: &Binding<()>| fixture.conformance(item(fixture)))
                 .expect("FSL's engines register"),
         )
         .expect("the registration is accepted");

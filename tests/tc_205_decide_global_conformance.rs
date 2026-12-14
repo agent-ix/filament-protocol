@@ -12,18 +12,21 @@ mod support {
 }
 
 use filament_checked::model::capability::Capability;
-use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
+use filament_protocol::conformance::{
+    ConformanceResult, FslProtocolCheck, ProtocolConformanceItem, engine_descriptor,
+};
 use filament_protocol::dispatch::{
     BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_analyze::analyze::{
     EngineBounds, Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items,
-    checked_model_subject, protocol_item,
+    checked_model_subject, derived_protocol_item,
 };
 use fsl_analyze::model_check::ProtocolCheckRequest;
+use fsl_analyze::model_check::manifest as en1;
+use fsl_analyze::zone_check::manifest as en6;
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::RequestIndex;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
@@ -31,7 +34,10 @@ use fsl_replay::{
     OwnedCheckItem, ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal, ResultLabel,
     SettlementBasis, TerminalValue, Truth,
 };
-use fsl_route::ProviderOrigin;
+use fsl_route::model_request::ModelRequest;
+use fsl_route::request::ItemKind;
+use fsl_route::{ProviderOrigin, Registry};
+use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
 use support::projection::{Asked, CANCELLED, PICK, claim_of};
 use support::realizability::Realizability;
@@ -87,7 +93,7 @@ fn boundary(fixture: &Realizability) -> Boundary<'_> {
     boundary
         .register(
             engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            FslProtocolCheck::new(move |_: &Binding<()>| item(fixture))
+            FslProtocolCheck::new(move |_: &Binding<()>| fixture.conformance(item(fixture)))
                 .expect("FSL's engines register"),
         )
         .expect("the registration is accepted");
@@ -167,10 +173,36 @@ fn direct(
     output_admission: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource> {
+    let ProtocolConformanceItem {
+        temporal,
+        run,
+        limits,
+    } = fixture.conformance(item(fixture));
+    let mut registry = Registry::new();
+    registry
+        .register(en1::descriptor(ProviderOrigin::Linked).expect("EN-1 admits"))
+        .expect("registered");
+    registry
+        .register(en6::descriptor(ProviderOrigin::Linked).expect("EN-6 admits"))
+        .expect("registered");
+    let mut request = ModelRequest::new();
+    request.protocol(
+        &temporal,
+        &Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded),
+    );
+    let written = request.derived(&registry, None, &limits);
+    let derived = written
+        .items()
+        .iter()
+        .find(|item| item.item_kind() == Some(ItemKind::DeadlockFreedom))
+        .expect("the request writes a deadlock-freedom item");
+    let obligation = written
+        .obligation(derived.index())
+        .expect("the item's obligation");
     let records = analyze_items(
         &Engines::fsl().expect("FSL's engines register"),
         vec![
-            protocol_item(RequestIndex::new(0), item(fixture))
+            derived_protocol_item(derived, obligation, run)
                 .expect("the protocol item is internally consistent"),
         ],
         cancel,
