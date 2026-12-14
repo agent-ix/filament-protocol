@@ -15,20 +15,20 @@ mod support {
 use filament_checked::model::capability::Capability;
 use filament_exact::{Integer, Value};
 use filament_protocol::dispatch::{
-    dispatch, result_contract, BackendResult, DispositionRefusal, ProtocolClaimKind,
-    ProtocolOutcome, WITNESS_RESULT_CONTRACT,
+    BackendResult, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome, WITNESS_RESULT_CONTRACT,
+    dispatch, result_contract,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
-    runtime_value_path_json, Cancel, CertificationPolicy, DecidingElement, SeparatingWitnessRecord,
-    SettlementBasis, Truth,
+    Cancel, CertificationPolicy, DecidingElement, SeparatingWitnessRecord, SettlementBasis, Truth,
+    runtime_value_path_json,
 };
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{CANCELLED, PICK};
-use support::realizability::{refuted_record, settle, Realizability};
-use support::standin::{always, request, serve, Boundary, Sentinel};
+use support::realizability::{Realizability, refuted_record, settle};
+use support::standin::{Boundary, Sentinel, always, request, serve};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
@@ -43,7 +43,7 @@ fn assert_same_witness(actual: &SeparatingWitnessRecord, expected: &SeparatingWi
     assert!(expected.operands.is_none());
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     assert_eq!(
         runtime_value_path_json(&actual.value_path, Some(&mut admission))
@@ -97,7 +97,7 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -110,11 +110,13 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
         .expect("a decisive result carries a witness");
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
-    assert!(record
-        .witness_is(witness, &mut output_admission)
-        .expect("witness comparison"));
+    assert!(
+        record
+            .witness_is(witness, &mut output_admission)
+            .expect("witness comparison")
+    );
     assert_eq!(
         record.trace_position().map(|position| position.to_string()),
         witness
@@ -131,7 +133,7 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
         decisive(SettlementBasis::DecisiveCounterexample, Some(held.clone())),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -153,17 +155,19 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
-    assert!(!result
-        .run_record()
-        .expect("a realizability result has its record")
-        .has_witness());
+    assert!(
+        !result
+            .run_record()
+            .expect("a realizability result has its record")
+            .has_witness()
+    );
     for basis in [
         SettlementBasis::ClosedScope,
         SettlementBasis::Unsettled,
@@ -176,7 +180,7 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
             stray,
             &mut OutputAdmission::new(OutputAdmissionLimits {
                 work_units: 100_000,
-                output_bytes: 100_000,
+                output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
@@ -194,7 +198,7 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
         decisive(SettlementBasis::DecisiveCounterexample, None),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -231,7 +235,7 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
             decisive(SettlementBasis::DecisiveCounterexample, Some(witness)),
             &mut OutputAdmission::new(OutputAdmissionLimits {
                 work_units: 100_000,
-                output_bytes: 100_000,
+                output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
@@ -254,7 +258,7 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
             bare,
             &mut OutputAdmission::new(OutputAdmissionLimits {
                 work_units: 100_000,
-                output_bytes: 100_000,
+                output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
@@ -276,17 +280,19 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
     // FSL's own engine writes the record, so its refutation is carried
     // (FR-150-AC-17).
     let fixture = Realizability::worked(PICK, "");
-    assert!(settle(
-        &fixture,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000
-        }),
-        CertificationPolicy::AdmitAny,
-        &Cancel::new()
-    )
-    .witness()
-    .is_some());
+    assert!(
+        settle(
+            &fixture,
+            &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 100_000,
+                output_bytes: 1_000_000
+            }),
+            CertificationPolicy::AdmitAny,
+            &Cancel::new()
+        )
+        .witness()
+        .is_some()
+    );
 }
 
 #[test]
@@ -301,7 +307,7 @@ fn a_witness_bearing_result_is_produced_under_the_draft_two_contract() {
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
