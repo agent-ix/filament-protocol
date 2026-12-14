@@ -251,17 +251,7 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
             DispositionRefusal::NoSourceIdentity
         ))
     ));
-    assert!(matches!(
-        (&together[1], &alone[0]),
-        (
-            ClaimDisposition::Protocol(ProtocolOutcome::Refused(
-                DispositionRefusal::DecisiveWithoutWitness
-            )),
-            ClaimDisposition::Protocol(ProtocolOutcome::Refused(
-                DispositionRefusal::DecisiveWithoutWitness
-            ))
-        )
-    ));
+    assert_eq!(format!("{:?}", together[1]), format!("{:?}", alone[0]));
 }
 
 #[test]

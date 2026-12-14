@@ -38,7 +38,7 @@ impl Awaiting {
         let mut asked = request("event_position", Corpus::None);
         asked.emit.source = path;
         asked.emit.temporal_selections.push(ClockSelection {
-            clause: "Wait".into(),
+            clause: "await Flow::Wait".into(),
             clock: ClockConfiguration::EventPosition {
                 sequence_authority: "events-authority".into(),
             },
