@@ -25,8 +25,8 @@ const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
 const REALIZABILITY: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
 fn unsupported(
-    outcome: ProtocolOutcome<Sentinel, support::standin::Bind>,
-) -> filament_protocol::disposition::UnsupportedDisposition<support::standin::Bind> {
+    outcome: &ProtocolOutcome<Sentinel, support::standin::Bind>,
+) -> &filament_protocol::disposition::UnsupportedDisposition<support::standin::Bind> {
     match outcome {
         ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(
             disposition,
@@ -36,13 +36,13 @@ fn unsupported(
 }
 
 fn protocol(
-    disposition: ClaimDisposition<
+    disposition: &ClaimDisposition<
         &'static str,
         support::standin::Assumptions,
         CheckedNodeId,
         Sentinel,
     >,
-) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
+) -> &ProtocolOutcome<Sentinel, support::standin::Bind> {
     match disposition {
         ClaimDisposition::Protocol(outcome) => outcome,
         other => panic!("{other:?}"),
@@ -56,6 +56,11 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
     let mut boundary = Boundary::new();
     let declarations = dynamic.linked().declarations();
     let global = || ClaimRequest::GlobalConformance("conformant");
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let cancel = Cancel::new();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         declarations,
@@ -65,15 +70,35 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
             ClaimRequest::Protocol(request(&dynamic, REALIZABILITY, &["Head"])),
             global(),
         ],
+        &mut admission,
+        CertificationPolicy::AdmitAny,
+        &cancel,
     );
-    let alone =
-        dispatch_claims::<_, _, CheckedNodeId, _>(&mut boundary, declarations, &[], &[global()]);
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let alone = dispatch_claims::<_, _, CheckedNodeId, _>(
+        &mut boundary,
+        declarations,
+        &[],
+        &[global()],
+        &mut admission,
+        CertificationPolicy::AdmitAny,
+        &cancel,
+    );
     for claim in settled.iter().take(2) {
-        let disposition = unsupported(protocol(claim.clone()));
+        let disposition = unsupported(protocol(claim));
         assert_eq!(disposition.execution(), AssessmentExecution::Unsupported);
         assert_eq!(disposition.cause, UnsupportedCause::requested_capability());
     }
-    assert_eq!(settled[2], alone[0]);
+    assert!(matches!(
+        (&settled[2], &alone[0]),
+        (
+            ClaimDisposition::GlobalConformance("conformant"),
+            ClaimDisposition::GlobalConformance("conformant"),
+        )
+    ));
 }
 
 #[test]
@@ -94,7 +119,7 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
             &Cancel::new(),
         );
         assert_eq!(outcome.truth(), Truth::Unavailable);
-        let disposition = unsupported(outcome);
+        let disposition = unsupported(&outcome);
         assert_eq!(disposition.truth(), Truth::Unavailable);
         assert_eq!(disposition.basis(), SettlementBasis::Unavailable);
     }
@@ -105,6 +130,11 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
 fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    let cancel = Cancel::new();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         dynamic.linked().declarations(),
@@ -114,9 +144,12 @@ fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
             ClaimRequest::Protocol(request(&dynamic, PROJECTION, &["Head"])),
             ClaimRequest::Protocol(request(&dynamic, REALIZABILITY, &["Head"])),
         ],
+        &mut admission,
+        CertificationPolicy::AdmitAny,
+        &cancel,
     );
     for disposition in &settled[1..] {
-        let outcome = protocol(disposition.clone());
+        let outcome = protocol(disposition);
         assert!(!matches!(
             outcome,
             ProtocolOutcome::Settled(ClaimSettlement::Result { .. })
