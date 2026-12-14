@@ -32,8 +32,8 @@ filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532d
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
 # Contract IR's checked-package reader (FR-043); the one reader of the format.
-# The tag follows FSL main's own pin so the types unify.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "b513d1c8680d304fd7c36028dd1c4dbc5da61f34" }
+# Keep this revision aligned with the Contract IR pin in the selected FSL commit.
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ac524cd0665b32931998fb0d90b4e16ac70b36c3" }
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
 # Owner of the scenario record Quoin's intake takes (FR-206): `ScenarioEvidence`
 # and `write_scenario_evidence`. Default features only; `schema` stays off.

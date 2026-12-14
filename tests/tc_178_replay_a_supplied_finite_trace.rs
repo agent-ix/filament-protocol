@@ -19,7 +19,7 @@ use filament_protocol::dispatch::{
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FailureCause, Warning};
 use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::{analyze, Engines};
+use fsl_analyze::analyze::{analyze, AnalyzeLimits, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -161,7 +161,7 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
         fixture.checked(),
         &fixture.replay_request(&snapshots, trace).request,
         &Engines::fsl().expect("FSL's engines"),
-        &fsl_analyze::analyze::AnalyzeLimits::unbounded(),
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &filament_exact::Cancel::new(),
     )
     .expect("the request is admitted")
