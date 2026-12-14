@@ -410,10 +410,11 @@ impl<'p, K, R> ProviderBoundary<'p, K, R> {
     /// # Errors
     ///
     /// [`RegistrationError::Registry`] with FSL's `duplicate-backend` refusal
-    /// when the identity conflicts; the identity is then served by no
-    /// provider. [`RegistrationError::ProviderHeld`] when the identity
-    /// already has a provider; the held provider is kept and `provider` is
-    /// dropped.
+    /// when the identity conflicts; `provider` is dropped and nothing is
+    /// held under the identity. [`RegistrationError::ProviderHeld`] when the
+    /// identity already has a provider; the held provider is kept and
+    /// `provider` is dropped.
+    #[implements("FR-150-AC-11")]
     pub fn register(
         &mut self,
         descriptor: BackendDescriptor,
@@ -428,10 +429,7 @@ impl<'p, K, R> ProviderBoundary<'p, K, R> {
                 self.providers.insert(id, Box::new(provider));
                 Ok(())
             }
-            Err(refusal) => {
-                self.providers.remove(&id);
-                Err(RegistrationError::Registry(refusal))
-            }
+            Err(refusal) => Err(RegistrationError::Registry(refusal)),
         }
     }
 }
@@ -577,6 +575,10 @@ impl BackendResult for std::convert::Infallible {
 /// The steps every claim kind shares once its premises are bound: take
 /// FR-290's candidate set from FSL's registry, send the claim to the one
 /// candidate, carry what returns, and refuse a result that `refuse` rejects.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the three per-call resources FSL's route takes, beside the claim's own members"
+)]
 pub(crate) fn settle_bound<K, R, B: Clone>(
     boundary: &mut ProviderBoundary<'_, K, R>,
     binding: B,

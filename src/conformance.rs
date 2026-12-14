@@ -124,7 +124,6 @@ pub struct FslProtocolCheck<S> {
 
 impl<S> FslProtocolCheck<S> {
     /// The provider that asks `supply` for the item of each claim.
-    #[must_use]
     pub fn new(supply: S) -> Result<Self, RegistrationRefusal> {
         let mut registry = Registry::new();
         registry.register(descriptor(ProviderOrigin::Linked)?)?;
