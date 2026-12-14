@@ -12,20 +12,21 @@ use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::declarations::Ordering;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, DispositionRefusal, Internality,
-    ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, DispositionRefusal, Internality, ProtocolClaimKind,
+    ProtocolOutcome, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FslReport};
 use filament_semantic_value::bound::DomainKey;
-use filament_semantic_value::bound::DomainKind;
 use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
-use fsl_replay::{Cancel, CertificationPolicy, InconclusiveCause, SettlementBasis, Truth};
+use fsl_replay::{
+    Cancel, CertificationPolicy, DomainKind, InconclusiveCause, SettlementBasis, Truth,
+};
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
-use support::standin::{always, request, serve, Boundary, Sentinel};
+use support::standin::{Boundary, Sentinel, always, request, serve};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
@@ -255,8 +256,8 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
             panic!("{outcome:?}");
         };
         assert_eq!(result.label, "v6");
-        assert_eq!(result.truth(), expected);
-        assert_eq!(result.basis(), SettlementBasis::Unsettled);
+        assert_eq!(result.truth, expected);
+        assert_eq!(result.basis, SettlementBasis::Unsettled);
         assert!(matches!(
             result.inconclusive.as_ref(),
             Some(InconclusiveCause::BoundReached { depth: 3 })
