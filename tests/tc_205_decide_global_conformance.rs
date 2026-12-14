@@ -23,11 +23,10 @@ use fsl_analyze::analyze::{
     EngineBounds, Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items,
     checked_model_subject, derived_protocol_item,
 };
-use fsl_analyze::model_check::ProtocolCheckRequest;
+use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
     Cancel, CertificationPolicy, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
@@ -222,24 +221,27 @@ fn assert_same_record(
     carried: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
     direct: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 ) {
-    let (carried_basis, carried_certification) = match carried.value.native_value() {
+    let (carried_basis, carried_certification, carried_cause) = match carried.value.native_value() {
         TerminalValue::Proved {
             basis,
             certification,
-        } => (Some(basis), Some(certification)),
-        TerminalValue::Refuted | TerminalValue::Inconclusive(_) => (None, None),
+        } => (Some(basis), Some(certification), None),
+        TerminalValue::Refuted => (None, None, None),
+        TerminalValue::Inconclusive(cause) => (None, None, Some(format!("{cause:?}"))),
         other => panic!("unexpected terminal value for this fixture: {other:?}"),
     };
-    let (direct_basis, direct_certification) = match direct.value.native_value() {
+    let (direct_basis, direct_certification, direct_cause) = match direct.value.native_value() {
         TerminalValue::Proved {
             basis,
             certification,
-        } => (Some(basis), Some(certification)),
-        TerminalValue::Refuted | TerminalValue::Inconclusive(_) => (None, None),
+        } => (Some(basis), Some(certification), None),
+        TerminalValue::Refuted => (None, None, None),
+        TerminalValue::Inconclusive(cause) => (None, None, Some(format!("{cause:?}"))),
         other => panic!("unexpected terminal value for this fixture: {other:?}"),
     };
     assert_eq!(carried_basis, direct_basis);
     assert_eq!(carried_certification, direct_certification);
+    assert_eq!(carried_cause, direct_cause);
     assert_eq!(carried.label, direct.label);
     assert_eq!(carried.basis, direct.basis);
     assert_eq!(carried.execution, direct.execution);
@@ -379,8 +381,12 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     };
     // FSL's typed requires-bound outcome names the unbounded integer roots;
     // no bound is chosen here.
-    assert!(!found.domains().collect::<Vec<_>>().is_empty());
-    assert!(found.domains().all(|(_, kind)| kind == DomainKind::Integer));
+    let Err(ModelCheckRefusal::RequiresBound(direct)) =
+        check_protocol(item(&fixture).request, &Cancel::new())
+    else {
+        panic!("the checker reports the unbounded roots");
+    };
+    assert_eq!(found.outcome.as_ref(), Some(&direct));
     // The same protocol over the bounded fixture is decided, so the refusal is
     // the model's unbounded root and nothing else.
     let bounded = Realizability::worked(PICK, CANCELLED);
