@@ -24,9 +24,10 @@ use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, CompletenessRecord, EvidencePackage,
     EvidencePosition, EvidenceRef, EvidenceRequest, ExecutionDisposition, ExecutionOrigin,
     Indeterminate, Payload, Receipt, Relation, SemanticTriggerIdentity, TemporalEvidenceLimits,
-    TraceBinding, TriggerDelivery, TriggerEvidence,
+    TemporalEvidenceSettlement, TraceBinding, TriggerDelivery, TriggerEvidence,
 };
-use fsl_eval::temporal::{ClockCover, ProgressClosure, ProgressCompleteness, Valuation};
+use fsl_eval::temporal::{ClockCover, Valuation};
+use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::{BarePackage, BareSupply};
 use ix_trace_rs::trace;
 use support::handoff::{join_budget, written};

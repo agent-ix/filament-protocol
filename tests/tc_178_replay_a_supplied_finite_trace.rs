@@ -148,13 +148,7 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
         Some(BACKEND_ID)
     );
     let record = result.replay_record().expect("FSL's terminal record");
-    assert_eq!(
-        record.value(),
-        &TerminalValue::Proved {
-            basis: ProofBasis::BoundedComplete { depth: 3 },
-            certification: Certification::Certified,
-        }
-    );
+    assert_proved_terminal_record(record);
     // The record is the one FSL's `analyze` returns for the same request.
     let (snapshots, trace) = fixture.with_trace("t", &steps);
     let direct = analyze(
@@ -166,8 +160,13 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
     )
     .expect("the request is admitted")
     .into_value();
-    assert_eq!(Some(record), direct.records.first());
-    assert_eq!(record.request_index(), RequestIndex::new(0));
+    let direct_record = direct.records.first().expect("FSL's direct record");
+    assert_proved_terminal_record(direct_record);
+    assert_eq!(direct_record.request_index(), record.request_index());
+    assert_eq!(
+        direct_record.backend().map(BackendId::as_str),
+        record.backend().map(BackendId::as_str)
+    );
 }
 
 #[test]
@@ -393,7 +392,7 @@ fn fsls_outcome_axes_give_a_replay_records_truth_and_basis() {
         (Truth::Violated, SettlementBasis::DecisiveCounterexample)
     );
     assert_eq!(
-        replay_settlement(&proved_record().value().clone()),
+        replay_settlement(proved_record().value()),
         (Truth::Satisfied, SettlementBasis::ClosedScope)
     );
     assert_eq!(
@@ -425,7 +424,7 @@ fn a_replay_request_for_another_protocols_clause_is_not_run() {
     else {
         panic!("a typed failure: {outcome:?}");
     };
-    assert_eq!(failed.cause, FailureCause::ReplayNotTheBoundClaim);
+    assert!(matches!(failed.cause, FailureCause::ReplayNotTheBoundClaim));
 }
 
 #[test]
@@ -475,6 +474,18 @@ fn replayed(truth: Truth, basis: SettlementBasis, record: Option<TerminalRecord>
 
 fn proved_record() -> TerminalRecord {
     TerminalRecord::proved_by_replay(RequestIndex::new(0), BackendId::new(BACKEND_ID), 3)
+}
+
+fn assert_proved_terminal_record(record: &TerminalRecord) {
+    assert_eq!(record.request_index(), RequestIndex::new(0));
+    assert_eq!(record.backend().map(BackendId::as_str), Some(BACKEND_ID));
+    assert!(matches!(
+        record.value().native_value(),
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 3 },
+            certification: Certification::Certified,
+        }
+    ));
 }
 
 fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
@@ -582,10 +593,18 @@ fn a_replay_result_without_a_coherent_terminal_record_is_unsupported_or_refused(
             DispositionRefusal::WitnessWithoutDecisiveBasis,
         ),
     ] {
-        assert_eq!(
-            standin_outcome(result),
-            ProtocolOutcome::Refused(refusal),
-            "{what}"
-        );
+        let outcome = standin_outcome(result);
+        let matches_refusal = match (outcome, refusal) {
+            (
+                ProtocolOutcome::Refused(DispositionRefusal::ReplayWithoutItsRecord),
+                DispositionRefusal::ReplayWithoutItsRecord,
+            ) => true,
+            (
+                ProtocolOutcome::Refused(DispositionRefusal::WitnessWithoutDecisiveBasis),
+                DispositionRefusal::WitnessWithoutDecisiveBasis,
+            ) => true,
+            _ => false,
+        };
+        assert!(matches_refusal, "{what}");
     }
 }
