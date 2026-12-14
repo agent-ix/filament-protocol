@@ -55,13 +55,14 @@ fn symbolic() -> Realizability {
 
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
+    let certificate_subject = fixture.subject();
     let checked_subject = ProtocolCheckSubject {
-        model: checked_model_subject(&subject.model).expect("a checked model subject"),
-        protocol: subject.protocol,
-        over: subject.over,
-        roles: subject.roles,
-        capacities: subject.capacities,
-        memory: subject.memory,
+        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        protocol: certificate_subject.protocol,
+        over: certificate_subject.over,
+        roles: certificate_subject.roles,
+        capacities: certificate_subject.capacities,
+        memory: certificate_subject.memory,
     };
     ProtocolItem {
         request: ProtocolCheckRequest {

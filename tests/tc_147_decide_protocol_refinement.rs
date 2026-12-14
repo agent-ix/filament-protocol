@@ -154,10 +154,39 @@ fn settle(
     )
 }
 
-fn settled_outcome(settled: Settled) -> RefinementOutcome {
+fn settled_outcome(settled: &Settled) -> &RefinementOutcome {
     match settled {
         ClaimDisposition::Refinement(outcome) => outcome,
         other => panic!("not a refinement disposition: {other:?}"),
+    }
+}
+
+fn assert_same_refinement(actual: &Refinement, expected: &Refinement) {
+    assert_eq!(actual.request, expected.request);
+    assert_eq!(actual.undecidable, expected.undecidable);
+    assert_eq!(actual.counterexamples, expected.counterexamples);
+    assert_eq!(actual.stronger_assumptions, expected.stronger_assumptions);
+    assert_eq!(actual.explored, expected.explored);
+    assert_eq!(actual.complete, expected.complete);
+    match (&actual.witness, &expected.witness) {
+        (Some(actual), Some(expected)) => assert_eq!(
+            actual.to_bytes().expect("actual witness encodes"),
+            expected.to_bytes().expect("expected witness encodes")
+        ),
+        (None, None) => {}
+        (actual, expected) => panic!("witness mismatch: {actual:?} vs {expected:?}"),
+    }
+}
+
+fn assert_same_decided(actual: &RefinementOutcome, expected: &RefinementOutcome) {
+    match (actual, expected) {
+        (RefinementOutcome::Decided(actual), RefinementOutcome::Decided(expected)) => {
+            assert_same_refinement(actual, expected);
+        }
+        (RefinementOutcome::Refused(actual), RefinementOutcome::Refused(expected)) => {
+            assert_eq!(actual, expected);
+        }
+        (actual, expected) => panic!("outcome mismatch: {actual:?} vs {expected:?}"),
     }
 }
 
@@ -204,8 +233,18 @@ fn a_refinement_neither_carries_nor_is_changed_by_a_conformance_result() {
             Claims::Refinement(same),
         ],
     );
-    assert_eq!(beside[0], ClaimDisposition::GlobalConformance(CONFORMANT));
-    assert_eq!(settled_outcome(beside[1].clone()), alone);
+    assert!(matches!(
+        &beside[0],
+        ClaimDisposition::GlobalConformance(CONFORMANT)
+    ));
+    let settled = settled_outcome(&beside[1]);
+    let RefinementOutcome::Decided(alone) = &alone else {
+        panic!("standalone refinement was not decided");
+    };
+    let RefinementOutcome::Decided(settled) = settled else {
+        panic!("settled refinement was not decided");
+    };
+    assert_same_refinement(settled, alone);
     // A refuted refinement leaves the conformant result as it was.
     let bad = asked(&wide, &narrow);
     let beside = settle(
@@ -216,7 +255,10 @@ fn a_refinement_neither_carries_nor_is_changed_by_a_conformance_result() {
             Claims::Refinement(bad),
         ],
     );
-    assert_eq!(beside[0], ClaimDisposition::GlobalConformance(CONFORMANT));
+    assert!(matches!(
+        &beside[0],
+        ClaimDisposition::GlobalConformance(CONFORMANT)
+    ));
 }
 
 #[test]
@@ -258,7 +300,10 @@ fn a_replicated_role_in_the_fragment_is_unsupported_and_never_refines() {
             Claims::Refinement(request),
         ],
     );
-    assert_eq!(beside[0], ClaimDisposition::GlobalConformance(CONFORMANT));
+    assert!(matches!(
+        &beside[0],
+        ClaimDisposition::GlobalConformance(CONFORMANT)
+    ));
 }
 
 #[test]
@@ -401,13 +446,10 @@ fn removing_or_substituting_a_component_refuses_only_that_disposition() {
             ],
         );
         assert!(
-            matches!(
-                settled_outcome(settled[0].clone()),
-                RefinementOutcome::Refused(_)
-            ),
+            matches!(settled_outcome(&settled[0]), RefinementOutcome::Refused(_)),
             "{name}"
         );
-        assert_eq!(settled_outcome(settled[1].clone()), alone, "{name}");
+        assert_same_decided(settled_outcome(&settled[1]), &alone);
     }
     let mut unsourced = whole.clone();
     unsourced.sources.clear();
@@ -817,7 +859,7 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
     let found = decided(&wide, &narrow, &request);
     let witness = found
         .witness
-        .clone()
+        .as_ref()
         .expect("a refuted refinement carries a witness");
     let root = AssessedRoot::new(Some(assessed_root())).expect("a root");
     let extra = found
@@ -844,10 +886,18 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
     );
     // The dispatcher carries it unchanged.
     let settled = settle(&wide, &narrow, vec![Claims::Refinement(request)]);
-    let RefinementOutcome::Decided(carried) = settled_outcome(settled[0].clone()) else {
+    let RefinementOutcome::Decided(carried) = settled_outcome(&settled[0]) else {
         panic!("decided");
     };
-    assert_eq!(carried.witness, Some(witness));
+    assert_eq!(
+        carried
+            .witness
+            .as_ref()
+            .expect("the dispatcher carries the witness")
+            .to_bytes()
+            .expect("carried witness encodes"),
+        witness.to_bytes().expect("original witness encodes")
+    );
 }
 
 #[test]
@@ -865,7 +915,7 @@ fn a_refuted_refinement_without_its_witness_is_refused() {
         request.assessed_root = blank;
         let settled = settle(&wide, &narrow, vec![Claims::Refinement(request)]);
         assert!(matches!(
-            settled_outcome(settled[0].clone()),
+            settled_outcome(&settled[0]),
             RefinementOutcome::Refused(DispositionRefusal::DecisiveWithoutWitness)
         ));
     }
@@ -874,10 +924,10 @@ fn a_refuted_refinement_without_its_witness_is_refused() {
     request.assessed_root = AssessedSubject::default();
     let refines = decided(&wide, &wide, &request);
     assert_eq!(refines.verdict(), Verdict::Refines);
-    assert_eq!(refines.witness, None);
+    assert!(refines.witness.is_none());
     let mut bounded = asked(&wide, &wide);
     bounded.max_states = 1;
     let incomplete = decided(&wide, &wide, &bounded);
     assert_eq!(incomplete.verdict(), Verdict::Incomplete);
-    assert_eq!(incomplete.witness, None);
+    assert!(incomplete.witness.is_none());
 }
