@@ -45,11 +45,11 @@ engineering-assurance = { version = "=0.7.1", git = "https://github.com/agent-ix
 serde = { version = "1.0.228", features = ["derive"] }
 jsonschema = { version = "=0.17.1", default-features = false, features = ["draft202012"] }
 sha2 = "=0.10.9"
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 
 [dev-dependencies]
 # The owner's static-bundle test fixture (tc_003_compensation).
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99", features = ["test-support"] }
-ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 # FSL's public front end, which a realizability subject is built from in tests
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).
 fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
