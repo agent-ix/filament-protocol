@@ -7,6 +7,7 @@ mod support {
     pub mod dynamic;
     pub mod handoff;
     pub mod projection;
+    pub mod standin;
 }
 
 use filament_protocol::dispatch::{BackendResult, ProtocolOutcome};
@@ -18,6 +19,7 @@ use fsl_replay::protocol_analysis::AnalysisOutcome;
 use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::projection::{CANCELLED, PICK, settle, worked};
+use support::standin::witness_identity;
 
 #[test]
 #[trace("TC-164", "FR-150-AC-12")]
@@ -74,7 +76,10 @@ fn a_refuted_projection_carries_the_engines_witness_unchanged() {
     let AnalysisOutcome::Refuted(counterexample) = &found.outcome else {
         panic!("a counterexample");
     };
-    assert_eq!(result.witness(), Some(&counterexample.separating_witness));
+    assert_eq!(
+        result.witness().map(witness_identity),
+        Some(witness_identity(&counterexample.separating_witness))
+    );
 }
 
 #[test]

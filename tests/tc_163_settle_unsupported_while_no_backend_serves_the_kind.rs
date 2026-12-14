@@ -26,7 +26,10 @@ const REALIZABILITY: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
 fn unsupported<'a, B>(
     outcome: &'a ProtocolOutcome<Sentinel, B>,
-) -> &'a filament_protocol::disposition::UnsupportedDisposition<B> {
+) -> &'a filament_protocol::disposition::UnsupportedDisposition<B>
+where
+    B: std::fmt::Debug,
+{
     match outcome {
         ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(
             disposition,
@@ -353,7 +356,7 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
         &Cancel::new(),
     );
     let disposition = unsupported(&outcome);
-    let retained = disposition.premises.request;
+    let retained = &disposition.premises.request;
     assert_eq!(retained.fragment, asked.fragment);
     assert_eq!(retained.backend, asked.backend);
     assert_eq!(retained.assumptions, asked.assumptions);
