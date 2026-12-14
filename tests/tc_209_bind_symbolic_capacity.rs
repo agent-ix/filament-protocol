@@ -13,28 +13,29 @@ mod support {
     pub mod realizability;
 }
 
-use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
+use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
 use filament_protocol::dispatch::{
-    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition};
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine};
-use fsl_analyze::analyze::ProtocolItem;
-use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::protocol::{ProtocolRefusal, UnboundCapacity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::Cancel;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, UnsupportedSlug};
+use fsl_replay::Cancel;
 use fsl_replay::{
-    CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-    ProtocolCertificateRequest, ReplayRefusal, Truth,
+    Certification, CertificationPolicy, CheckItemData, ModelCheckLimits, ModelCheckOutcome,
+    ModelCheckRecord, OwnedCheckItem, ProofBasis, ProtocolCertificateRequest, ProtocolCheckSubject,
+    ReplayRefusal, TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
-use support::projection::{Asked, CANCELLED, claim_of};
-use support::realizability::{Realizability, channel};
+use support::projection::{claim_of, Asked, CANCELLED};
+use support::realizability::{channel, Realizability};
 
 /// The ship branch sends twice on `Cap`, which blocks when full and which
 /// nothing receives from: a deadlock at capacity one, none at capacity two.
@@ -53,12 +54,25 @@ fn symbolic() -> Realizability {
 }
 
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
+    let subject = fixture.subject();
+    let checked_subject = ProtocolCheckSubject {
+        model: checked_model_subject(&subject.model).expect("a checked model subject"),
+        protocol: subject.protocol,
+        over: subject.over,
+        roles: subject.roles,
+        capacities: subject.capacities,
+        memory: subject.memory,
+    };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: fixture.subject(),
+            subject: checked_subject.clone(),
+            workers: 1,
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: CheckItemData::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             max_store_buffer: None,
             max_messages: None,
             ignore_memory_constraints: false,
@@ -66,15 +80,55 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             limits: ModelCheckLimits::default(),
         },
         certificate: ProtocolCertificateRequest {
-            subject: fixture.subject(),
+            subject: checked_subject,
+            package_provision: Ok(None),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_| Err(ReplayRefusal::SourceCount(0))),
+        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        engines: EngineBounds::default(),
     }
+}
+
+fn assert_same_record<D>(
+    actual: &ModelCheckRecord<ProtocolTransition, D>,
+    expected: &ModelCheckRecord<ProtocolTransition>,
+) {
+    assert_eq!(actual.label, expected.label);
+    assert_eq!(actual.basis, expected.basis);
+    assert_eq!(actual.execution, expected.execution);
+    assert_eq!(actual.truth, expected.truth);
+    assert_eq!(actual.method, expected.method);
+    assert_eq!(actual.depth, expected.depth);
+    assert_eq!(actual.limits, expected.limits);
+    assert_eq!(actual.limit_reached, expected.limit_reached);
+    assert_eq!(actual.memory_bound, expected.memory_bound);
+    assert_eq!(actual.instance_bound, expected.instance_bound);
+    assert_eq!(actual.exploration, expected.exploration);
+    assert_eq!(actual.checker, expected.checker);
+    assert_eq!(actual.hints, expected.hints);
+    assert!(actual.canonical_refusal.is_none());
+    assert!(expected.canonical_refusal.is_none());
+    assert!(actual.counterexample.is_none());
+    assert!(expected.counterexample.is_none());
+    assert!(actual.warnings.is_empty());
+    assert!(expected.warnings.is_empty());
+    let proof = |value: &TerminalValue| match value {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (basis, certification),
+        other => panic!("expected FSL's proved terminal value: {other:?}"),
+    };
+    let (actual_basis, actual_certification) = proof(&actual.value);
+    let (expected_basis, expected_certification) = proof(&expected.value);
+    assert_eq!(actual_basis, expected_basis);
+    assert_eq!(actual_certification, expected_certification);
+    assert!(matches!(actual_basis, ProofBasis::Exhaustive));
+    assert!(matches!(actual_certification, Certification::Certified));
 }
 
 fn conformance(
@@ -276,7 +330,7 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
         direct_item.replay,
     )
     .expect("the protocol outcome settles");
-    assert_eq!(*result.record(), settled);
+    assert_same_record(result.record(), &settled);
 }
 
 #[test]
