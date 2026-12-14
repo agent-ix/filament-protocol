@@ -11,11 +11,11 @@ use std::path::PathBuf;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits, CheckedPackageV2};
 use filament_exact::NodeKey;
-use filament_protocol::checked_package::{HandoffFiles, admit};
+use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::disposition::Construct;
 use filament_protocol::dynamics::ObservationRef;
 use filament_protocol::ids::{MessageId, RoleInstanceId, WorkflowInstanceId};
-use filament_protocol::link::{LinkedProtocol, link};
+use filament_protocol::link::{link, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::wire_id::WireGraph;
 
@@ -198,8 +198,8 @@ impl Dynamic {
         };
         let clause = package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| &*node.semantic_form == "protocol_clause")
             .expect("a protocol clause")
             .node_id
@@ -231,8 +231,8 @@ impl Dynamic {
     pub fn named(&self, form: &str, name: &str) -> CheckedNodeId {
         self.package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| {
                 &*node.semantic_form == form
                     && node

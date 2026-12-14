@@ -54,8 +54,8 @@ impl Awaiting {
         };
         let clause = package
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|node| node.resolved_node())
             .find(|node| &*node.semantic_form == "protocol_clause")
             .expect("a protocol clause")
             .node_id

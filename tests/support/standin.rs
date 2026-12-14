@@ -15,11 +15,11 @@ use filament_protocol::dispatch::{
     ProtocolRequest, ProviderBoundary,
 };
 use filament_protocol::disposition::{FslBoundary, FslReport};
-use fsl_foundation::BackendId;
-use fsl_foundation::runtime_value_path::{
+use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
-use fsl_foundation::source::provenance::OccurrenceKey;
+use fsl_foundation::BackendId;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
     InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TracePosition,

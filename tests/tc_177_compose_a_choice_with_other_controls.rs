@@ -80,8 +80,8 @@ fn labels(dynamic: &Dynamic, choice: &ChoiceDeclaration) -> Vec<String> {
     let node = dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| node.node_id == choice.control)
         .expect("the choice node");
     let ControlBody::Choice { owner, cases } = control_body(node).expect("a choice body") else {
@@ -101,8 +101,8 @@ fn children_of(dynamic: &Dynamic, sequence: &CheckedNodeId) -> Vec<CheckedNodeId
     let node = dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &node.node_id == sequence)
         .expect("a control node");
     match control_body(node) {
@@ -117,8 +117,8 @@ fn bodies_below(dynamic: &Dynamic, control: &CheckedNodeId) -> Vec<CheckedNodeId
     let node = dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &node.node_id == control)
         .expect("a control node");
     match control_body(node).expect("a control body") {
@@ -173,8 +173,8 @@ fn a_choice_inside_a_parallel_branch_a_loop_body_and_a_choice_is_linked_with_its
         let node = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|node| node.node_id == choice.control)
             .expect("the choice node");
         let evidence = choice_visibility(node).expect("FSL reads the choice");

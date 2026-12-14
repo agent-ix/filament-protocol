@@ -31,8 +31,8 @@ fn payload_of<'p>(
 ) -> (&'p CheckedNodeId, &'p CheckedNodeId) {
     let node = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &node.node_id == control)
         .expect("the control node");
     match control_body(node).expect("FSL reads the control") {
@@ -142,8 +142,8 @@ fn each_sends_and_receives_own_payload_type_is_the_type_its_channel_carries() {
         let node = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|node| &node.node_id == control)
             .expect("a control node");
         if !matches!(
@@ -157,8 +157,8 @@ fn each_sends_and_receives_own_payload_type_is_the_type_its_channel_carries() {
         let payload = dynamic
             .package()
             .graph()
-            .nodes
-            .iter()
+            .nodes()
+            .map(|view| view.resolved_node())
             .find(|node| &node.node_id == binder)
             .expect("the payload binder node");
         assert_eq!(
@@ -190,8 +190,8 @@ fn a_choice_carries_one_declared_branch_per_authored_label() {
     let node = dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| node.node_id == choice.control)
         .expect("the choice node");
     let ControlBody::Choice { owner, cases } = control_body(node).expect("FSL reads the choice")

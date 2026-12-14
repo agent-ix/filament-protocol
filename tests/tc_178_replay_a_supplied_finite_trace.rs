@@ -13,13 +13,13 @@ mod support {
 
 use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{
-    BackendResult, Binding, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome,
-    ProviderBoundary, dispatch, replay_settlement,
+    dispatch, replay_settlement, BackendResult, Binding, DispositionRefusal, ProtocolClaimKind,
+    ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FailureCause, Warning};
-use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
+use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::{Engines, analyze};
+use fsl_analyze::analyze::{analyze, Engines};
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -29,11 +29,11 @@ use fsl_replay::{
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use support::dynamic::Dynamic;
-use support::projection::{Asked, CANCELLED, PICK, claim_of};
+use support::projection::{claim_of, Asked, CANCELLED, PICK};
 use support::realizability::Realizability;
-use support::standin::{Boundary, Sentinel, always, request, serve};
+use support::standin::{always, request, serve, Boundary, Sentinel};
 
 type Outcome = ProtocolOutcome<EngineResult, Binding<()>>;
 
@@ -364,7 +364,8 @@ fn an_item_stated_unsupported_settles_the_typed_unsupported_path_not_a_failure()
         &snapshots,
         trace,
         |request| {
-            request.request.items[0].disposition = fsl_route::routing::Disposition::Unsupported;
+            request.request.items[0].disposition =
+                fsl_route::routing::RouteDisposition::Unsupported;
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,

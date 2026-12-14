@@ -182,6 +182,7 @@ pub fn ordering_views(tag: &str, variant: &str, order: [usize; 3]) -> OrderingVi
         },
         expected_subject: subject.clone(),
         relationships: vec![],
+        relationship_extents: vec![],
         required_relationships: vec![],
         scope: ScopeSelection {
             population_identity: id("unsealed-ordering-population"),
@@ -231,7 +232,7 @@ pub fn ordering_views(tag: &str, variant: &str, order: [usize; 3]) -> OrderingVi
                 visibility: Visibility::External,
                 anchor: Anchor::TimestampNanos(10 + i128::from(index)),
                 event_time_nanos: 10 + i128::from(index),
-                ingestion_time_nanos: 20 + i128::from(index),
+                ingestion_time_nanos: Some(20 + i128::from(index)),
                 causal_relationship_identity: None,
                 clock_identity: id(format!("clock:{tag}:ordering")),
                 clock_revision: id("1"),
@@ -383,6 +384,7 @@ pub fn ordering_views(tag: &str, variant: &str, order: [usize; 3]) -> OrderingVi
     let completeness = |complete| {
         let selection = authority::completeness::Selection::new(
             id(format!("boundary:{tag}:ordering")),
+            ordering_boundary(OpenClosed::Closed),
             qualified
                 .records()
                 .iter()
@@ -477,6 +479,7 @@ fn qualified(
         },
         expected_subject: subject.clone(),
         relationships: vec![],
+        relationship_extents: vec![],
         required_relationships: vec![],
         scope: ScopeSelection {
             population_identity: id("unsealed-population"),
@@ -529,7 +532,7 @@ fn qualified(
             visibility: Visibility::External,
             anchor,
             event_time_nanos,
-            ingestion_time_nanos: 11,
+            ingestion_time_nanos: Some(11),
             causal_relationship_identity: None,
             clock_identity: id(format!("clock:{tag}")),
             clock_revision: id("1"),
@@ -654,6 +657,7 @@ fn completeness_view(
 ) -> authority::completeness::View {
     let selection = authority::completeness::Selection::new(
         id(format!("boundary:{tag}")),
+        boundary(OpenClosed::Closed),
         vec![authority::completeness::Fact::new(
             id(format!("member:{tag}")),
             observed.then(|| qualified.records()[0].identity.clone()),

@@ -15,8 +15,8 @@ mod support {
 use filament_checked::model::capability::Capability;
 use filament_exact::{Integer, Value};
 use filament_protocol::dispatch::{
-    BackendResult, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome, WITNESS_RESULT_CONTRACT,
-    dispatch, result_contract,
+    dispatch, result_contract, BackendResult, DispositionRefusal, ProtocolClaimKind,
+    ProtocolOutcome, WITNESS_RESULT_CONTRACT,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -24,8 +24,8 @@ use fsl_replay::{Cancel, CertificationPolicy, DecidingElement, SettlementBasis, 
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{CANCELLED, PICK};
-use support::realizability::{Realizability, refuted_record, settle};
-use support::standin::{Boundary, Sentinel, always, request, serve};
+use support::realizability::{refuted_record, settle, Realizability};
+use support::standin::{always, request, serve, Boundary, Sentinel};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
@@ -88,11 +88,9 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
         work_units: 100_000,
         output_bytes: 100_000,
     });
-    assert!(
-        record
-            .witness_is(witness, &mut output_admission)
-            .expect("witness comparison")
-    );
+    assert!(record
+        .witness_is(witness, &mut output_admission)
+        .expect("witness comparison"));
     assert_eq!(
         record.trace_position().map(|position| position.to_string()),
         witness
@@ -135,12 +133,10 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
     );
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
-    assert!(
-        !result
-            .run_record()
-            .expect("a realizability result has its record")
-            .has_witness()
-    );
+    assert!(!result
+        .run_record()
+        .expect("a realizability result has its record")
+        .has_witness());
     for basis in [
         SettlementBasis::ClosedScope,
         SettlementBasis::Unsettled,
@@ -194,7 +190,7 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     changed.push(display);
     let mut quantified = held.clone();
     quantified.quantifier = Some(
-        fsl_foundation::source::provenance::OccurrenceKey::generated(
+        filament_semantic_value::provenance::OccurrenceKey::generated(
             Dynamic::with("workflow", 3).key(Dynamic::with("workflow", 3).clause()),
         ),
     );
@@ -248,19 +244,17 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
     // FSL's own engine writes the record, so its refutation is carried
     // (FR-150-AC-17).
     let fixture = Realizability::worked(PICK, "");
-    assert!(
-        settle(
-            &fixture,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 100_000
-            }),
-            CertificationPolicy::AdmitAny,
-            &Cancel::new()
-        )
-        .witness()
-        .is_some()
-    );
+    assert!(settle(
+        &fixture,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000
+        }),
+        CertificationPolicy::AdmitAny,
+        &Cancel::new()
+    )
+    .witness()
+    .is_some());
 }
 
 #[test]

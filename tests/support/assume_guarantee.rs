@@ -73,8 +73,8 @@ pub fn foreign(dynamic: &Dynamic) -> CheckedNodeId {
     dynamic
         .package()
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|node| node.resolved_node())
         .map(|node| node.node_id.clone())
         .find(|node| !declarations.declares(node))
         .expect("a node the protocol does not declare")

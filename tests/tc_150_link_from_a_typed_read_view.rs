@@ -12,19 +12,19 @@ use std::path::Path;
 
 use filament_checked::model::protocol::EdgeKind;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
-    CheckedSemanticNodeV2, ClockConfiguration, read_checked_package,
+    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
+    CheckedPackageV2, CheckedSemanticNodeV2, ClockConfiguration,
 };
-use filament_protocol::checked_package::{HandoffFiles, admit};
-use filament_protocol::link::{LinkRefusal, LinkedProtocol, link};
+use filament_protocol::checked_package::{admit, HandoffFiles};
+use filament_protocol::link::{link, LinkRefusal, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::protocol_view::{
-    ControlOperation, ProtocolCausalEdge, ViewRefusal, causal_relation, control_operation,
-    protocol_view, temporal_binding,
+    causal_relation, control_operation, protocol_view, temporal_binding, ControlOperation,
+    ProtocolCausalEdge, ViewRefusal,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
-use support::handoff::{Handoff, join_budget, request, written, written_request, written_source};
+use support::handoff::{join_budget, request, written, written_request, written_source, Handoff};
 
 fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
     let files = HandoffFiles {
@@ -53,8 +53,8 @@ fn recipe(kind: &str) -> (Handoff, Box<CheckedPackageV2>) {
 fn form_node<'p>(package: &'p CheckedPackageV2, form: &str) -> &'p CheckedSemanticNodeV2 {
     package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &*node.semantic_form == form)
         .unwrap_or_else(|| panic!("no {form} node"))
 }
@@ -84,11 +84,10 @@ fn linked_lists_and_edges_equal_the_owners_view_and_relation() {
     assert_eq!(linked.requirement_terms().len(), view.requirements().len());
     // Bindings are keyed by `declaration`: one per clocked required clause.
     for binding in linked.temporal_bindings() {
-        assert!(
-            view.requirements()
-                .iter()
-                .any(|clause| **clause == binding.declaration)
-        );
+        assert!(view
+            .requirements()
+            .iter()
+            .any(|clause| **clause == binding.declaration));
     }
     assert_eq!(linked.temporal_bindings().len(), view.requirements().len());
     assert_eq!(linked.run(), view.run());
@@ -206,14 +205,14 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     let (_other_handoff, other) = recipe("fixed_sample");
     let absent = other
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .map(|node| &node.node_id)
         .find(|id| {
             !package
                 .graph()
-                .nodes
-                .iter()
+                .nodes()
+                .map(|view| view.resolved_node())
                 .any(|node| &node.node_id == *id)
         })
         .expect("a node only fixed_sample holds")
@@ -235,8 +234,8 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // Non-protocol: the model node that heads the graph.
     let model = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &*node.node_tag == "model")
         .expect("a model node")
         .node_id
@@ -336,13 +335,11 @@ fn window_is_an_evaluation_input_not_a_package_binding() {
     let (_handoff, package) = recipe("event_position");
     let clause = form_node(&package, "protocol_clause").node_id.clone();
     assert!(link(&package, &clause).is_ok());
-    assert!(
-        package
-            .graph()
-            .nodes
-            .iter()
-            .all(|node| node.semantic_form.as_ref() != "window")
-    );
+    assert!(package
+        .graph()
+        .nodes()
+        .map(|view| view.resolved_node())
+        .all(|node| node.semantic_form.as_ref() != "window"));
 
     let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/link.rs"))
         .expect("link module source");
@@ -429,8 +426,8 @@ fn recipe_r_retains_selected_clock_and_owner_causal_edges() {
 fn operation(package: &CheckedPackageV2, id: &CheckedNodeId) -> Option<ControlOperation> {
     package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| &node.node_id == id)
         .and_then(|node| control_operation(node).ok())
 }
@@ -724,13 +721,13 @@ fn duplicate_role_authority_is_refused_at_the_later_role() {
 /// Recipe R with its first choice control respelled as a `repeat` whose
 /// `maximum` argument is the given term value; admitted by the checked reader.
 fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
-    use fsl_package::protocol_view::{ControlOperation, control_operation};
+    use fsl_package::protocol_view::{control_operation, ControlOperation};
 
     let (handoff, package) = recipe("event_position");
     let sequence = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .find(|node| control_operation(node) == Ok(ControlOperation::Choice))
         .expect("recipe R includes a choice control");
     let mut json: Value =
@@ -740,8 +737,8 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
     let nodes = json["semantic_graph"]["nodes"].as_array().expect("nodes");
     let index = package
         .graph()
-        .nodes
-        .iter()
+        .nodes()
+        .map(|view| view.resolved_node())
         .position(|node| node.node_id == sequence.node_id)
         .expect("choice graph position");
     let arguments = nodes[index]["body"]["arguments"]

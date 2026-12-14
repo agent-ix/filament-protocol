@@ -15,7 +15,7 @@ use filament_contract_model::{
     CheckedPackageEvidence, ClockConfiguration, ClockExactNumber, NativeJoinBudget,
 };
 use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
-use fsl_command::emit_checked_v2::{ClockSelection, Request};
+use fsl_command::package_inputs::{ClockSelection, Request};
 use fsl_package::NativeJoinLimits;
 
 /// The directory of the units this repository authored.
