@@ -12,9 +12,10 @@ mod support {
     pub mod projection;
 }
 
+use filament_checked::model::protocol::EdgeKind;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::declarations::ChoiceDeclaration;
-use fsl_package::protocol_view::{choice_visibility, control_body, ControlBody, EdgeKind};
+use fsl_package::protocol_view::{choice_visibility, control_body, ControlBody};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::handoff::MONEY_UNIT;
