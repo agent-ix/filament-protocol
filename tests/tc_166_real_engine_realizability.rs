@@ -12,12 +12,28 @@ mod support {
 use filament_protocol::dispatch::BackendResult;
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::Cancel;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
-use fsl_replay::{CertificationPolicy, SettlementBasis, Truth};
+use fsl_replay::Cancel;
+use fsl_replay::{CertificationPolicy, SeparatingWitnessRecord, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::projection::{CANCELLED, PICK};
-use support::realizability::{Realizability, channel, settle};
+use support::realizability::{channel, settle, Realizability};
+
+fn assert_witness_preserved(actual: &SeparatingWitnessRecord, expected: &SeparatingWitnessRecord) {
+    assert!(actual.quantifier.is_none() && expected.quantifier.is_none());
+    assert!(actual.deciding_comparison.is_none() && expected.deciding_comparison.is_none());
+    assert!(actual.operands.is_none() && expected.operands.is_none());
+    assert!(actual.decision_path.is_none() && expected.decision_path.is_none());
+    assert_eq!(actual.deciding_element, expected.deciding_element);
+    assert!(actual.index.is_none() && expected.index.is_none());
+    assert_eq!(
+        actual.value_path.observation,
+        expected.value_path.observation
+    );
+    assert_eq!(actual.value_path.subject, expected.value_path.subject);
+    assert!(actual.value_path.steps.is_empty() && expected.value_path.steps.is_empty());
+    assert_eq!(actual.trace_position, expected.trace_position);
+}
 
 #[test]
 #[trace("TC-166", "FR-150-AC-16")]
@@ -64,7 +80,10 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
     else {
         panic!("indistinguishable histories");
     };
-    assert_eq!(result.witness(), Some(separating_witness));
+    assert_witness_preserved(
+        result.witness().expect("the result carries a witness"),
+        separating_witness,
+    );
 }
 
 #[test]
@@ -101,19 +120,22 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         panic!("indistinguishable histories");
     };
     assert_ne!(action_a, action_b, "the branches need different actions");
-    assert_eq!(result.witness(), Some(separating_witness));
+    assert_witness_preserved(
+        result.witness().expect("the result carries a witness"),
+        separating_witness,
+    );
 }
 
 #[test]
 #[trace("TC-164", "FR-150-AC-19")]
 fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_kind() {
     use filament_protocol::dispatch::{
-        Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+        dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
     };
     use filament_protocol::disposition::{ClaimSettlement, Disposition};
-    use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
+    use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
     use fsl_route::ProviderOrigin;
-    use support::projection::{Asked, claim_of};
+    use support::projection::{claim_of, Asked};
 
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();

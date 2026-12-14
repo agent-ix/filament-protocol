@@ -403,7 +403,7 @@ impl Realizability {
             .iter()
             .find(|(identity, _)| identity.as_str() == PACKAGE)
             .expect("the model package");
-        let model_document: Json = serde_json::to_value(document.as_ref()).expect("model JSON");
+        let model_document: Json = document.tree().clone();
         let snapshot = snapshot(&model_document);
         let mut snapshots = DocumentProvision::new();
         snapshots.insert(
@@ -638,7 +638,7 @@ impl Realizability {
         let node = graph
             .checked()
             .protocol_node_keys(&self.protocol)
-            .and_then(|keys| keys.clause.clone())
+            .and_then(|keys| keys.clause().cloned())
             .expect("the protocol has a clause");
         let (node_key, origin, _) = graph
             .occurrences()

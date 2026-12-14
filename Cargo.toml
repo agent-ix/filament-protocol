@@ -54,6 +54,8 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main"
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).
 fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
 fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+# `package_inputs` is only public with FSL's test-support surface.
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043", features = ["test-support"] }
 # The counterexample wire spells a state key as unpadded URL-safe base64 (FSpec
 # FR-433); the replay tests spell the keys FSL's own system computes.
 base64 = "0.22"
