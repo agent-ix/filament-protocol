@@ -88,6 +88,23 @@ fn decided_over(components: &[&Realizability], request: &RefinementRequest) -> R
     }
 }
 
+fn assert_same_refinement(actual: &Refinement, expected: &Refinement) {
+    assert_eq!(actual.request, expected.request);
+    assert_eq!(actual.undecidable, expected.undecidable);
+    assert_eq!(actual.counterexamples, expected.counterexamples);
+    assert_eq!(actual.stronger_assumptions, expected.stronger_assumptions);
+    assert_eq!(actual.explored, expected.explored);
+    assert_eq!(actual.complete, expected.complete);
+    match (&actual.witness, &expected.witness) {
+        (Some(actual), Some(expected)) => assert_eq!(
+            actual.to_bytes().expect("actual witness encodes"),
+            expected.to_bytes().expect("expected witness encodes")
+        ),
+        (None, None) => {}
+        (actual, expected) => panic!("witness mismatch: {actual:?} vs {expected:?}"),
+    }
+}
+
 /// The one clause `of` requires.
 fn due(of: &Realizability) -> CheckedNodeId {
     match of.linked().requirements() {
@@ -217,8 +234,21 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
         Claims::Refinement(other),
         Claims::Refinement(stronger),
     ]);
-    assert_eq!(with[..2], without[..]);
-    assert_eq!(with[0], ClaimDisposition::GlobalConformance("conformant"));
+    assert!(matches!(
+        (&with[0], &without[0]),
+        (
+            ClaimDisposition::GlobalConformance("conformant"),
+            ClaimDisposition::GlobalConformance("conformant"),
+        )
+    ));
+    let ClaimDisposition::Refinement(RefinementOutcome::Decided(with_refinement)) = &with[1] else {
+        panic!("the refinement remains decided");
+    };
+    let ClaimDisposition::Refinement(RefinementOutcome::Decided(without_refinement)) = &without[1]
+    else {
+        panic!("the standalone refinement remains decided");
+    };
+    assert_same_refinement(with_refinement, without_refinement);
     let ClaimDisposition::Refinement(RefinementOutcome::Decided(refuted)) = &with[2] else {
         panic!("a decided refinement: {:?}", with[2]);
     };

@@ -14,39 +14,39 @@ use std::{cell::Cell, convert::Infallible};
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
 use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, ResourceAccountant,
+    Budget, BudgetDimension, ResourceAccountant, production_inventory,
 };
 use filament_protocol::conformance::{
-    engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
+    ConformanceResult, FslProtocolCheck, engine_descriptor as conformance_descriptor,
 };
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, BackendResult, Binding, ClaimDisposition, ClaimRequest,
-    DispositionRefusal, Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+    BackendResult, Binding, ClaimDisposition, ClaimRequest, DispositionRefusal, Fragment,
+    ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
+use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_protocol::outcome::OperationOutcome;
-use filament_protocol::scenario::{compose, Scenario, Unexecuted};
+use filament_protocol::scenario::{Scenario, Unexecuted, compose};
 use filament_protocol::version_lock::{EntryKey, ManifestEntry, VersionLockManifest};
-use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
+use fsl_analyze::analyze::{EngineBounds, ProtocolItem, checked_model_subject};
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::BackendId;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{ProjectionBoundsDraft, RunBudget};
 use fsl_replay::{
-    Cancel, CertificationPolicy, CheckItemData, ModelCheckLimits, OwnedCheckItem,
+    Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, OwnedCheckItem,
     ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
-    write_scenario_evidence, ClaimOutcome, Integration, ResolutionState, ScenarioEvidence,
-    INTAKE_CONTRACT,
+    ClaimOutcome, INTAKE_CONTRACT, Integration, ResolutionState, ScenarioEvidence,
+    write_scenario_evidence,
 };
 use quoin_evidence::{EvidenceSource, MemoryEvidence};
 use support::dynamic::Dynamic;
-use support::projection::{assessed_root, claim, claim_of, worked, CANCELLED, PICK};
+use support::projection::{CANCELLED, PICK, assessed_root, claim, claim_of, worked};
 use support::realizability::Realizability;
 
 type Request = ClaimRequest<Infallible, (), CheckedNodeId>;
@@ -380,20 +380,21 @@ type Checked<'p> = ProviderBoundary<'p, Binding<()>, ConformanceResult>;
 /// source to recompile, so the caller's replay refuses.
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
+    let certificate_subject = fixture.subject();
     let checked_subject = ProtocolCheckSubject {
-        model: checked_model_subject(&subject.model).expect("a checked model subject"),
-        protocol: subject.protocol,
-        over: subject.over,
-        roles: subject.roles,
-        capacities: subject.capacities,
-        memory: subject.memory,
+        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        protocol: certificate_subject.protocol,
+        over: certificate_subject.over,
+        roles: certificate_subject.roles,
+        capacities: certificate_subject.capacities,
+        memory: certificate_subject.memory,
     };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: checked_subject.clone(),
+            subject,
             workers: 1,
             temporal_clock_selections: &[],
-            item: CheckItemData::DeadlockFreedom,
+            item: ModelCheckItem::DeadlockFreedom,
             constraint: None,
             max_depth: None,
             fingerprint: None,
