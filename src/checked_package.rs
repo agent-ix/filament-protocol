@@ -21,6 +21,7 @@ use filament_contract_model::{
 };
 use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};
+use ix_trace_rs::implements;
 
 /// The bytes of the four handoff files [`admit`] reads.
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +42,7 @@ pub struct HandoffFiles<'a> {
 #[derive(Debug)]
 pub struct AdmittedHandoff {
     package: Box<CheckedPackageV2>,
+    canonical_bytes: Box<[u8]>,
     identities: ReadIdentityRows,
     equality: ReadEqualityRows,
 }
@@ -50,6 +52,12 @@ impl AdmittedHandoff {
     #[must_use]
     pub fn package(&self) -> &CheckedPackageV2 {
         &self.package
+    }
+
+    /// The exact checked-package bytes admitted by the reader.
+    #[must_use]
+    pub fn canonical_bytes(&self) -> &[u8] {
+        &self.canonical_bytes
     }
 
     /// The selected model identity rows of `identities.json`.
@@ -126,6 +134,7 @@ impl std::error::Error for Refusal {}
 /// If the package reader cannot read its operation catalog,
 /// [`Refusal::CatalogUnavailable`] carries that owner's error unchanged before
 /// any selection, identity-row or equality-row check.
+#[implements("FR-043-AC-1")]
 pub fn admit(
     files: &HandoffFiles<'_>,
     evidence: &CheckedPackageEvidence,
@@ -156,6 +165,7 @@ pub fn admit(
     let equality = ReadEqualityRows::read(files.equality, &package).map_err(Refusal::Equality)?;
     Ok(AdmittedHandoff {
         package,
+        canonical_bytes: files.checked_package.into(),
         identities,
         equality,
     })

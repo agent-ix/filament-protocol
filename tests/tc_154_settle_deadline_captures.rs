@@ -1400,6 +1400,7 @@ fn identical_captures_are_distinct_occurrences() {
 fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
     let admitted = admitted();
     let bare = BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
             BareSupply {
                 identities: admitted.identities(),

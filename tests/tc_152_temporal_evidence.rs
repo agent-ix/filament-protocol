@@ -12,13 +12,13 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
-    CheckedPackageRefusalCause,
+    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits,
+    CheckedPackageRefusalCause, read_checked_package,
 };
 use filament_eval::{CallAdmissionFailure, CallFailure};
 use filament_exact::Meter;
-use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
-use filament_protocol::evidence::{assess, package, EvidenceRecord, EvidenceRefusal};
+use filament_protocol::checked_package::{AdmittedHandoff, HandoffFiles, admit};
+use filament_protocol::evidence::{EvidenceRecord, EvidenceRefusal, assess, package};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::temporal::evidence::{
     ActivationState, CaptureFact, CapturedValue, CompletenessRecord, EvidencePackage,
@@ -53,6 +53,7 @@ fn handoff(kind: &str) -> AdmittedHandoff {
 
 fn bare(admitted: &AdmittedHandoff) -> BarePackage<'_> {
     BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
             BareSupply {
                 identities: admitted.identities(),
@@ -219,9 +220,11 @@ fn no_source_holds_a_retired_producer_contract() {
         }
     }
     // The control: the scan does see a string the crate does hold.
-    assert!(source_lines()
-        .iter()
-        .any(|(_, text)| text.contains("ByteDigest")));
+    assert!(
+        source_lines()
+            .iter()
+            .any(|(_, text)| text.contains("ByteDigest"))
+    );
 }
 
 /// FR-046-AC-3: no source names the retired temporal types.
@@ -340,8 +343,8 @@ fn the_reader_refuses_the_rows_that_would_be_ambiguous() {
     let names = json["temporal_clause_names"]
         .as_array_mut()
         .expect("name rows");
-    let first = names[0]["declaration"].clone();
-    names[1]["declaration"] = first;
+    let first = names[0].clone();
+    names[1] = first;
     let bytes = serde_json::to_vec(&json).expect("edited package");
     let result = read_checked_package(
         &bytes,
