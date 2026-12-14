@@ -256,7 +256,7 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
             panic!("{outcome:?}");
         };
         assert_eq!(result.label, "v6");
-        assert_eq!(result.truth, expected);
+        assert_eq!(result.truth, stated);
         assert_eq!(result.basis, SettlementBasis::Unsettled);
         assert!(matches!(
             result.inconclusive.as_ref(),

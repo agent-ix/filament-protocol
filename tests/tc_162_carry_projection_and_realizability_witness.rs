@@ -16,7 +16,7 @@ use filament_protocol::dispatch::{
     ClaimDisposition, ClaimRequest, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome,
     dispatch, dispatch_claims,
 };
-use filament_protocol::disposition::ClaimSettlement;
+use filament_protocol::disposition::{ClaimSettlement, FslReport};
 use filament_semantic_value::value_path::ValuePathStep;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
@@ -30,6 +30,10 @@ const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 /// A decisive result carrying the record FSL's engine writes for a refuted
 /// realizability result, and the witness that record holds.
 fn decisive(_: &Dynamic, truth: Truth, basis: SettlementBasis) -> Sentinel {
+    decisive_result(truth, basis)
+}
+
+fn decisive_result(truth: Truth, basis: SettlementBasis) -> Sentinel {
     let (record, witness) = refuted_record();
     let mut result = Sentinel::new("decisive", truth, basis);
     result.witness = Some(witness);
@@ -203,11 +207,12 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
         &mut boundary,
         "backend",
         &[Capability::Realizability],
-        always(decisive(
-            &dynamic,
-            Truth::Violated,
-            SettlementBasis::DecisiveCounterexample,
-        )),
+        Box::new(|_| {
+            FslReport::Result(decisive_result(
+                Truth::Violated,
+                SettlementBasis::DecisiveCounterexample,
+            ))
+        }),
     );
     let declarations = dynamic.linked().declarations();
     let mut unbound = request(&dynamic, KIND, &["Head"]);

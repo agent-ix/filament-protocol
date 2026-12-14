@@ -16,7 +16,6 @@
 //! `unsupported` (FR-153).
 
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
@@ -421,14 +420,14 @@ impl<'p, K, R> ProviderBoundary<'p, K, R> {
         provider: impl FslBoundary<K, R> + 'p,
     ) -> Result<(), RegistrationError> {
         let id = descriptor.id().clone();
+        if self.providers.contains_key(&id) {
+            return Err(RegistrationError::ProviderHeld(id));
+        }
         match self.registry.register(descriptor) {
-            Ok(()) => match self.providers.entry(id) {
-                Entry::Occupied(held) => Err(RegistrationError::ProviderHeld(held.key().clone())),
-                Entry::Vacant(slot) => {
-                    slot.insert(Box::new(provider));
-                    Ok(())
-                }
-            },
+            Ok(()) => {
+                self.providers.insert(id, Box::new(provider));
+                Ok(())
+            }
             Err(refusal) => {
                 self.providers.remove(&id);
                 Err(RegistrationError::Registry(refusal))
