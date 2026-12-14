@@ -12,12 +12,12 @@ use filament_exact::Integer;
 use filament_protocol::declarations::JoinPolicy;
 use filament_protocol::disposition::{AssessmentUnsupported, UnsupportedCause};
 use filament_protocol::dynamics::{
-    BranchOutcome, HistoryRefusal, JoinAssessment, JoinEvent, JoinFact, JoinOutcome, JoinViolation,
-    assess_joins,
+    assess_joins, BranchOutcome, HistoryRefusal, JoinAssessment, JoinEvent, JoinFact, JoinOutcome,
+    JoinViolation,
 };
 use fsl_package::OccurrenceKeyError;
 use ix_trace_rs::trace;
-use support::dynamic::{Dynamic, at, workflow};
+use support::dynamic::{at, workflow, Dynamic};
 
 fn done(branch: &str) -> JoinEvent {
     JoinEvent::BranchCompleted {
@@ -151,11 +151,9 @@ fn outstanding_branches_are_judged_against_the_authored_rule() {
         left("b", BranchOutcome::Continued),
         left("c", BranchOutcome::Continued),
     ];
-    assert!(
-        assessed(&dynamic, "AnyContinue", keep.to_vec())
-            .violations
-            .is_empty()
-    );
+    assert!(assessed(&dynamic, "AnyContinue", keep.to_vec())
+        .violations
+        .is_empty());
     let cancelled = [
         done("a"),
         JoinEvent::Settled,
@@ -180,11 +178,9 @@ fn outstanding_branches_are_judged_against_the_authored_rule() {
         JoinEvent::Settled,
         left("c", BranchOutcome::Cancelled),
     ];
-    assert!(
-        assessed(&dynamic, "QuorumCancel", drop.to_vec())
-            .violations
-            .is_empty()
-    );
+    assert!(assessed(&dynamic, "QuorumCancel", drop.to_vec())
+        .violations
+        .is_empty());
     let running = [
         done("a"),
         done("b"),
@@ -215,11 +211,9 @@ fn a_predicate_join_is_unsupported_and_neither_settled_nor_not() {
             vec![done("a"), done("b"), JoinEvent::Settled],
         );
         let result = outcomes(&dynamic, &facts).expect("declared join");
-        let [
-            JoinOutcome::Unsupported {
-                cause, construct, ..
-            },
-        ] = result.as_slice()
+        let [JoinOutcome::Unsupported {
+            cause, construct, ..
+        }] = result.as_slice()
         else {
             panic!("{join}: {result:?}");
         };

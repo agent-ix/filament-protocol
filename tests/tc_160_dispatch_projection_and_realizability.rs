@@ -12,7 +12,7 @@ use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::RegistrationError;
 use filament_protocol::dispatch::{
-    ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome, dispatch, dispatch_claims,
+    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome,
 };
 use filament_protocol::disposition::{
     ClaimSettlement, Disposition, FailureCause, FslReport, UnsupportedCause,
@@ -26,8 +26,8 @@ use fsl_route::{BackendDescriptor, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::standin::{
-    Boundary, Calls, Req, Sentinel, Standin, always, assert_simple_result, candidate, id, request,
-    serve,
+    always, assert_simple_result, candidate, id, request, serve, Boundary, Calls, Req, Sentinel,
+    Standin,
 };
 
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;

@@ -12,13 +12,13 @@ mod support {
 
 use filament_protocol::dispatch::{BackendResult, ProtocolOutcome};
 use filament_protocol::disposition::{ClaimSettlement, Disposition};
-use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
+use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::AnalysisOutcome;
 use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
-use support::projection::{CANCELLED, PICK, settle, worked};
+use support::projection::{settle, worked, CANCELLED, PICK};
 use support::standin::witness_identity;
 
 #[test]

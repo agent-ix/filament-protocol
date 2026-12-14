@@ -15,9 +15,9 @@
 use std::fmt;
 
 use filament_contract_model::{
-    CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    read_checked_package, CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
-    CheckedPackageRefusal, CheckedPackageV2, NativeJoinBudget, read_checked_package,
+    CheckedPackageRefusal, CheckedPackageV2, NativeJoinBudget,
 };
 use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};

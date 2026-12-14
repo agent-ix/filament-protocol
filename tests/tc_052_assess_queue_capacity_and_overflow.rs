@@ -10,19 +10,19 @@ mod support {
 
 use filament_checked::model::capability::Capability;
 use filament_protocol::declarations::Capacity;
-use filament_protocol::dispatch::{ProtocolClaimKind, ProtocolOutcome, dispatch};
+use filament_protocol::dispatch::{dispatch, ProtocolClaimKind, ProtocolOutcome};
 use filament_protocol::disposition::{AssessmentUnsupported, UnsupportedCause};
 use filament_protocol::dynamics::{
-    ChannelAssessment, ChannelEvent, ChannelFact, ChannelOutcome, OverflowOutcome, PremiseBreach,
-    QueueViolation, assess_channels,
+    assess_channels, ChannelAssessment, ChannelEvent, ChannelFact, ChannelOutcome, OverflowOutcome,
+    PremiseBreach, QueueViolation,
 };
 use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
 use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
-use support::dynamic::{Dynamic, at, message};
-use support::standin::{Boundary, Sentinel, always, request, serve};
+use support::dynamic::{at, message, Dynamic};
+use support::standin::{always, request, serve, Boundary, Sentinel};
 
 fn enqueue(name: &str, key: &str) -> ChannelEvent {
     ChannelEvent::Enqueue {

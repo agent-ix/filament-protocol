@@ -13,18 +13,18 @@ mod support {
 
 use filament_checked::model::capability::Capability;
 use filament_protocol::conformance::{
-    ConformanceResult, FslProtocolCheck, ProtocolConformanceItem, engine_descriptor,
+    engine_descriptor, ConformanceResult, FslProtocolCheck, ProtocolConformanceItem,
 };
 use filament_protocol::dispatch::{
-    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_analyze::analyze::{
-    EngineBounds, Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items,
-    checked_model_subject, derived_protocol_item,
+    analyze_items, checked_model_subject, derived_protocol_item, EngineBounds, Engines,
+    ProtocolDiagnosticSource, ProtocolItem,
 };
-use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
 use fsl_analyze::model_check::manifest as en1;
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -38,7 +38,7 @@ use fsl_route::request::ItemKind;
 use fsl_route::{ProviderOrigin, Registry};
 use fsl_semantics::family::{ClaimExtent, Requirements};
 use ix_trace_rs::trace;
-use support::projection::{Asked, CANCELLED, PICK, claim_of};
+use support::projection::{claim_of, Asked, CANCELLED, PICK};
 use support::realizability::Realizability;
 
 type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
@@ -200,10 +200,8 @@ fn direct(
         .expect("the item's obligation");
     let records = analyze_items(
         &Engines::fsl().expect("FSL's engines register"),
-        vec![
-            derived_protocol_item(derived, obligation, run)
-                .expect("the protocol item is internally consistent"),
-        ],
+        vec![derived_protocol_item(derived, obligation, run)
+            .expect("the protocol item is internally consistent")],
         cancel,
         CertificationPolicy::AdmitAny,
         output_admission,
@@ -357,8 +355,8 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
 #[test]
 #[trace("TC-205", "FR-205-AC-5")]
 #[ignore = "QSL-4627: FSL v0.3.0 analyzer record drops RequiresBound domains; returns at v0.3.1 repin"]
-fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition()
- {
+fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition(
+) {
     // The recipe model as FSL ships it: `Total` and `Amount` are unbounded
     // quantities (FSL FR-120), and neither the fixture nor this test bounds
     // them (the in-memory rewrite of the other fixtures is not applied).

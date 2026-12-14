@@ -18,11 +18,11 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSourceMapE
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{DispositionDiagnostic, DispositionKind};
-use fsl_eval::simulation::RequiresBound;
 use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
-use fsl_foundation::BackendId;
+use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::BackendId;
 use fsl_replay::{
     Cancel, CertificationPolicy, SettlementBasis, TerminalRecord, TerminalValue, Truth,
 };
@@ -454,14 +454,12 @@ pub fn settle_claim<C, R, P>(
             outcome,
             diagnostic,
             construct,
-        } => {
-            ClaimSettlement::Disposition(Disposition::RequiresBound(RequiresBoundDisposition {
-                outcome,
-                diagnostic,
-                construct,
-                premises,
-            }))
-        }
+        } => ClaimSettlement::Disposition(Disposition::RequiresBound(RequiresBoundDisposition {
+            outcome,
+            diagnostic,
+            construct,
+            premises,
+        })),
         FslReport::UnboundCapacity {
             capacities,
             construct,

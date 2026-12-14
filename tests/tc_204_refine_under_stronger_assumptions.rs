@@ -17,13 +17,13 @@ mod support {
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::{ClaimDisposition, Fragment};
 use filament_protocol::refinement::{
-    AssessedSubject, Party, Refinement, RefinementOutcome, RefinementRequest, Side,
-    StrongerAssumption, Verdict, decide, step_system,
+    decide, step_system, AssessedSubject, Party, Refinement, RefinementOutcome, RefinementRequest,
+    Side, StrongerAssumption, Verdict,
 };
 use fsl_replay::Truth;
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
-use support::projection::{CANCELLED, PICK, assessed_root};
+use support::projection::{assessed_root, CANCELLED, PICK};
 use support::realizability::Realizability;
 
 const CHANNELS: [&str; 3] = ["Order", "Pick", "Cancelled"];

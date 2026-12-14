@@ -14,17 +14,17 @@ use std::path::Path;
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_eval::CallFailure;
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer, LimitKind, Meter,
-    NodeKey, Quantity, Rational, Value, ValueType, from_admitted,
+    from_admitted, CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer,
+    LimitKind, Meter, NodeKey, Quantity, Rational, Value, ValueType,
 };
-use filament_protocol::checked_package::{AdmittedHandoff, HandoffFiles, admit};
+use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
 use filament_protocol::compensation::algebra::{
     AttemptAdmission, AttemptFact, AttemptLedger, AttemptOutcome, Definition, ForwardFact,
     Limits as AlgebraLimits, Registry,
 };
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId};
-use filament_protocol::slot::{SlotEvaluation, SlotOutcome, attempts_maximum, evaluate};
+use filament_protocol::slot::{attempts_maximum, evaluate, SlotEvaluation, SlotOutcome};
 use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue};
 use fsl_package::wire_id::WireGraph;
@@ -622,7 +622,7 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
 #[test]
 #[trace("FR-045-AC-4", "TC-151")]
 fn a_bound_that_is_absent_or_malformed_is_read_exactly() {
-    use filament_contract_model::{CheckedPackageDispatchResult, read_checked_package};
+    use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
     use filament_protocol::slot::BoundRefusal;
 
     let admitted = handoff();

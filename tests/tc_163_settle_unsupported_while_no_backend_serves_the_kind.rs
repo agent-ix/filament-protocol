@@ -12,14 +12,14 @@ use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::closure::AssessmentExecution;
 use filament_protocol::dispatch::{
-    ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome, dispatch, dispatch_claims,
+    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, UnsupportedCause, Warning};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
-use support::standin::{Boundary, Sentinel, always, id, request, serve};
+use support::standin::{always, id, request, serve, Boundary, Sentinel};
 
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
 const REALIZABILITY: ProtocolClaimKind = ProtocolClaimKind::Realizability;

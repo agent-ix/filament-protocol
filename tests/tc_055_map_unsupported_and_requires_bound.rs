@@ -14,12 +14,12 @@ mod support {
 use std::collections::BTreeMap;
 
 use filament_protocol::disposition::{
-    AssessmentUnsupported, ClaimSettlement, Construct, Disposition, FslBoundary, FslReport,
-    UnsupportedCause, UnsupportedDisposition, settle_claims,
+    settle_claims, AssessmentUnsupported, ClaimSettlement, Construct, Disposition, FslBoundary,
+    FslReport, UnsupportedCause, UnsupportedDisposition,
 };
 use filament_semantic_value::bound::DomainKey;
-use fsl_eval::simulation::RequiresBound;
 use fsl_eval::simulation::protocol::Unsupported;
+use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::Cancel;
@@ -112,14 +112,12 @@ fn each_adr_listed_cause_is_carried_by_its_fsl_name_with_the_constructs_node() {
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
-        let [
-            ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
-                cause: carried,
-                construct: carried_construct,
-                premises,
-                ..
-            })),
-        ] = settled.as_slice()
+        let [ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
+            cause: carried,
+            construct: carried_construct,
+            premises,
+            ..
+        }))] = settled.as_slice()
         else {
             panic!("{cause:?}: {settled:?}");
         };
@@ -203,8 +201,8 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
 #[trace("TC-055", "FR-057-AC-3")]
 fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value() {
     use filament_protocol::dynamics::{
-        ChannelEvent, ChannelFact, ChannelOutcome, JoinEvent, JoinFact, JoinOutcome,
-        assess_channels, assess_joins,
+        assess_channels, assess_joins, ChannelEvent, ChannelFact, ChannelOutcome, JoinEvent,
+        JoinFact, JoinOutcome,
     };
     use support::dynamic::{at, message, workflow};
     let dynamic = Dynamic::with("workflow", 3);

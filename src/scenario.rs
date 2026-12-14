@@ -15,15 +15,15 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
 use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
-    BudgetFigure, CausingEntry, ClaimOutcome, INTAKE_CONTRACT, Integration, PinnedEntry,
-    ResolutionState, ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner,
+    BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
+    ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
 };
 
 use crate::bounds::inventory::{Budget, BudgetDimension, Usage};
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::composition::CompositionOutcome;
 use crate::dispatch::{
-    BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome, decided_truth,
+    decided_truth, BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome,
 };
 use crate::disposition::{ClaimSettlement, Disposition};
 use crate::outcome::OperationOutcome;

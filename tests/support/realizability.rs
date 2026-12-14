@@ -20,19 +20,19 @@ use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::InvocationDocumentRef;
+use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::analyze::{
     AnalyzeLimits, DeadlineSupply, ProtocolItem, SourceProvision, SubjectBinding,
 };
-use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::protocol_analysis::{
-    RealizabilityRequest, SubjectBindings, SubjectPackage, protocol_subject,
+    protocol_subject, RealizabilityRequest, SubjectBindings, SubjectPackage,
 };
-use fsl_command::checked_handoff::{CompiledHandoff, Corpus, compile};
+use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    ProtocolSystem, ProtocolTransition, Sc, send_record_json, transition_json,
+    send_record_json, transition_json, ProtocolSystem, ProtocolTransition, Sc,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -42,14 +42,14 @@ use fsl_route::request::DerivedLimits;
 use fsl_route::routing::RouteDisposition;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    DocumentProvision, DocumentRef, ObservationLimits, document_reference,
+    document_reference, DocumentProvision, DocumentRef, ObservationLimits,
 };
-use serde_json::{Value as Json, json};
+use serde_json::{json, Value as Json};
 
-use filament_protocol::link::{LinkedProtocol, link};
+use filament_protocol::link::{link, LinkedProtocol};
 
-use super::handoff::{Handoff, request, written_request};
-use super::projection::{MEMBERS, RECORDS, assessed_root};
+use super::handoff::{request, written_request, Handoff};
+use super::projection::{assessed_root, MEMBERS, RECORDS};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";
 
@@ -747,7 +747,7 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
-    use fsl_analyze::protocol_analysis::{ProtocolAnalysisArtifact, realize};
+    use fsl_analyze::protocol_analysis::{realize, ProtocolAnalysisArtifact};
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
@@ -781,14 +781,14 @@ pub fn settle(
     cancel: &fsl_replay::Cancel,
 ) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
-        Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+        dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
     };
     use filament_protocol::disposition::ClaimSettlement;
-    use filament_protocol::engine::{EngineRequest, FslEngine, engine_descriptor};
+    use filament_protocol::engine::{engine_descriptor, EngineRequest, FslEngine};
     use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
     use fsl_route::ProviderOrigin;
 
-    use super::projection::{Asked, claim_of};
+    use super::projection::{claim_of, Asked};
 
     let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
         ProviderBoundary::new();

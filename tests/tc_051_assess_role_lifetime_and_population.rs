@@ -13,12 +13,12 @@ mod support {
 
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dynamics::{
-    HistoryRefusal, LifetimeViolation, PopulationViolation, RoleAssessment, RoleEvent, RoleFact,
-    assess_roles,
+    assess_roles, HistoryRefusal, LifetimeViolation, PopulationViolation, RoleAssessment,
+    RoleEvent, RoleFact,
 };
 use fsl_package::protocol_view::{PortRef, ProtocolCausalEdge};
 use ix_trace_rs::trace;
-use support::dynamic::{Dynamic, at, instance, workflow};
+use support::dynamic::{at, instance, workflow, Dynamic};
 
 const UNTIL: &str = "until(input = input and R = R)";
 
@@ -262,11 +262,9 @@ fn population_and_workflow_end_are_judged_per_workflow_instance() {
         .filter(|a| a.role == dynamic.named("role", "R"))
         .collect();
     assert_eq!(for_r.len(), 2);
-    assert!(
-        for_r
-            .iter()
-            .all(|a| a.max_live == 2 && a.population_violation.is_none())
-    );
+    assert!(for_r
+        .iter()
+        .all(|a| a.max_live == 2 && a.population_violation.is_none()));
     // A third instance in w1 alone is a violation, and names w1.
     let mut over = facts.to_vec();
     over.push(in_workflow(5, "w1", "a3", RoleEvent::Spawn));

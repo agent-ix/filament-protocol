@@ -13,20 +13,20 @@ mod support {
     pub mod realizability;
 }
 
-use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
+use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
 use filament_protocol::dispatch::{
-    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition};
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine};
-use fsl_analyze::analyze::{EngineBounds, ProtocolItem, checked_model_subject};
-use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::protocol::{ProtocolRefusal, UnboundCapacity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::Cancel;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, UnsupportedSlug};
+use fsl_replay::Cancel;
 use fsl_replay::{
     Certification, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, OwnedCheckItem, ProofBasis, ProtocolCertificateRequest, ProtocolCheckSubject,
@@ -34,8 +34,8 @@ use fsl_replay::{
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
-use support::projection::{Asked, CANCELLED, claim_of};
-use support::realizability::{Realizability, channel};
+use support::projection::{claim_of, Asked, CANCELLED};
+use support::realizability::{channel, Realizability};
 
 /// The ship branch sends twice on `Cap`, which blocks when full and which
 /// nothing receives from: a deadlock at capacity one, none at capacity two.

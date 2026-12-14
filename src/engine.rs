@@ -14,25 +14,25 @@
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
-use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::{
-    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, ClaimItem, DispositionDiagnostic, Disposed, DispositionKind,
-    Engines, Payload, SourceProvision, SubjectBinding, analyze_items,
-};
+use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::document::{
-    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, ResolvedItem, SubjectSelection,
-    resolve_items, settle_run,
+    resolve_items, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate,
+    ResolvedItem, SubjectSelection,
+};
+use fsl_analyze::analyze::{
+    analyze_items, AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, ClaimItem, Disposed,
+    DispositionDiagnostic, DispositionKind, Engines, Payload, SourceProvision, SubjectBinding,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
-    ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityRequest, projection_item,
-    realizability_item,
+    projection_item, realizability_item, ProjectionRequest, ProtocolAnalysisArtifact,
+    RealizabilityRequest,
 };
-use fsl_foundation::RequestIndex;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_package::CheckedPackage;
+use fsl_foundation::RequestIndex;
 use fsl_package::wire_id::WireGraph;
+use fsl_package::CheckedPackage;
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
@@ -46,7 +46,7 @@ use fsl_route::{
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
-use crate::dispatch::{BackendResult, Binding, ProtocolClaimKind, replay_settlement};
+use crate::dispatch::{replay_settlement, BackendResult, Binding, ProtocolClaimKind};
 use crate::disposition::{FailureCause, FslBoundary, FslReport, UnsupportedCause};
 
 /// The request the caller states for one claim, in the engine's own request
@@ -320,8 +320,7 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
         | AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
             diagnostic:
-                diagnostic
-                @ Some(DispositionDiagnostic {
+                diagnostic @ Some(DispositionDiagnostic {
                     payload: Payload::Unbounded { .. },
                     ..
                 }),
@@ -577,7 +576,9 @@ mod tests {
     fn only_fsls_refusal_of_the_request_is_the_refused_cause() {
         use fsl_analyze::analyze::AnalyzeRefusal;
         assert!(matches!(
-            analyze_failure(AnalyzeDocumentError::from(AnalyzeRefusal::InvocationRequired)),
+            analyze_failure(AnalyzeDocumentError::from(
+                AnalyzeRefusal::InvocationRequired
+            )),
             FailureCause::AnalyzeRefused(_)
         ));
         assert!(matches!(

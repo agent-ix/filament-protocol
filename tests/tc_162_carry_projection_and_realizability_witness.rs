@@ -13,8 +13,8 @@ mod support {
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::{
-    ClaimDisposition, ClaimRequest, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome,
-    dispatch, dispatch_claims,
+    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, DispositionRefusal,
+    ProtocolClaimKind, ProtocolOutcome,
 };
 use filament_protocol::disposition::{ClaimSettlement, FslReport};
 use filament_semantic_value::value_path::ValuePathStep;
@@ -23,7 +23,7 @@ use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::realizability::refuted_record;
-use support::standin::{Boundary, Sentinel, always, request, serve, witness, witness_identity};
+use support::standin::{always, request, serve, witness, witness_identity, Boundary, Sentinel};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
