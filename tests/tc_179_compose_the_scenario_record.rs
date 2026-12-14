@@ -9,46 +9,48 @@ mod support {
     pub mod realizability;
 }
 
-use std::cell::Cell;
+use std::{cell::Cell, convert::Infallible};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
 use filament_protocol::bounds::inventory::{
-    Budget, BudgetDimension, ResourceAccountant, production_inventory,
+    production_inventory, Budget, BudgetDimension, ResourceAccountant,
 };
 use filament_protocol::conformance::{
-    ConformanceResult, FslProtocolCheck, engine_descriptor as conformance_descriptor,
+    engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
 };
 use filament_protocol::dispatch::{
-    Binding, ClaimDisposition, ClaimRequest, DispositionRefusal, Fragment, ProtocolClaimKind,
-    ProtocolOutcome, ProviderBoundary, dispatch, dispatch_claims,
+    dispatch, dispatch_claims, BackendResult, Binding, ClaimDisposition, ClaimRequest,
+    DispositionRefusal, Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
+use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_protocol::outcome::OperationOutcome;
-use filament_protocol::scenario::{Scenario, Unexecuted, compose};
+use filament_protocol::scenario::{compose, Scenario, Unexecuted};
 use filament_protocol::version_lock::{EntryKey, ManifestEntry, VersionLockManifest};
-use fsl_analyze::analyze::ProtocolItem;
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
-use fsl_foundation::BackendId;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::BackendId;
 use fsl_replay::protocol_analysis::{ProjectionBoundsDraft, RunBudget};
-use fsl_replay::{Cancel, CertificationPolicy};
-use fsl_replay::{ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest, ReplayRefusal};
+use fsl_replay::{
+    Cancel, CertificationPolicy, CheckItemData, ModelCheckLimits, OwnedCheckItem,
+    ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal,
+};
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
-    ClaimOutcome, INTAKE_CONTRACT, Integration, ResolutionState, ScenarioEvidence,
-    write_scenario_evidence,
+    write_scenario_evidence, ClaimOutcome, Integration, ResolutionState, ScenarioEvidence,
+    INTAKE_CONTRACT,
 };
 use quoin_evidence::{EvidenceSource, MemoryEvidence};
 use support::dynamic::Dynamic;
-use support::projection::{CANCELLED, PICK, assessed_root, claim, claim_of, worked};
+use support::projection::{assessed_root, claim, claim_of, worked, CANCELLED, PICK};
 use support::realizability::Realizability;
 
-type Request = ClaimRequest<ConformanceResult, (), CheckedNodeId>;
-type Disposition = ClaimDisposition<ConformanceResult, (), CheckedNodeId, EngineResult>;
+type Request = ClaimRequest<Infallible, (), CheckedNodeId>;
+type Disposition = ClaimDisposition<Infallible, (), CheckedNodeId, EngineResult>;
 
 const SCENARIO: &str = "IT-001-SC-01";
 const CRITERION: &str = "FR-206-AC-2";
@@ -377,12 +379,25 @@ type Checked<'p> = ProviderBoundary<'p, Binding<()>, ConformanceResult>;
 /// A deadlock-freedom item over the fixture's protocol; a handoff carries no
 /// source to recompile, so the caller's replay refuses.
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
+    let subject = fixture.subject();
+    let checked_subject = ProtocolCheckSubject {
+        model: checked_model_subject(&subject.model).expect("a checked model subject"),
+        protocol: subject.protocol,
+        over: subject.over,
+        roles: subject.roles,
+        capacities: subject.capacities,
+        memory: subject.memory,
+    };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: fixture.subject(),
+            subject: checked_subject.clone(),
+            workers: 1,
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: CheckItemData::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             max_store_buffer: None,
             max_messages: None,
             ignore_memory_constraints: false,
@@ -390,14 +405,16 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             limits: ModelCheckLimits::default(),
         },
         certificate: ProtocolCertificateRequest {
-            subject: fixture.subject(),
+            subject: checked_subject,
+            package_provision: Ok(None),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_| Err(ReplayRefusal::SourceCount(0))),
+        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        engines: EngineBounds::default(),
     }
 }
 
@@ -441,9 +458,9 @@ fn conformance_result(
     }
 }
 
-fn compose_conformance(
-    requests: &[ClaimRequest<ConformanceResult, (), CheckedNodeId>],
-    dispositions: Vec<ClaimDisposition<ConformanceResult, (), CheckedNodeId, ConformanceResult>>,
+fn compose_conformance<G: BackendResult>(
+    requests: &[ClaimRequest<G, (), CheckedNodeId>],
+    dispositions: Vec<ClaimDisposition<G, (), CheckedNodeId, ConformanceResult>>,
 ) -> ScenarioEvidence {
     let budget = Budget::nothing_granted();
     let inventory = production_inventory().expect("the inventory reconciles");
@@ -470,7 +487,7 @@ fn compose_conformance(
 fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() {
     // A passed-through result of FSL's checker is read, not assumed completed.
     let sound = Realizability::worked(PICK, CANCELLED);
-    let result = conformance_result(
+    let requested_result = conformance_result(
         &sound,
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
@@ -479,9 +496,18 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &Cancel::new(),
     )
     .expect("the checker decides the claim");
+    let disposition_result = conformance_result(
+        &sound,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker decides the same claim again");
     let record = compose_conformance(
-        &[ClaimRequest::GlobalConformance(result.clone())],
-        vec![ClaimDisposition::GlobalConformance(result)],
+        &[ClaimRequest::GlobalConformance(requested_result)],
+        vec![ClaimDisposition::GlobalConformance(disposition_result)],
     );
     assert_eq!(
         identities(&record),
@@ -494,7 +520,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let ship = "send C1 via Cap as (c1: PickMsg) { true };\n\
         send C2 via Cap as (c2: PickMsg) { true };";
     let deadlocked = Realizability::worked_with(&extra, ship, CANCELLED);
-    let result = conformance_result(
+    let requested_result = conformance_result(
         &deadlocked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
@@ -503,17 +529,27 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &Cancel::new(),
     )
     .expect("the checker settles a record");
+    let disposition_result = conformance_result(
+        &deadlocked,
+        &mut OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        }),
+        &Cancel::new(),
+    )
+    .expect("the checker settles the same record again");
     let record = compose_conformance(
-        &[ClaimRequest::GlobalConformance(result.clone())],
-        vec![ClaimDisposition::GlobalConformance(result)],
+        &[ClaimRequest::GlobalConformance(requested_result)],
+        vec![ClaimDisposition::GlobalConformance(disposition_result)],
     );
     assert!(!identities(&record)[0].contains(":violated:"));
 
     // A requires-bound outcome of the same checker is a refusal, not a row and
     // not completed.
     let unbounded = Realizability::unbounded();
-    let request = ClaimRequest::Protocol(conformance_claim(&unbounded));
-    let dispositions = dispatch_claims::<ConformanceResult, (), CheckedNodeId, ConformanceResult>(
+    let request: ClaimRequest<Infallible, (), CheckedNodeId> =
+        ClaimRequest::Protocol(conformance_claim(&unbounded));
+    let dispositions = dispatch_claims::<Infallible, (), CheckedNodeId, ConformanceResult>(
         &mut checked(&unbounded),
         unbounded.linked().declarations(),
         &[],
