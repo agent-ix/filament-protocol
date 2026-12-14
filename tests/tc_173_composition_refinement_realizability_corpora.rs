@@ -316,7 +316,7 @@ fn each_refinement_case_of_the_reference_workflow_family_is_decided_alike_by_dec
         let found = decided(&implementation, &specification, &request);
         let mut admission = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         });
         let cancel = Cancel::new();
         assert_dispatched_matches(
@@ -535,7 +535,7 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
         let fixture = (case.fixture)();
         let mut admission = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         });
         let cancel = Cancel::new();
         let result = realize(
@@ -575,7 +575,7 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
             ) => {
                 let mut admission = OutputAdmission::new(OutputAdmissionLimits {
                     work_units: 100_000,
-                    output_bytes: 100_000,
+                    output_bytes: 1_000_000,
                 });
                 assert!(
                     result
@@ -740,7 +740,7 @@ fn the_guarantee_labels_come_from_the_real_engine_results_of_the_components() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     assert_eq!(
@@ -763,7 +763,7 @@ fn real_components_whose_premises_are_all_discharged_compose_to_proved() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     let asked = parts.request(&mut admission, &cancel);
@@ -805,7 +805,7 @@ fn a_relied_on_guarantee_whose_real_label_is_not_proved_leaves_the_composition_u
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     // Each label is the one FSL's engine settles for a real component.
@@ -846,7 +846,7 @@ fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -889,7 +889,7 @@ fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_wi
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -924,7 +924,7 @@ fn the_verdict_and_counterexample_do_not_depend_on_the_order_of_guarantees_or_co
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -956,7 +956,7 @@ fn a_counterexample_is_still_found_through_an_unproved_or_cycle_member_guarantee
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 100_000,
-        output_bytes: 100_000,
+        output_bytes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);

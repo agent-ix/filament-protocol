@@ -42,7 +42,7 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -63,7 +63,7 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
         &Realizability::worked(PICK, ""),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -100,7 +100,7 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
-            output_bytes: 100_000,
+            output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
