@@ -875,15 +875,21 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
     let record: SeparatingWitnessRecord = root
         .record(&action.channel, position)
         .expect("FSL's record of the deciding step");
-    assert!(witness.is(&record));
+    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 100_000,
+    });
+    assert!(
+        witness
+            .is(&record, &mut admission)
+            .expect("the witness comparison is admitted")
+    );
     assert_eq!(witness.deciding_node().as_ref(), Some(&action.channel));
     assert_eq!(witness.trace_position(), Some(position as u64));
     // The bytes are FSL's canonical record, read back strictly.
     let bytes = witness.to_bytes().expect("canonical bytes");
-    assert_eq!(
-        fsl_replay::RefinementWitness::from_bytes(&bytes).expect("strict read"),
-        witness
-    );
+    let round_trip = fsl_replay::RefinementWitness::from_bytes(&bytes).expect("strict read");
+    assert_eq!(round_trip.to_bytes().expect("round-trip bytes"), bytes);
     // The dispatcher carries it unchanged.
     let settled = settle(&wide, &narrow, vec![Claims::Refinement(request)]);
     let RefinementOutcome::Decided(carried) = settled_outcome(&settled[0]) else {
