@@ -13,8 +13,8 @@ mod support {
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, DispositionRefusal,
-    ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, DispositionRefusal, ProtocolClaimKind, ProtocolOutcome,
+    dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::ClaimSettlement;
 use filament_semantic_value::value_path::ValuePathStep;
@@ -23,7 +23,7 @@ use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::realizability::refuted_record;
-use support::standin::{always, request, serve, witness, witness_identity, Boundary, Sentinel};
+use support::standin::{Boundary, Sentinel, always, request, serve, witness, witness_identity};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
@@ -77,8 +77,8 @@ fn carried(
         panic!("{outcome:?}");
     };
     assert_eq!(carried.label, expected_label);
-    assert_eq!(carried.truth(), expected_truth);
-    assert_eq!(carried.basis(), expected_basis);
+    assert_eq!(carried.truth, expected_truth);
+    assert_eq!(carried.basis, expected_basis);
     assert_eq!(
         carried.witness.as_ref().map(witness_identity),
         expected_witness
@@ -218,8 +218,8 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
         declarations,
         &[],
         &[
-            ClaimRequest::Protocol(unbound),
-            ClaimRequest::Protocol(bound.clone()),
+            ClaimRequest::<&'static str, _, _>::Protocol(unbound),
+            ClaimRequest::<&'static str, _, _>::Protocol(bound.clone()),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
@@ -290,8 +290,8 @@ fn a_projected_local_artifact_is_carried_unchanged() {
         panic!("{outcome:?}");
     };
     assert_eq!(carried.label, "projected");
-    assert_eq!(carried.truth(), Truth::Satisfied);
-    assert_eq!(carried.basis(), SettlementBasis::ClosedScope);
+    assert_eq!(carried.truth, Truth::Satisfied);
+    assert_eq!(carried.basis, SettlementBasis::ClosedScope);
     assert_eq!(carried.artifact, Some("local-artifact-bytes"));
     assert!(carried.witness.is_none());
     assert!(carried.record.is_none());
@@ -332,10 +332,10 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
-        assert_eq!(
+        assert!(matches!(
             outcome,
             ProtocolOutcome::Refused(DispositionRefusal::DecisiveWithoutWitness)
-        );
+        ));
     }
     let mut boundary = Boundary::new();
     serve(
@@ -363,8 +363,8 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
         panic!("{outcome:?}");
     };
     assert_eq!(result.label, "bare");
-    assert_eq!(result.truth(), Truth::Satisfied);
-    assert_eq!(result.basis(), SettlementBasis::DecisiveWitness);
+    assert_eq!(result.truth, Truth::Satisfied);
+    assert_eq!(result.basis, SettlementBasis::DecisiveWitness);
     assert!(result.witness.is_none());
     assert!(result.record.is_none());
     assert!(result.terminal.is_none());

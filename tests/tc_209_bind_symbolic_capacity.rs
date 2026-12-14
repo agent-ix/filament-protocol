@@ -13,29 +13,29 @@ mod support {
     pub mod realizability;
 }
 
-use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
+use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
 use filament_protocol::dispatch::{
-    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition};
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine};
-use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
-use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
+use fsl_analyze::analyze::{EngineBounds, ProtocolItem, checked_model_subject};
+use fsl_analyze::model_check::{ModelCheckRefusal, ProtocolCheckRequest, check_protocol};
 use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::protocol::{ProtocolRefusal, UnboundCapacity};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::protocol_analysis::{AnalysisOutcome, UnsupportedSlug};
 use fsl_replay::Cancel;
+use fsl_replay::protocol_analysis::{AnalysisOutcome, UnsupportedSlug};
 use fsl_replay::{
-    Certification, CertificationPolicy, CheckItemData, ModelCheckLimits, ModelCheckOutcome,
+    Certification, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, OwnedCheckItem, ProofBasis, ProtocolCertificateRequest, ProtocolCheckSubject,
     ReplayRefusal, TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
-use support::projection::{claim_of, Asked, CANCELLED};
-use support::realizability::{channel, Realizability};
+use support::projection::{Asked, CANCELLED, claim_of};
+use support::realizability::{Realizability, channel};
 
 /// The ship branch sends twice on `Cap`, which blocks when full and which
 /// nothing receives from: a deadlock at capacity one, none at capacity two.
@@ -65,10 +65,10 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: checked_subject.clone(),
+            subject,
             workers: 1,
             temporal_clock_selections: &[],
-            item: CheckItemData::DeadlockFreedom,
+            item: ModelCheckItem::DeadlockFreedom,
             constraint: None,
             max_depth: None,
             fingerprint: None,
@@ -116,15 +116,20 @@ fn assert_same_record<D>(
     assert!(expected.counterexample.is_none());
     assert!(actual.warnings.is_empty());
     assert!(expected.warnings.is_empty());
-    let proof = |value: &TerminalValue| match value {
+    let (actual_basis, actual_certification) = match &actual.value {
         TerminalValue::Proved {
             basis,
             certification,
         } => (basis, certification),
         other => panic!("expected FSL's proved terminal value: {other:?}"),
     };
-    let (actual_basis, actual_certification) = proof(&actual.value);
-    let (expected_basis, expected_certification) = proof(&expected.value);
+    let (expected_basis, expected_certification) = match &expected.value {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (basis, certification),
+        other => panic!("expected FSL's proved terminal value: {other:?}"),
+    };
     assert_eq!(actual_basis, expected_basis);
     assert_eq!(actual_certification, expected_certification);
     assert!(matches!(actual_basis, ProofBasis::Exhaustive));
