@@ -12,26 +12,28 @@ mod support {
 }
 
 use filament_checked::model::capability::Capability;
-use filament_protocol::conformance::{ConformanceResult, FslProtocolCheck, engine_descriptor};
+use filament_protocol::conformance::{engine_descriptor, ConformanceResult, FslProtocolCheck};
 use filament_protocol::dispatch::{
-    BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
+    dispatch, BackendResult, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_analyze::analyze::{
-    Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items, protocol_item,
+    analyze_items, checked_model_subject, protocol_item, EngineBounds, Engines,
+    ProtocolDiagnosticSource, ProtocolItem,
 };
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_eval::simulation::protocol::ProtocolTransition;
-use fsl_foundation::RequestIndex;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckRecord,
-    ProtocolCertificateRequest, ReplayRefusal, ResultLabel, SettlementBasis, TerminalValue, Truth,
+    Cancel, CertificationPolicy, CheckItemData, ModelCheckLimits, ModelCheckRecord, OwnedCheckItem,
+    ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal, ResultLabel, SettlementBasis,
+    TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
-use support::projection::{Asked, CANCELLED, PICK, claim_of};
+use support::projection::{claim_of, Asked, CANCELLED, PICK};
 use support::realizability::Realizability;
 
 type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
@@ -40,12 +42,25 @@ type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
 /// caller's FSL replay of a counterexample; a handoff carries no source to
 /// recompile, so these tests supply a replay that refuses.
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
+    let subject = fixture.subject();
+    let checked_subject = ProtocolCheckSubject {
+        model: checked_model_subject(&subject.model).expect("a checked model subject"),
+        protocol: subject.protocol,
+        over: subject.over,
+        roles: subject.roles,
+        capacities: subject.capacities,
+        memory: subject.memory,
+    };
     ProtocolItem {
         request: ProtocolCheckRequest {
-            subject: fixture.subject(),
+            subject: checked_subject.clone(),
+            workers: 1,
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: CheckItemData::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             max_store_buffer: None,
             max_messages: None,
             ignore_memory_constraints: false,
@@ -53,14 +68,16 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             limits: ModelCheckLimits::default(),
         },
         certificate: ProtocolCertificateRequest {
-            subject: fixture.subject(),
+            subject: checked_subject,
+            package_provision: Ok(None),
             temporal_clock_selections: &[],
-            item: ModelCheckItem::DeadlockFreedom,
+            item: OwnedCheckItem::DeadlockFreedom,
             max_store_buffer: None,
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_| Err(ReplayRefusal::SourceCount(0))),
+        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        engines: EngineBounds::default(),
     }
 }
 
@@ -151,10 +168,8 @@ fn direct(
 ) -> ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource> {
     let records = analyze_items(
         &Engines::fsl().expect("FSL's engines register"),
-        vec![
-            protocol_item(RequestIndex::new(0), item(fixture))
-                .expect("the protocol item is internally consistent"),
-        ],
+        vec![protocol_item(RequestIndex::new(0), item(fixture))
+            .expect("the protocol item is internally consistent")],
         cancel,
         CertificationPolicy::AdmitAny,
         output_admission,
@@ -172,15 +187,34 @@ fn assert_same_record(
     carried: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
     direct: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 ) {
-    assert_eq!(carried.value, direct.value);
+    let terminal_axes = |value: &TerminalValue| match value.native_value() {
+        TerminalValue::Proved {
+            basis,
+            certification,
+        } => (Some(basis), Some(certification)),
+        TerminalValue::Refuted => (None, None),
+        other => panic!("unexpected terminal value for this fixture: {other:?}"),
+    };
+    assert_eq!(terminal_axes(&carried.value), terminal_axes(&direct.value));
     assert_eq!(carried.label, direct.label);
     assert_eq!(carried.basis, direct.basis);
+    assert_eq!(carried.execution, direct.execution);
     assert_eq!(carried.truth, direct.truth);
+    assert_eq!(carried.method, direct.method);
+    assert_eq!(carried.depth, direct.depth);
     assert_eq!(carried.limits, direct.limits);
-    assert_eq!(
-        carried.counterexample.is_some(),
-        direct.counterexample.is_some()
-    );
+    assert_eq!(carried.limit_reached, direct.limit_reached);
+    assert_eq!(carried.memory_bound, direct.memory_bound);
+    assert_eq!(carried.instance_bound, direct.instance_bound);
+    assert_eq!(carried.exploration, direct.exploration);
+    assert_eq!(carried.checker, direct.checker);
+    assert_eq!(carried.hints, direct.hints);
+    assert!(carried.canonical_refusal.is_none());
+    assert!(direct.canonical_refusal.is_none());
+    assert!(carried.counterexample.is_none());
+    assert!(direct.counterexample.is_none());
+    assert!(carried.warnings.is_empty());
+    assert!(direct.warnings.is_empty());
 }
 
 #[test]
@@ -269,8 +303,8 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
 
 #[test]
 #[trace("TC-205", "FR-205-AC-5")]
-fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition()
- {
+fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition(
+) {
     // The recipe model as FSL ships it: `Total` and `Amount` are unbounded
     // quantities (FSL FR-120), and neither the fixture nor this test bounds
     // them (the in-memory rewrite of the other fixtures is not applied).
@@ -294,11 +328,7 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // FSL's typed requires-bound outcome names the unbounded integer roots;
     // no bound is chosen here.
     assert!(!found.domains().collect::<Vec<_>>().is_empty());
-    assert!(
-        found
-            .domains()
-            .all(|(_, kind)| *kind == DomainKind::Integer)
-    );
+    assert!(found.domains().all(|(_, kind)| kind == DomainKind::Integer));
     // The same protocol over the bounded fixture is decided, so the refusal is
     // the model's unbounded root and nothing else.
     let bounded = Realizability::worked(PICK, CANCELLED);
