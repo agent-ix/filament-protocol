@@ -325,10 +325,15 @@ impl LinkedProtocol {
 }
 
 /// Whether the profile `identity` selects a clock: the reader's rule for which
-/// clauses own a `temporal_bindings` row.
+/// clauses own a `temporal_bindings` row. An identity that names no
+/// profile selects none.
 fn is_clock_configured(identity: &str) -> bool {
-    identity != TemporalProfile::InfiniteTrace.identity()
-        && identity != TemporalProfile::Timed.identity()
+    TemporalProfile::ALL
+        .into_iter()
+        .find(|profile| profile.identity() == identity)
+        .is_some_and(|profile| {
+            !matches!(profile, TemporalProfile::InfiniteTrace | TemporalProfile::Timed)
+        })
 }
 
 /// Link the protocol clause `protocol` of `package`.
