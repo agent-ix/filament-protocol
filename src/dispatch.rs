@@ -26,10 +26,11 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_package::protocol_view::Delivery;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    CertificationPolicy, InconclusiveCause, OutcomeAxes, SeparatingWitnessRecord, SettlementBasis,
-    TerminalRecord, TerminalValue, Truth, TruthAxis,
+    CauseCodecError, CertificationPolicy, InconclusiveCause, OutcomeAxes, SeparatingWitnessRecord,
+    SettlementBasis, TerminalRecord, TerminalValue, Truth, TruthAxis,
 };
 use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, RegistrationRefusal, Registry};
+use ix_trace_rs::implements;
 
 use crate::assume_guarantee::AssumeGuaranteeRequest;
 use crate::composition::{CompositionOutcome, Premise, decide};
@@ -675,6 +676,7 @@ where
 /// it is refused, and without the record it settles `unsupported`. A result
 /// whose basis is not decisive carries no witness. The witness is compared with
 /// the record's, never read, normalised or reordered.
+#[implements("FR-302-AC-3")]
 fn carry_refusal<R: BackendResult>(
     kind: ProtocolClaimKind,
     result: &R,
@@ -710,6 +712,7 @@ fn carry_refusal<R: BackendResult>(
     match record.witness_is(witness, output_admission) {
         Ok(true) => None,
         Ok(false) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
+        Err(CauseCodecError::Shape(_)) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
         Err(error) => Some(Rejected::Failed(
             crate::disposition::FailureCause::WitnessComparison(error.to_string()),
         )),
