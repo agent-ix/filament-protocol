@@ -17,6 +17,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Cancel, ScalarLimits};
 use filament_protocol::engine::FiniteReplayRequest;
+use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, ItemOptions, NegotiatedItem,
@@ -693,7 +694,12 @@ impl Realizability {
                     provision
                 },
                 certification: CertificationPolicy::AdmitAny,
-                invocation: None,
+                invocation: Some(InvocationDocumentRef {
+                    authority: "caller".into(),
+                    identity: "finite-replay".into(),
+                    revision_namespace: "test".into(),
+                    revision: "1".into(),
+                }),
             },
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         }
