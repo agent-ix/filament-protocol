@@ -30,9 +30,9 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
-    Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckRecord,
-    OwnedCheckItem, ProtocolCertificateRequest, ProtocolCheckSubject, ReplayRefusal, ResultLabel,
-    SettlementBasis, TerminalValue, Truth,
+    Cancel, CertificationPolicy, InconclusiveCause, ModelCheckItem, ModelCheckLimits,
+    ModelCheckRecord, OwnedCheckItem, ProtocolCertificateRequest, ProtocolCheckSubject,
+    ReplayRefusal, ResultLabel, SettlementBasis, TerminalValue, Truth,
 };
 use fsl_route::model_request::ModelRequest;
 use fsl_route::request::ItemKind;
@@ -227,7 +227,7 @@ fn assert_same_record(
             basis,
             certification,
         } => (Some(basis), Some(certification)),
-        TerminalValue::Refuted => (None, None),
+        TerminalValue::Refuted | TerminalValue::Inconclusive(_) => (None, None),
         other => panic!("unexpected terminal value for this fixture: {other:?}"),
     };
     let (direct_basis, direct_certification) = match direct.value.native_value() {
@@ -235,7 +235,7 @@ fn assert_same_record(
             basis,
             certification,
         } => (Some(basis), Some(certification)),
-        TerminalValue::Refuted => (None, None),
+        TerminalValue::Refuted | TerminalValue::Inconclusive(_) => (None, None),
         other => panic!("unexpected terminal value for this fixture: {other:?}"),
     };
     assert_eq!(carried_basis, direct_basis);
@@ -305,7 +305,14 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
         output_bytes: 100_000,
     });
     let settled = direct(&fixture, &mut direct_admission, &Cancel::new());
-    assert!(matches!(settled.value, TerminalValue::Refuted));
+    assert!(
+        matches!(
+            settled.value,
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
+        ),
+        "{:?}",
+        settled.value
+    );
     assert_same_record(result.record(), &settled);
     assert_ne!(settled.truth, Truth::Violated);
     assert_ne!(result.truth(), Truth::Violated);
@@ -347,6 +354,7 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
 
 #[test]
 #[trace("TC-205", "FR-205-AC-5")]
+#[ignore = "QSL-4627: FSL v0.3.0 analyzer record drops RequiresBound domains; returns at v0.3.1 repin"]
 fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_the_typed_disposition()
  {
     // The recipe model as FSL ships it: `Total` and `Amount` are unbounded
