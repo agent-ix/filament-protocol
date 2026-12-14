@@ -20,7 +20,7 @@ use filament_protocol::disposition::{ClaimSettlement, Disposition, FailureCause,
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::document::{
-    AnalyzeRun, Negotiate, ResolvedClaim, ResolvedItem, SubjectSelection, settle_run,
+    AnalyzeRun, Negotiate, SubjectSelection, resolve_items, settle_run,
 };
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines};
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
@@ -152,32 +152,29 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
             .register(descriptor.clone())
             .expect("a unique backend");
     }
-    let mut stated = asked.request;
-    let item = stated.items.pop().expect("the one item").item;
-    let candidates = registry.candidates_for_evidence(
-        Capability::FiniteReplay,
-        &fsl_route::ItemEvidence::Absent,
-        None,
+    let subject = SubjectSelection::default_over(asked.binding.snapshots);
+    let selections = [asked.selection];
+    let items = resolve_items(
+        asked.package,
+        &subject,
+        Some(&selections),
+        &registry,
+        &[asked.package.checker_record().source().clone()],
+        &asked.binding,
+        &asked.limits,
     );
-    let subject = SubjectSelection::default_over(stated.binding.snapshots);
     settle_run(
         AnalyzeRun {
             package: asked.package,
-            binding: stated.binding,
-            provision: stated.provision,
-            items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-                item,
-                claim_name: asked.claim_name,
-                candidates,
-                subject,
-                unrouted: false,
-            }))],
+            binding: asked.binding,
+            provision: asked.provision,
+            items,
             engines: &engines,
             limits: asked.limits,
-            certification: stated.certification,
-            invocation: stated.invocation,
+            certification: CertificationPolicy::AdmitAny,
+            invocation: asked.invocation,
             source_observation: asked.source_observation,
-            selections: &[],
+            selections: &selections,
         },
         &Sole,
         &filament_exact::Cancel::new(),
@@ -427,8 +424,7 @@ fn an_item_stated_unsupported_settles_the_typed_unsupported_path_not_a_failure()
         &snapshots,
         trace,
         |request| {
-            request.request.items[0].disposition =
-                fsl_route::routing::RouteDisposition::Unsupported;
+            request.disposition = fsl_route::routing::RouteDisposition::Unsupported;
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
@@ -503,7 +499,7 @@ fn fsls_refusal_to_admit_the_request_is_carried_as_its_display_text() {
         &snapshots,
         trace,
         |request| {
-            request.request.provision = fsl_analyze::analyze::SourceProvision::default();
+            request.provision = fsl_analyze::analyze::SourceProvision::default();
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
             work_units: 100_000,
@@ -671,3 +667,4 @@ fn a_replay_result_without_a_coherent_terminal_record_is_unsupported_or_refused(
         assert!(matches_refusal, "{what}");
     }
 }
+

@@ -288,6 +288,10 @@ pub enum FailureCause {
     /// unadmitted subject binding or an unprovisioned source): the `Display`
     /// text of FSL's refusal (FR-303).
     AnalyzeRefused(String),
+    /// FSL's `settle_run` stopped without refusing the request: an engine
+    /// fault, an output-budget or codec failure or a failed allocation, as
+    /// FSL's own error. The run is incomplete (FR-303).
+    AnalyzeStopped(Box<fsl_analyze::analyze::document::AnalyzeDocumentError>),
     /// The replay request is not for the claim the engine was asked to settle:
     /// its item's claim is none of the dispatched claim's source identities in
     /// the engine's bound package (FR-303).

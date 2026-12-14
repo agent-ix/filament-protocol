@@ -14,14 +14,15 @@
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
+use filament_semantic_value::value_path::InvocationDocumentRef;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
-    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, ClaimItem,
-    DispositionDiagnostic, Disposed, DispositionKind, Engines, NegotiatedItem, Payload,
-    analyze_items,
+    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, ClaimItem, DispositionDiagnostic, Disposed, DispositionKind,
+    Engines, Payload, SourceProvision, SubjectBinding, analyze_items,
 };
 use fsl_analyze::analyze::document::{
-    AnalyzeRun, Negotiate, ResolvedClaim, ResolvedItem, SubjectSelection, settle_run,
+    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, ResolvedItem, SubjectSelection,
+    resolve_items, settle_run,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
@@ -40,7 +41,7 @@ use fsl_replay::{
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
-    BackendDescriptor, CandidateOutcome, ItemEvidence, ProviderOrigin, RegistrationRefusal, Registry,
+    BackendDescriptor, CandidateOutcome, ProviderOrigin, RegistrationRefusal, Registry,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
@@ -61,24 +62,32 @@ pub enum EngineRequest<'p> {
 }
 
 /// The request for a `finite-replay` claim, in FSL's own types: the members of
-/// FSL's `AnalyzeRun` (FSL FR-621, FR-636). The one item of `request` is
-/// a `finite-replay` item whose `trace` names the supplied trace document, and
-/// that document's bytes are in `request.binding.snapshots` under that
-/// reference. The caller states the item and its disposition; FSL reads the
-/// trace and replays it.
+/// FSL's `AnalyzeRun` (FSL FR-621, FR-636) and the one item the caller
+/// selects, which FSL's `resolve_items` resolves. The selection names the
+/// claim, the `finite-replay` kind and the `trace` document, whose bytes are in
+/// `binding.snapshots` under that reference. The caller states the item's
+/// disposition; FSL reads the trace and replays it.
 pub struct FiniteReplayRequest<'p> {
     /// The checked package the item's claim is in.
     pub package: &'p CheckedPackage,
-    /// FSL's analyze request: the subject binding and the one item.
-    pub request: AnalyzeRequest<'p>,
+    /// The request's shared subject binding.
+    pub binding: SubjectBinding<'p>,
+    /// The source bytes under every label the package names.
+    pub provision: SourceProvision,
+    /// The one item, as the caller states it.
+    pub selection: ItemSelection,
+    /// The caller's disposition of the item.
+    pub disposition: RouteDisposition,
+    /// The disposition's catalog diagnostic.
+    pub diagnostic: Option<DispositionDiagnostic>,
+    /// The invocation identity the caller selects (FSL FR-620-AC-19); never
+    /// derived here.
+    pub invocation: Option<InvocationDocumentRef>,
+    /// The source observation identity the caller selects (FSL FR-620-AC-19);
+    /// never derived here.
+    pub source_observation: Option<DocumentRef>,
     /// FSL's run limits.
     pub limits: AnalyzeLimits,
-    /// The declared name of the replayed claim, as the caller states it.
-    pub claim_name: String,
-    /// The source observation identity the caller selects for the replay
-    /// (FSL FR-620-AC-19); never derived here. `request.invocation` is the
-    /// caller's invocation identity.
-    pub source_observation: Option<DocumentRef>,
 }
 
 /// FSL's engine descriptor, to register at the
@@ -252,6 +261,17 @@ impl<'p, S> FslEngine<'p, S> {
     }
 }
 
+/// The cause of a `settle_run` error: FSL's refusal of the request is
+/// [`FailureCause::AnalyzeRefused`] with its `Display` text; every other error
+/// (an engine fault, an output-budget or codec failure, an allocation failure)
+/// stopped the run and is carried as FSL's own error.
+fn analyze_failure(error: AnalyzeDocumentError) -> FailureCause {
+    match error {
+        AnalyzeDocumentError::Refused(refusal) => FailureCause::AnalyzeRefused(refusal.to_string()),
+        other => FailureCause::AnalyzeStopped(Box::new(other)),
+    }
+}
+
 /// The cause of a failure FSL disposed of with `kind`: its diagnostic code when
 /// it wrote one, otherwise the disposition itself.
 fn disposed_failure(kind: DispositionKind, code: Option<CatalogCode>) -> FailureCause {
@@ -352,7 +372,7 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
 
 /// The caller's negotiation of the one replay item: the disposition and the
 /// diagnostic it stated, which FSL settles the item with.
-struct Stated(NegotiatedItem);
+struct Stated(RouteDisposition, Option<DispositionDiagnostic>);
 
 impl Negotiate for Stated {
     fn negotiate(
@@ -360,7 +380,7 @@ impl Negotiate for Stated {
         _item: &ClaimItem,
         _candidates: &CandidateOutcome,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        (self.0.disposition.clone(), self.0.diagnostic.clone())
+        (self.0.clone(), self.1.clone())
     }
 }
 
@@ -400,67 +420,62 @@ impl<S> FslEngine<'_, S> {
         cancel: &Cancel,
         certification: CertificationPolicy,
     ) -> FslReport<EngineResult> {
-        let [negotiated] = request.request.items.as_slice() else {
-            return FslReport::Refusal(INAPPLICABLE_KIND);
-        };
-        if negotiated.item.kind != Capability::FiniteReplay {
-            return FslReport::Refusal(INAPPLICABLE_KIND);
-        }
-        if !self.is_the_bound_claim(binding, negotiated.item.claim.node()) {
-            return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
-        }
         let FiniteReplayRequest {
             package,
-            request: analyze_request,
-            limits,
-            claim_name,
-            source_observation,
-        } = request;
-        let AnalyzeRequest {
-            binding,
-            mut items,
+            binding: subject_binding,
             provision,
+            selection,
+            disposition,
+            diagnostic,
             invocation,
-            ..
-        } = analyze_request;
-        let Some(stated) = items.pop() else {
-            return FslReport::Refusal(INAPPLICABLE_KIND);
-        };
+            source_observation,
+            limits,
+        } = request;
         let mut registry = Registry::new();
         for descriptor in self.engines.registrations() {
             if let Err(refusal) = registry.register(descriptor.clone()) {
                 return FslReport::Failed(FailureCause::AnalyzeRefused(refusal.to_string()));
             }
         }
-        let candidates = registry.candidates_for_evidence(
-            stated.item.kind,
-            &ItemEvidence::Absent,
-            stated.item.backend.as_ref(),
+        // FSL resolves the selection: an item it cannot route, or that names
+        // no claim, settles without being negotiated.
+        let subject = SubjectSelection::default_over(subject_binding.snapshots);
+        let selections = [selection];
+        let mut items = resolve_items(
+            package,
+            &subject,
+            Some(&selections),
+            &registry,
+            &[package.checker_record().source().clone()],
+            &subject_binding,
+            &limits,
         );
-        let subject = SubjectSelection::default_over(binding.snapshots);
+        let [resolved] = items.as_mut_slice() else {
+            return FslReport::Refusal(INAPPLICABLE_KIND);
+        };
+        if let ResolvedItem::Claim(claim) = resolved {
+            if claim.item.kind != Capability::FiniteReplay {
+                return FslReport::Refusal(INAPPLICABLE_KIND);
+            }
+            if !self.is_the_bound_claim(binding, claim.item.claim.node()) {
+                return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
+            }
+        }
         let run = AnalyzeRun {
             package,
-            binding,
+            binding: subject_binding,
             provision,
-            items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-                item: stated.item.clone(),
-                claim_name,
-                candidates,
-                subject,
-                unrouted: false,
-            }))],
+            items,
             engines: &self.engines,
             limits,
             certification,
             invocation,
             source_observation,
-            selections: &[],
+            selections: &selections,
         };
-        let settled = match settle_run(run, &Stated(stated), cancel) {
+        let settled = match settle_run(run, &Stated(disposition, diagnostic), cancel) {
             Ok(settled) => settled,
-            Err(error) => {
-                return FslReport::Failed(FailureCause::AnalyzeRefused(error.to_string()));
-            }
+            Err(error) => return FslReport::Failed(analyze_failure(error)),
         };
         let Some(record) = settled.records.into_iter().next() else {
             return FslReport::Failed(FailureCause::NoRecord);
@@ -554,6 +569,21 @@ mod tests {
         assert!(matches!(
             disposed_failure(DispositionKind::RequiresBound, Some(CODE)),
             FailureCause::Diagnostic(code) if code == CODE
+        ));
+    }
+
+    #[trace("TC-178", "FR-303-AC-10")]
+    #[test]
+    fn only_fsls_refusal_of_the_request_is_the_refused_cause() {
+        use fsl_analyze::analyze::AnalyzeRefusal;
+        assert!(matches!(
+            analyze_failure(AnalyzeDocumentError::from(AnalyzeRefusal::InvocationRequired)),
+            FailureCause::AnalyzeRefused(_)
+        ));
+        assert!(matches!(
+            analyze_failure(AnalyzeDocumentError::Fault),
+            FailureCause::AnalyzeStopped(stopped)
+                if matches!(*stopped, AnalyzeDocumentError::Fault)
         ));
     }
 

@@ -11,7 +11,6 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::capability::Capability;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
@@ -22,9 +21,9 @@ use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::{
-    AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, ItemOptions, NegotiatedItem,
-    ProtocolItem, SourceProvision, SubjectBinding,
+    AnalyzeLimits, DeadlineSupply, ProtocolItem, SourceProvision, SubjectBinding,
 };
+use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::protocol_analysis::{
     RealizabilityRequest, SubjectBindings, SubjectPackage, protocol_subject,
 };
@@ -36,12 +35,10 @@ use fsl_eval::simulation::protocol::{
     ProtocolSystem, ProtocolTransition, Sc, send_record_json, transition_json,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-use fsl_foundation::RequestIndex;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::CertificationPolicy;
 use fsl_replay::protocol_analysis::{BoundsDraft, RunBudget};
 use fsl_route::deadlock::ProtocolTemporalItem;
-use fsl_route::request::{DerivedLimits, ExtentClassification};
+use fsl_route::request::DerivedLimits;
 use fsl_route::routing::RouteDisposition;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
@@ -691,77 +688,54 @@ impl Realizability {
     ) -> FiniteReplayRequest<'a> {
         let package = self.compiled.checked();
         let graph = package.checker_record();
-        let node = graph
-            .checked()
-            .protocol_node_keys(&self.protocol)
-            .and_then(|keys| keys.clause().cloned())
-            .expect("the protocol has a clause");
-        let (node_key, origin, _) = graph
-            .occurrences()
-            .find(|(candidate, _, _)| *candidate == node)
-            .expect("the clause occurs");
-        let mut item = ClaimItem::new(
-            package,
-            RequestIndex::new(0),
-            OccurrenceKey::new(node_key, origin),
-            Capability::FiniteReplay,
-            ExtentClassification::Bounded,
-        )
-        .expect("a finite-replay claim over a protocol");
-        item.options = ItemOptions {
-            required: true,
-            max_cases: None,
-            trace: Some(trace),
-            ..ItemOptions::default()
-        };
         let descriptor =
             filament_protocol::engine::engine_descriptor(fsl_route::ProviderOrigin::Linked)
                 .expect("FSL's own descriptor");
         FiniteReplayRequest {
             package,
-            request: AnalyzeRequest {
-                binding: SubjectBinding {
-                    packages: self.compiled.packages(),
-                    snapshots,
-                    initial: self.initial.clone(),
-                    universes: ["workflows", "workers", "depots"]
-                        .into_iter()
-                        .map(|name| PopulationUniverse {
-                            population: key(name),
-                            keys: if name == "workflows" {
-                                vec!["w".to_owned()]
-                            } else {
-                                Vec::new()
-                            },
-                        })
-                        .collect(),
-                },
-                items: vec![NegotiatedItem {
-                    item,
-                    disposition: RouteDisposition::Supported(descriptor.candidate().clone()),
-                    diagnostic: None,
-                }],
-                provision: {
-                    let mut provision = SourceProvision::default();
-                    for source in graph.sources() {
-                        provision.insert(source, self.unit.clone().into_bytes());
-                    }
-                    provision
-                },
-                certification: CertificationPolicy::AdmitAny,
-                invocation: Some(InvocationDocumentRef {
-                    authority: "caller".into(),
-                    identity: "finite-replay".into(),
-                    revision_namespace: "test".into(),
-                    revision: "1".into(),
-                }),
+            binding: SubjectBinding {
+                packages: self.compiled.packages(),
+                snapshots,
+                initial: self.initial.clone(),
+                universes: ["workflows", "workers", "depots"]
+                    .into_iter()
+                    .map(|name| PopulationUniverse {
+                        population: key(name),
+                        keys: if name == "workflows" {
+                            vec!["w".to_owned()]
+                        } else {
+                            Vec::new()
+                        },
+                    })
+                    .collect(),
             },
-            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-            claim_name: self.protocol.clone(),
+            provision: {
+                let mut provision = SourceProvision::default();
+                for source in graph.sources() {
+                    provision.insert(source, self.unit.clone().into_bytes());
+                }
+                provision
+            },
+            selection: ItemSelection {
+                claim: Some(self.protocol.clone()),
+                kind: Some("finite-replay".to_owned()),
+                required: Some(true),
+                trace: Some(DocumentSelection::of(&trace)),
+                ..ItemSelection::default()
+            },
+            disposition: RouteDisposition::Supported(descriptor.candidate().clone()),
+            diagnostic: None,
+            invocation: Some(InvocationDocumentRef {
+                authority: "caller".into(),
+                identity: "finite-replay".into(),
+                revision_namespace: "test".into(),
+                revision: "1".into(),
+            }),
             source_observation: Some(DocumentRef {
                 authority: "caller".into(),
                 identity: "finite-replay-source".into(),
             }),
+            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         }
     }
 }
