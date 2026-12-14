@@ -12,7 +12,7 @@ use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_protocol::dispatch::RegistrationError;
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome,
+    ClaimDisposition, ClaimRequest, ProtocolClaimKind, ProtocolOutcome, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::{
     ClaimSettlement, Disposition, FailureCause, FslReport, UnsupportedCause,
@@ -26,8 +26,8 @@ use fsl_route::{BackendDescriptor, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::standin::{
-    always, assert_simple_result, candidate, id, request, serve, Boundary, Calls, Req, Sentinel,
-    Standin,
+    Boundary, Calls, Req, Sentinel, Standin, always, assert_simple_result, candidate, id, request,
+    serve,
 };
 
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
@@ -71,8 +71,8 @@ fn assert_same_result_disposition(left: &TestClaimDisposition, right: &TestClaim
         panic!("expected two result dispositions: {left:?}, {right:?}");
     };
     assert_eq!(left_result.label, right_result.label);
-    assert_eq!(left_result.truth(), right_result.truth());
-    assert_eq!(left_result.basis(), right_result.basis());
+    assert_eq!(left_result.truth, right_result.truth);
+    assert_eq!(left_result.basis, right_result.basis);
     assert_eq!(left_premises, right_premises);
     assert!(left_result.witness.is_none() && right_result.witness.is_none());
     assert!(left_result.record.is_none() && right_result.record.is_none());
