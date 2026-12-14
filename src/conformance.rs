@@ -139,7 +139,7 @@ impl<S> FslProtocolCheck<S> {
 
 impl<'p, A, T, S> FslBoundary<Binding<A>, ConformanceResult> for FslProtocolCheck<S>
 where
-    T: Clone + Eq,
+    T: Clone + Eq + 'p,
     S: FnMut(&Binding<A>) -> ProtocolConformanceItem<'p, T>,
 {
     #[implements("FR-205-AC-1")]
