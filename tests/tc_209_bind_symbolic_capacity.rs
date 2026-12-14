@@ -277,8 +277,11 @@ fn beside_an_unbounded_root_fsls_requires_bound_names_the_capacity_with_the_doma
     else {
         panic!("the typed requires-bound disposition (FR-058): {outcome:?}");
     };
-    assert_eq!(found.outcome, direct);
-    assert_eq!(found.outcome.capacities, unbound_bound());
+    assert_eq!(found.outcome.as_ref(), Some(&direct));
+    assert_eq!(
+        found.outcome.as_ref().map(|bound| bound.capacities.clone()),
+        Some(unbound_bound())
+    );
 }
 
 #[test]

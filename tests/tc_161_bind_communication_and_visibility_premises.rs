@@ -284,7 +284,8 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
         "backend",
         &[Capability::Realizability],
         Box::new(move |_| FslReport::RequiresBound {
-            outcome: reported.clone(),
+            outcome: Some(reported.clone()),
+            diagnostic: None,
             construct: None,
         }),
     );
@@ -308,7 +309,7 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
     else {
         panic!("{outcome:?}");
     };
-    assert_eq!(carried.outcome, bound);
+    assert_eq!(carried.outcome, Some(bound));
 }
 
 #[test]

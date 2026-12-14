@@ -24,9 +24,9 @@ use support::standin::{Boundary, Sentinel, always, id, request, serve};
 const PROJECTION: ProtocolClaimKind = ProtocolClaimKind::LocalProjection;
 const REALIZABILITY: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
-fn unsupported<'a, B>(
-    outcome: &'a ProtocolOutcome<Sentinel, B>,
-) -> &'a filament_protocol::disposition::UnsupportedDisposition<B>
+fn unsupported<B>(
+    outcome: &ProtocolOutcome<Sentinel, B>,
+) -> &filament_protocol::disposition::UnsupportedDisposition<B>
 where
     B: std::fmt::Debug,
 {

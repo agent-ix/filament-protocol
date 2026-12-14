@@ -5,6 +5,7 @@
 mod support {
     pub mod handoff;
     pub mod limits;
+    #[allow(dead_code)]
     pub mod observation_owner;
 }
 

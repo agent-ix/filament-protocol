@@ -19,7 +19,10 @@ use filament_protocol::dispatch::{
 use filament_protocol::disposition::{ClaimSettlement, Disposition, FailureCause, Warning};
 use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, analyze};
+use fsl_analyze::analyze::document::{
+    AnalyzeRun, Negotiate, ResolvedClaim, ResolvedItem, SubjectSelection, settle_run,
+};
+use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, Engines};
 use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -114,6 +117,75 @@ fn refused_with(outcome: Outcome) -> CatalogCode {
     refused(outcome).code
 }
 
+/// The negotiation FSL's own tests use: the one candidate serves the item.
+struct Sole;
+
+impl Negotiate for Sole {
+    fn negotiate(
+        &self,
+        _item: &ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
+    ) -> (
+        fsl_route::routing::RouteDisposition,
+        Option<DispositionDiagnostic>,
+    ) {
+        let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+            panic!("the item has candidates");
+        };
+        let [candidate] = set.candidates() else {
+            panic!("one engine serves the item");
+        };
+        (
+            fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+            None,
+        )
+    }
+}
+
+/// The records of FSL's public `settle_run` over the request `asked`, with no
+/// protocol library in between.
+fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> Vec<TerminalRecord> {
+    let engines = Engines::fsl().expect("FSL's engines");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("a unique backend");
+    }
+    let mut stated = asked.request;
+    let item = stated.items.pop().expect("the one item").item;
+    let candidates = registry.candidates_for_evidence(
+        Capability::FiniteReplay,
+        &fsl_route::ItemEvidence::Absent,
+        None,
+    );
+    let subject = SubjectSelection::default_over(stated.binding.snapshots);
+    settle_run(
+        AnalyzeRun {
+            package: asked.package,
+            binding: stated.binding,
+            provision: stated.provision,
+            items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
+                item,
+                claim_name: asked.claim_name,
+                candidates,
+                subject,
+                unrouted: false,
+            }))],
+            engines: &engines,
+            limits: asked.limits,
+            certification: stated.certification,
+            invocation: stated.invocation,
+            source_observation: asked.source_observation,
+            selections: &[],
+        },
+        &Sole,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the request is admitted")
+    .records
+}
+
 /// FSL's declined terminal record a refusal carries, and its diagnostic detail.
 fn declined(outcome: Outcome) -> serde_json::Map<String, Value> {
     let record = *refused(outcome).record.expect("FSL's declined record");
@@ -127,7 +199,6 @@ fn declined(outcome: Outcome) -> serde_json::Map<String, Value> {
 #[test]
 #[trace("TC-178", "FR-303-AC-1")]
 #[trace("TC-178", "FR-207-AC-3")]
-#[ignore = "QSL-4633: FSL v0.3.0 public analyze carries no source observation; returns at the cohort repin"]
 fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let steps = fixture.trace_steps(3);
@@ -152,16 +223,8 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
     assert_proved_terminal_record(record);
     // The record is the one FSL's `analyze` returns for the same request.
     let (snapshots, trace) = fixture.with_trace("t", &steps);
-    let direct = analyze(
-        fixture.checked(),
-        &fixture.replay_request(&snapshots, trace).request,
-        &Engines::fsl().expect("FSL's engines"),
-        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        &filament_exact::Cancel::new(),
-    )
-    .expect("the request is admitted")
-    .into_value();
-    let direct_record = direct.records.first().expect("FSL's direct record");
+    let direct = direct_replay(fixture.replay_request(&snapshots, trace));
+    let direct_record = direct.first().expect("FSL's direct record");
     assert_proved_terminal_record(direct_record);
     assert_eq!(direct_record.request_index(), record.request_index());
     assert_eq!(
@@ -172,7 +235,6 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
 
 #[test]
 #[trace("TC-178", "FR-303-AC-2")]
-#[ignore = "QSL-4633: FSL v0.3.0 public analyze carries no source observation; returns at the cohort repin"]
 fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_code() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     // The second step of the run, replayed from the initial state: the first
@@ -227,7 +289,6 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
 
 #[test]
 #[trace("TC-178", "FR-303-AC-3")]
-#[ignore = "QSL-4633: FSL v0.3.0 public analyze carries no source observation; returns at the cohort repin"]
 fn a_send_step_without_its_send_record_is_refused_before_any_step_replays() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut steps = fixture.trace_steps(2);
@@ -356,7 +417,6 @@ fn an_empty_registry_settles_a_finite_replay_claim_unsupported() {
 
 #[test]
 #[trace("TC-178", "FR-303-AC-7")]
-#[ignore = "QSL-4633: FSL v0.3.0 public analyze carries no source observation; returns at the cohort repin"]
 fn an_item_stated_unsupported_settles_the_typed_unsupported_path_not_a_failure() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let steps = fixture.trace_steps(1);
@@ -433,7 +493,6 @@ fn a_replay_request_for_another_protocols_clause_is_not_run() {
 
 #[test]
 #[trace("TC-178", "FR-303-AC-10")]
-#[ignore = "QSL-4633: FSL v0.3.0 public analyze carries no source observation; returns at the cohort repin"]
 fn fsls_refusal_to_admit_the_request_is_carried_as_its_display_text() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let (snapshots, trace) = fixture.with_trace("t", &fixture.trace_steps(1));
@@ -599,17 +658,16 @@ fn a_replay_result_without_a_coherent_terminal_record_is_unsupported_or_refused(
         ),
     ] {
         let outcome = standin_outcome(result);
-        let matches_refusal = match (outcome, refusal) {
+        let matches_refusal = matches!(
+            (outcome, refusal),
             (
                 ProtocolOutcome::Refused(DispositionRefusal::ReplayWithoutItsRecord),
                 DispositionRefusal::ReplayWithoutItsRecord,
-            ) => true,
-            (
+            ) | (
                 ProtocolOutcome::Refused(DispositionRefusal::WitnessWithoutDecisiveBasis),
                 DispositionRefusal::WitnessWithoutDecisiveBasis,
-            ) => true,
-            _ => false,
-        };
+            )
+        );
         assert!(matches_refusal, "{what}");
     }
 }

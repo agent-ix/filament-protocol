@@ -8,7 +8,7 @@
 //! the engine's record unchanged, so the dispatcher carries the witness as the
 //! engine wrote it. A report FSL gives no result for stays the typed
 //! `unsupported` path of FR-153. A supplied finite trace (FR-303) is replayed
-//! by FSL's `finite-replay` item through FSL's `analyze` entry; this module
+//! by FSL's `finite-replay` item through FSL's public `settle_run` entry; this module
 //! replays no step.
 
 use filament_checked::model::capability::Capability;
@@ -16,15 +16,18 @@ use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
-    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, DispositionDiagnostic,
-    Disposed, DispositionKind, Engines, Payload, analyze, analyze_items,
+    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, AnalyzeRequest, ClaimItem,
+    DispositionDiagnostic, Disposed, DispositionKind, Engines, NegotiatedItem, Payload,
+    analyze_items,
+};
+use fsl_analyze::analyze::document::{
+    AnalyzeRun, Negotiate, ResolvedClaim, ResolvedItem, SubjectSelection, settle_run,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
     ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityRequest, projection_item,
     realizability_item,
 };
-use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_package::CheckedPackage;
@@ -35,7 +38,11 @@ use fsl_replay::{
     Cancel, CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
     TerminalRecord, TerminalValue, Truth,
 };
-use fsl_route::{BackendDescriptor, ProviderOrigin, RegistrationRefusal};
+use fsl_route::routing::RouteDisposition;
+use fsl_route::{
+    BackendDescriptor, CandidateOutcome, ItemEvidence, ProviderOrigin, RegistrationRefusal, Registry,
+};
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 use crate::dispatch::{BackendResult, Binding, ProtocolClaimKind, replay_settlement};
@@ -53,8 +60,8 @@ pub enum EngineRequest<'p> {
     FiniteReplay(Box<FiniteReplayRequest<'p>>),
 }
 
-/// The request for a `finite-replay` claim, in FSL's own types: the arguments
-/// of FSL's `analyze` entry (FSL FR-621, FR-636). The one item of `request` is
+/// The request for a `finite-replay` claim, in FSL's own types: the members of
+/// FSL's `AnalyzeRun` (FSL FR-621, FR-636). The one item of `request` is
 /// a `finite-replay` item whose `trace` names the supplied trace document, and
 /// that document's bytes are in `request.binding.snapshots` under that
 /// reference. The caller states the item and its disposition; FSL reads the
@@ -66,6 +73,12 @@ pub struct FiniteReplayRequest<'p> {
     pub request: AnalyzeRequest<'p>,
     /// FSL's run limits.
     pub limits: AnalyzeLimits,
+    /// The declared name of the replayed claim, as the caller states it.
+    pub claim_name: String,
+    /// The source observation identity the caller selects for the replay
+    /// (FSL FR-620-AC-19); never derived here. `request.invocation` is the
+    /// caller's invocation identity.
+    pub source_observation: Option<DocumentRef>,
 }
 
 /// FSL's engine descriptor, to register at the
@@ -275,26 +288,27 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
             construct: None,
         },
         // A requires-bound refusal, or an unbounded extent FSL refuses as
-        // unsupported (FR-272), stays the typed requires-bound disposition.
-        // The analyze record names no domain, so none is stated.
+        // unsupported (FR-272), stays the typed requires-bound disposition
+        // with FSL's diagnostic (the code and the kind, candidate and modes
+        // of the unbounded extent). The analyze record names no domain, so no
+        // outcome is stated.
         AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::RequiresBound,
+            diagnostic,
             ..
         })
         | AnalysisSettlement::Disposed(Disposed {
             kind: DispositionKind::Unsupported,
             diagnostic:
-                Some(DispositionDiagnostic {
+                diagnostic
+                @ Some(DispositionDiagnostic {
                     payload: Payload::Unbounded { .. },
                     ..
                 }),
             ..
         }) => FslReport::RequiresBound {
-            outcome: RequiresBound {
-                domains: None,
-                capacities: Vec::new(),
-                clock_references: Vec::new(),
-            },
+            outcome: None,
+            diagnostic,
             construct: None,
         },
         AnalysisSettlement::Disposed(Disposed {
@@ -333,6 +347,20 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
                 FslReport::Failed(settled_failure(terminal.into_value(), code))
             }
         }
+    }
+}
+
+/// The caller's negotiation of the one replay item: the disposition and the
+/// diagnostic it stated, which FSL settles the item with.
+struct Stated(NegotiatedItem);
+
+impl Negotiate for Stated {
+    fn negotiate(
+        &self,
+        _item: &ClaimItem,
+        _candidates: &CandidateOutcome,
+    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+        (self.0.disposition.clone(), self.0.diagnostic.clone())
     }
 }
 
@@ -383,20 +411,58 @@ impl<S> FslEngine<'_, S> {
         }
         let FiniteReplayRequest {
             package,
-            request: mut analyze_request,
+            request: analyze_request,
             limits,
+            claim_name,
+            source_observation,
         } = request;
-        analyze_request.certification = certification;
-        let outcome = match analyze(package, &analyze_request, &self.engines, &limits, cancel) {
-            Ok(staged) => staged.into_value(),
-            Err(failure) => {
-                return FslReport::Failed(match failure.into_refused() {
-                    Ok(refusal) => FailureCause::AnalyzeRefused(refusal.to_string()),
-                    Err(stopped) => FailureCause::AnalyzeStopped(stopped),
-                });
+        let AnalyzeRequest {
+            binding,
+            mut items,
+            provision,
+            invocation,
+            ..
+        } = analyze_request;
+        let Some(stated) = items.pop() else {
+            return FslReport::Refusal(INAPPLICABLE_KIND);
+        };
+        let mut registry = Registry::new();
+        for descriptor in self.engines.registrations() {
+            if let Err(refusal) = registry.register(descriptor.clone()) {
+                return FslReport::Failed(FailureCause::AnalyzeRefused(refusal.to_string()));
+            }
+        }
+        let candidates = registry.candidates_for_evidence(
+            stated.item.kind,
+            &ItemEvidence::Absent,
+            stated.item.backend.as_ref(),
+        );
+        let subject = SubjectSelection::default_over(binding.snapshots);
+        let run = AnalyzeRun {
+            package,
+            binding,
+            provision,
+            items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
+                item: stated.item.clone(),
+                claim_name,
+                candidates,
+                subject,
+                unrouted: false,
+            }))],
+            engines: &self.engines,
+            limits,
+            certification,
+            invocation,
+            source_observation,
+            selections: &[],
+        };
+        let settled = match settle_run(run, &Stated(stated), cancel) {
+            Ok(settled) => settled,
+            Err(error) => {
+                return FslReport::Failed(FailureCause::AnalyzeRefused(error.to_string()));
             }
         };
-        let Some(record) = outcome.records.into_iter().next() else {
+        let Some(record) = settled.records.into_iter().next() else {
             return FslReport::Failed(FailureCause::NoRecord);
         };
         match record.value() {
@@ -481,20 +547,14 @@ mod tests {
     #[trace("TC-164", "FR-150-AC-20")]
     #[test]
     fn a_disposition_with_no_diagnostic_fails_with_the_disposition_as_its_cause() {
-        assert_eq!(
-            matches!(
-                disposed_failure(DispositionKind::RequiresBound, None),
-                FailureCause::DisposedWithoutDiagnostic(DispositionKind::RequiresBound)
-            ),
-            true
-        );
-        assert_eq!(
-            matches!(
-                disposed_failure(DispositionKind::RequiresBound, Some(CODE)),
-                FailureCause::Diagnostic(code) if code == CODE
-            ),
-            true
-        );
+        assert!(matches!(
+            disposed_failure(DispositionKind::RequiresBound, None),
+            FailureCause::DisposedWithoutDiagnostic(DispositionKind::RequiresBound)
+        ));
+        assert!(matches!(
+            disposed_failure(DispositionKind::RequiresBound, Some(CODE)),
+            FailureCause::Diagnostic(code) if code == CODE
+        ));
     }
 
     #[trace("TC-164", "FR-150-AC-20")]

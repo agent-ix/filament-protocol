@@ -61,8 +61,13 @@ fn clone_report(report: &FslReport<&'static str>) -> FslReport<&'static str> {
             cause: cause.clone(),
             construct: construct.clone(),
         },
-        FslReport::RequiresBound { outcome, construct } => FslReport::RequiresBound {
+        FslReport::RequiresBound {
+            outcome,
+            diagnostic,
+            construct,
+        } => FslReport::RequiresBound {
             outcome: outcome.clone(),
+            diagnostic: diagnostic.clone(),
             construct: construct.clone(),
         },
         other => panic!(
@@ -334,7 +339,8 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
         answers: BTreeMap::from([(
             claim.0,
             FslReport::RequiresBound {
-                outcome: outcome.clone(),
+                outcome: Some(outcome.clone()),
+                diagnostic: None,
                 construct: Some(construct.clone()),
             },
         )]),
@@ -354,7 +360,7 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
     else {
         panic!("{settled:?}");
     };
-    assert_eq!(carried.outcome, outcome);
+    assert_eq!(carried.outcome, Some(outcome));
     assert_eq!(carried.construct, Some(construct));
     let carried_domains: Vec<_> = carried
         .domains()
@@ -379,7 +385,8 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
         answers: BTreeMap::from([(
             claim.0,
             FslReport::RequiresBound {
-                outcome,
+                outcome: Some(outcome),
+                diagnostic: None,
                 construct: Some(dynamic.construct(&dynamic.named("control", "Bounded"))),
             },
         )]),
@@ -407,6 +414,7 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
     // FSL's outcome, the construct and the premises, and nothing chosen here.
     let filament_protocol::disposition::RequiresBoundDisposition {
         outcome: _,
+        diagnostic: _,
         construct: _,
         premises,
     } = carried;
@@ -447,7 +455,8 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
             answers.insert(
                 "safety",
                 FslReport::RequiresBound {
-                    outcome: outcome.clone(),
+                    outcome: Some(outcome.clone()),
+                    diagnostic: None,
                     construct: Some(construct.clone()),
                 },
             );
