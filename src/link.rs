@@ -106,8 +106,8 @@ pub(crate) fn node<'a>(
     package
         .graph()
         .nodes()
-        .iter()
-        .find(|node| &node.node_id == id)
+        .find(|node| node.node_id.as_ref() == id)
+        .map(|node| node.resolved_node())
 }
 
 pub(crate) fn argument<'a>(
@@ -327,12 +327,8 @@ impl LinkedProtocol {
 /// Whether the profile `identity` selects a clock: the reader's rule for which
 /// clauses own a `temporal_bindings` row.
 fn is_clock_configured(identity: &str) -> bool {
-    TemporalProfile::from_identity(identity).is_some_and(|profile| {
-        !matches!(
-            profile,
-            TemporalProfile::InfiniteTrace | TemporalProfile::Timed
-        )
-    })
+    identity != TemporalProfile::InfiniteTrace.identity()
+        && identity != TemporalProfile::Timed.identity()
 }
 
 /// Link the protocol clause `protocol` of `package`.

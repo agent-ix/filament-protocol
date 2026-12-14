@@ -332,7 +332,7 @@ impl<S> FslEngine<'_, S> {
     fn replay<A>(
         &self,
         binding: &Binding<A>,
-        request: &FiniteReplayRequest<'_>,
+        request: FiniteReplayRequest<'_>,
         cancel: &Cancel,
         certification: CertificationPolicy,
     ) -> FslReport<EngineResult> {
@@ -345,15 +345,13 @@ impl<S> FslEngine<'_, S> {
         if !self.is_the_bound_claim(binding, negotiated.item.claim.node()) {
             return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
         }
-        let mut analyze_request = request.request.clone();
+        let FiniteReplayRequest {
+            package,
+            request: mut analyze_request,
+            limits,
+        } = request;
         analyze_request.certification = certification;
-        let outcome = match analyze(
-            request.package,
-            &analyze_request,
-            &self.engines,
-            &request.limits,
-            cancel,
-        ) {
+        let outcome = match analyze(package, &analyze_request, &self.engines, &limits, cancel) {
             Ok(staged) => staged.into_value(),
             Err(failure) => {
                 return FslReport::Failed(match failure.into_refused() {
@@ -404,7 +402,7 @@ where
         // The request the caller supplies must be the claim's own kind.
         let item = match ((self.supply)(binding), binding.request.kind) {
             (EngineRequest::FiniteReplay(request), ProtocolClaimKind::FiniteReplay) => {
-                return self.replay(binding, &request, cancel, certification);
+                return self.replay(binding, *request, cancel, certification);
             }
             (EngineRequest::Projection(request), ProtocolClaimKind::LocalProjection) => {
                 projection_item(index, self.package, *request)

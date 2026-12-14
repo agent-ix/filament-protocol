@@ -15,9 +15,9 @@
 use std::fmt;
 
 use filament_contract_model::{
-    read_checked_package, CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
-    NativeJoinBudget,
+    CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
+    CheckedPackageRefusal, CheckedPackageV2, NativeJoinBudget, read_checked_package,
 };
 use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};
@@ -72,6 +72,8 @@ pub enum Refusal {
     /// The reader could not read its operation catalog. This is not a judgment
     /// about the offered package; the owner's path and message are unchanged.
     CatalogUnavailable(CatalogReadError),
+    /// The host refused an allocation required by the reader.
+    HostAllocationFailed(CheckedPackageHostAllocationFailed),
     /// `read_checked_package` refused the package.
     Reader(Box<CheckedPackageRefusal>),
     /// `read_checked_package` reached a read limit before a conclusion. This
@@ -91,6 +93,9 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CatalogUnavailable(error) => write!(f, "{error}"),
+            Self::HostAllocationFailed(error) => {
+                write!(f, "the package reader could not allocate: {error:?}")
+            }
             Self::Reader(refusal) => write!(f, "the reader refused the package: {refusal:?}"),
             Self::Incomplete(incomplete) => {
                 write!(f, "the reader reached a limit: {incomplete:?}")
@@ -130,13 +135,16 @@ pub fn admit(
     let package = match read_checked_package(files.checked_package, limits, evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(refusal) => {
-            return Err(Refusal::Reader(Box::new(refusal)))
+            return Err(Refusal::Reader(Box::new(refusal)));
         }
         CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            return Err(Refusal::Incomplete(incomplete))
+            return Err(Refusal::Incomplete(incomplete));
         }
         CheckedPackageDispatchResult::CatalogUnavailable(error) => {
-            return Err(Refusal::CatalogUnavailable(error))
+            return Err(Refusal::CatalogUnavailable(error));
+        }
+        CheckedPackageDispatchResult::HostAllocationFailed(error) => {
+            return Err(Refusal::HostAllocationFailed(error));
         }
     };
     CheckedHandoffSelection::read(files.selection)

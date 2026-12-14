@@ -286,7 +286,7 @@ pub trait BackendResult {
 }
 
 /// The settlement of one requested claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ProtocolOutcome<R, B> {
     /// The selected backend answered, or the claim settled `unsupported`.
     Settled(ClaimSettlement<R, B>),
@@ -351,7 +351,7 @@ pub enum ClaimRequest<G, A, T> {
 // One disposition per requested claim, held briefly; boxing would only hide the
 // settlement the caller matches on.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClaimDisposition<G, A, T, P> {
     /// The global conformance result, unchanged.
     GlobalConformance(G),
@@ -583,7 +583,7 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
     (capability, requested): (Capability, Option<&BackendId>),
     claim_of: impl FnOnce(&B) -> K,
     mark_selected: impl FnOnce(&mut B, BackendId),
-    refuse: impl FnOnce(&R, &B) -> Option<Rejected>,
+    refuse: impl FnOnce(&R, &B, &mut OutputAdmission) -> Option<Rejected>,
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
     cancel: &fsl_replay::Cancel,
@@ -605,26 +605,30 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
         certification,
         cancel,
     ) {
-        ClaimSettlement::Result { result, premises } => match refuse(&result, &premises) {
-            Some(Rejected::Refused(refusal)) => ProtocolOutcome::Refused(refusal),
-            Some(Rejected::NoRunRecord) => ProtocolOutcome::Settled(ClaimSettlement::Disposition(
-                Disposition::Unsupported(UnsupportedDisposition {
-                    cause: UnsupportedCause::requested_capability(),
-                    construct: None,
-                    premises,
-                    warnings: vec![Warning::NoRunRecord {
-                        kind: capability,
-                        backend: selected,
-                    }],
-                }),
-            )),
-            Some(Rejected::Failed(cause)) => {
-                ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Failed(
-                    crate::disposition::FailedDisposition { cause, premises },
-                )))
+        ClaimSettlement::Result { result, premises } => {
+            match refuse(&result, &premises, output_admission) {
+                Some(Rejected::Refused(refusal)) => ProtocolOutcome::Refused(refusal),
+                Some(Rejected::NoRunRecord) => {
+                    ProtocolOutcome::Settled(ClaimSettlement::Disposition(
+                        Disposition::Unsupported(UnsupportedDisposition {
+                            cause: UnsupportedCause::requested_capability(),
+                            construct: None,
+                            premises,
+                            warnings: vec![Warning::NoRunRecord {
+                                kind: capability,
+                                backend: selected,
+                            }],
+                        }),
+                    ))
+                }
+                Some(Rejected::Failed(cause)) => {
+                    ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Failed(
+                        crate::disposition::FailedDisposition { cause, premises },
+                    )))
+                }
+                None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
             }
-            None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
-        },
+        }
         ClaimSettlement::Disposition(disposition) => {
             ProtocolOutcome::Settled(ClaimSettlement::Disposition(disposition))
         }
@@ -656,13 +660,8 @@ where
         (request.kind.capability(), request.backend.as_ref()),
         Clone::clone,
         |binding, selected| binding.selected = Some(selected),
-        |result, binding| {
-            carry_refusal(
-                request.kind,
-                result,
-                &binding.request.sources,
-                output_admission,
-            )
+        |result, binding, admission| {
+            carry_refusal(request.kind, result, &binding.request.sources, admission)
         },
         output_admission,
         certification,

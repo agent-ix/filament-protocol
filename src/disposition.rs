@@ -204,7 +204,11 @@ pub struct RequiresBoundDisposition<P> {
 impl<P> RequiresBoundDisposition<P> {
     /// Each unbounded domain with the key and kind FSL names.
     pub fn domains(&self) -> impl Iterator<Item = (&DomainKey, DomainKind)> {
-        self.outcome.domains.iter()
+        self.outcome
+            .domains
+            .as_ref()
+            .into_iter()
+            .flat_map(|domains| domains.iter())
     }
 }
 
@@ -306,7 +310,7 @@ pub struct FailedDisposition<P> {
 }
 
 /// What FSL reported for one claim.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum FslReport<R> {
     /// FSL's result, carried unchanged by the caller's own result type.
     Result(R),
@@ -382,7 +386,7 @@ pub trait FslBoundary<C, R> {
 }
 
 /// One claim's settlement, independent of every other claim's.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum ClaimSettlement<R, P> {
     /// FSL answered; the result is carried with the request's premises.
     Result {

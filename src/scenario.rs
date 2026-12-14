@@ -13,16 +13,17 @@
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
+use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
-    BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
-    ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
+    BudgetFigure, CausingEntry, ClaimOutcome, INTAKE_CONTRACT, Integration, PinnedEntry,
+    ResolutionState, ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner,
 };
 
 use crate::bounds::inventory::{Budget, BudgetDimension, Usage};
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::composition::CompositionOutcome;
 use crate::dispatch::{
-    decided_truth, BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome,
+    BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome, decided_truth,
 };
 use crate::disposition::{ClaimSettlement, Disposition};
 use crate::outcome::OperationOutcome;
@@ -243,13 +244,12 @@ fn protocol_claim<R: BackendResult, B>(
 
 /// The FR-290 label of the claim a request asks for.
 fn kind_of<G, A, T>(request: &ClaimRequest<G, A, T>) -> &'static str {
-    match request {
+    capability_wire(match request {
         ClaimRequest::GlobalConformance(_) => Capability::GlobalConformance,
         ClaimRequest::Protocol(request) => request.kind.capability(),
         ClaimRequest::Composition(_) => Capability::Composition,
         ClaimRequest::Refinement(_) => Capability::Refinement,
-    }
-    .to_wire()
+    })
 }
 
 fn claim<G, A, T, P>(claim: Claim, disposition: &ClaimDisposition<G, A, T, P>) -> ClaimOutcome
