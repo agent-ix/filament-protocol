@@ -17,9 +17,10 @@ use filament_protocol::disposition::{
     AssessmentUnsupported, ClaimSettlement, Construct, Disposition, FslBoundary, FslReport,
     UnsupportedCause, UnsupportedDisposition, settle_claims,
 };
+use filament_semantic_value::bound::DomainKey;
 use fsl_eval::simulation::RequiresBound;
 use fsl_eval::simulation::protocol::Unsupported;
-use fsl_foundation::bound::{DomainKey, DomainKind};
+use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::Cancel;
 use fsl_replay::CertificationPolicy;
@@ -49,7 +50,24 @@ impl FslBoundary<Claim, &'static str> for Standin {
         _cancel: &Cancel,
     ) -> FslReport<&'static str> {
         self.calls.push(claim.clone());
-        self.answers.get(claim.0).cloned().expect("an answer")
+        clone_report(self.answers.get(claim.0).expect("an answer"))
+    }
+}
+
+fn clone_report(report: &FslReport<&'static str>) -> FslReport<&'static str> {
+    match report {
+        FslReport::Result(result) => FslReport::Result(*result),
+        FslReport::Unsupported { cause, construct } => FslReport::Unsupported {
+            cause: cause.clone(),
+            construct: construct.clone(),
+        },
+        FslReport::RequiresBound { outcome, construct } => FslReport::RequiresBound {
+            outcome: outcome.clone(),
+            construct: construct.clone(),
+        },
+        other => panic!(
+            "the stand-in only stores result, unsupported, or requires-bound reports: {other:?}"
+        ),
     }
 }
 
@@ -156,8 +174,20 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
     let (without, _) = settle(&["first", "third"], false);
     assert_eq!(with.len(), 3);
     assert_eq!(calls, [Claim("first"), Claim("second"), Claim("third")]);
-    assert_eq!(with[0], without[0]);
-    assert_eq!(with[2], without[1]);
+    assert!(matches!(
+        (&with[0], &without[0]),
+        (
+            ClaimSettlement::Result { result: left, premises: left_premises },
+            ClaimSettlement::Result { result: right, premises: right_premises },
+        ) if left == right && left_premises == right_premises
+    ));
+    assert!(matches!(
+        (&with[2], &without[1]),
+        (
+            ClaimSettlement::Result { result: left, premises: left_premises },
+            ClaimSettlement::Result { result: right, premises: right_premises },
+        ) if left == right && left_premises == right_premises
+    ));
     assert!(matches!(
         with[1],
         ClaimSettlement::Disposition(Disposition::Unsupported(_))
@@ -285,8 +315,9 @@ fn requires_bound(dynamic: &Dynamic) -> (RequiresBound, [(DomainKey, DomainKind)
     };
     (
         RequiresBound {
-            domains: domains_of,
+            domains: Some(domains_of),
             capacities: Vec::new(),
+            clock_references: Vec::new(),
         },
         domains,
     )
@@ -444,7 +475,10 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
         settled
             .iter()
             .filter(|settlement| matches!(settlement, ClaimSettlement::Result { .. }))
-            .cloned()
+            .filter_map(|settlement| match settlement {
+                ClaimSettlement::Result { result, premises } => Some((*result, *premises)),
+                ClaimSettlement::Disposition(_) => None,
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(results(&with), results(&without));
