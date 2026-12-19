@@ -40,7 +40,7 @@ of the retired `graph.rs` outcome.
   semantic refusals, cancellation or deadline stops, and the family's
   unsupported result as FSL FR-520's outcome map states. A stop is never a
   verdict or a Boolean.
-- The engine shall never read an undefined, refused, incomplete or unavailable
+- The engine shall never read an undefined, refused, stopped or unavailable
   result as a Boolean (FR-024-AC-6).
 - The engine shall perform no network, storage, telemetry or business-operation
   I/O (FR-025).

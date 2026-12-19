@@ -150,7 +150,7 @@ excluded one.
   duplicate detection only. It carries no causal meaning, expresses no
   precedence between dimensions, and is not the order in which dimensions are
   checked. No requirement authors an order over dimensions; each is enforced
-  independently at its own charge point.
+  independently at its own site.
 - **Causal order** — none between dimensions. Exhaustion on one dimension
   establishes no order relative to another, and the dimension reported by a
   resource-incomplete outcome is the one whose increment was refused, not the
@@ -180,7 +180,7 @@ excluded one.
 ## Dependencies
 
 - [NFR-002](../non-functional/NFR-002-enforce-resource-bounds.md) enumerates the
-  request dimensions, fixes inclusive maxima, the pre-work charge point, the
+  request dimensions, fixes inclusive maxima, the
   monotonic deadline rule, and the typed resource-incomplete outcome.
 - [FR-009](./FR-009-lock-external-producer-revisions.md) "Bounds" adds
   resolution's entry-count, bytes-digested and deadline dimensions.

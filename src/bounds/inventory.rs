@@ -10,7 +10,7 @@
 //!
 //! A [`crate::bounds::inventory::SourceSite`] is declared beside production
 //! work. An independent [`crate::bounds::inventory::InventoryEntry`] assigns
-//! that site an authored-limit authority, pre-work charge point, finite
+//! that site an authored-limit authority, finite
 //! termination argument, resource-incomplete code, and a discriminating
 //! TC-009 boundary case. [`crate::bounds::inventory::Inventory::reconcile`] compares both
 //! populations in both directions and rejects every duplicate, missing, orphan,
@@ -326,29 +326,6 @@ pub enum LimitAuthority {
     ProducerOwner,
 }
 
-/// The exact point at which the requested increment must be charged.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub enum ChargePoint {
-    /// Before allocating caller-sized memory.
-    BeforeAllocate,
-    /// Before decoding caller bytes.
-    BeforeDecode,
-    /// Before inserting a caller-controlled item.
-    BeforeInsert,
-    /// Before retaining caller-controlled data.
-    BeforeRetain,
-    /// Before enqueueing caller-controlled work.
-    BeforeQueue,
-    /// Before starting the next iteration.
-    BeforeIterate,
-    /// Before traversing the next graph unit.
-    BeforeTraverse,
-    /// Before starting a declared indivisible unit.
-    BeforeUnit,
-    /// Monotonic observations both before and after an indivisible unit.
-    AroundUnit,
-}
-
 /// Why work at a source site is finite.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Termination {
@@ -410,7 +387,7 @@ impl ResourceIncompleteIdentity {
         self.dimension
     }
 
-    /// Exact production charge point.
+    /// Exact production site.
     #[must_use]
     pub const fn site(self) -> SiteId {
         self.site
@@ -495,7 +472,6 @@ impl SourceSite {
 pub struct InventoryEntry {
     source: SourceSite,
     authority: LimitAuthority,
-    charge_point: ChargePoint,
     termination: Termination,
     incomplete_code: IncompleteCode,
     boundary_case: BoundaryCase,
@@ -507,7 +483,6 @@ impl InventoryEntry {
     pub const fn new(
         source: SourceSite,
         authority: LimitAuthority,
-        charge_point: ChargePoint,
         termination: Termination,
         incomplete_code: IncompleteCode,
         boundary_case: BoundaryCase,
@@ -515,7 +490,6 @@ impl InventoryEntry {
         Self {
             source,
             authority,
-            charge_point,
             termination,
             incomplete_code,
             boundary_case,
@@ -532,12 +506,6 @@ impl InventoryEntry {
     #[must_use]
     pub const fn authority(self) -> LimitAuthority {
         self.authority
-    }
-
-    /// Pre-work charge point.
-    #[must_use]
-    pub const fn charge_point(self) -> ChargePoint {
-        self.charge_point
     }
 
     /// Finite termination argument.
@@ -1720,13 +1688,11 @@ pub const PRODUCTION_SOURCES: &[SourceSite] = &[
 const fn entry(
     source: SourceSite,
     authority: LimitAuthority,
-    charge_point: ChargePoint,
     termination: Termination,
 ) -> InventoryEntry {
     InventoryEntry::new(
         source,
         authority,
-        charge_point,
         termination,
         IncompleteCode::BudgetExceeded,
         PRODUCTION_BOUNDARY,
@@ -1738,115 +1704,96 @@ pub const PRODUCTION_ENTRIES: &[InventoryEntry] = &[
     entry(
         DELIVERY_INDEX_INPUT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
     ),
     entry(
         DELIVERY_INDEX_ALLOCATION,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeAllocate,
         Termination::SingleUnit,
     ),
     entry(
         RESOLUTION_ENTRY,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeIterate,
         Termination::CollectionLength,
     ),
     entry(
         RESOLUTION_BYTES,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeIterate,
         Termination::InputLength,
     ),
     entry(
         RESOLUTION_DEADLINE,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::AroundUnit,
         Termination::CollectionLength,
     ),
     entry(
         IDENTITY_ALLOCATION,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeAllocate,
         Termination::SingleUnit,
     ),
     entry(
         IDENTITY_INPUT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
     ),
     entry(
         REQUEST_DEADLINE,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::AroundUnit,
         Termination::SingleUnit,
     ),
     entry(
         REPRO_INPUT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
     ),
     entry(
         REPRO_ALLOCATION,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeAllocate,
         Termination::SingleUnit,
     ),
     entry(
         COMPENSATION_OBSERVATION,
         LimitAuthority::ProducerOwner,
-        ChargePoint::BeforeIterate,
         Termination::CollectionLength,
     ),
     entry(
         COMPENSATION_ACTIVATION_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::SingleUnit,
     ),
     entry(
         COMPENSATION_REGISTRATION_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::SingleUnit,
     ),
     entry(
         COMPENSATION_ORDERING_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::SingleUnit,
     ),
     entry(
         COMPENSATION_ATTEMPT_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::CollectionLength,
     ),
     entry(
         COMPENSATION_EFFECT_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::CollectionLength,
     ),
     entry(
         COMPENSATION_RETRY_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::CollectionLength,
     ),
     entry(
         COMPENSATION_RECOVERY_RESULT,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::CollectionLength,
     ),
     entry(
         COMPENSATION_ALLOCATION,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeAllocate,
         Termination::SingleUnit,
     ),
 ];
