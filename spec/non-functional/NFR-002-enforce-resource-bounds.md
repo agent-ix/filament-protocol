@@ -78,7 +78,7 @@ threshold.
 Retain a complete source-bound inventory of every reviewed Rust request/result
 field and production path that can allocate, retain, queue, iterate, or traverse
 caller-controlled data. Each unique entry identifies its owning interface,
-limit authority, pre-work charge point, finite termination argument, typed
+limit authority, finite termination argument, typed
 resource-incomplete code, and assigned TC-009 boundary case. Reconcile source
 sites and inventory entries in both directions. Boundary tests exercise each
 authored maximum and caller-supplied dimension immediately below, at, and above

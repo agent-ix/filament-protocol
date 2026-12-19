@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use filament_protocol::bounds::inventory::{
     production_entries, production_inventory, production_sources, AccountingFault, BoundaryCase,
-    Budget, BudgetDimension, BudgetError, ChargeError, ChargePoint, IncompleteCode, Inventory,
+    Budget, BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory,
     InventoryEntry, InventoryError, LimitAuthority, OperationOutcome, ResourceAccountant,
     SourceSite, Termination,
 };
@@ -37,7 +37,6 @@ fn caller_entry() -> InventoryEntry {
     InventoryEntry::new(
         caller_source(),
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
@@ -260,7 +259,6 @@ fn tc_009_inventory_reconciliation_kills_delete_duplicate_orphan_and_unbound_mut
     let unbound = InventoryEntry::new(
         source,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         BoundaryCase::UNASSIGNED,
@@ -278,7 +276,6 @@ fn tc_009_inventory_reconciliation_kills_delete_duplicate_orphan_and_unbound_mut
             SiteKind::Retention,
         ),
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
@@ -436,7 +433,6 @@ fn tc_009_authored_and_caller_ceilings_are_enforced_together() {
     let second_entry = InventoryEntry::new(
         second_source,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
@@ -674,7 +670,6 @@ fn tc_009_production_deadline_requires_its_exact_reconciled_site() {
     let wrong_entry = InventoryEntry::new(
         wrong_source,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::AroundUnit,
         Termination::SingleUnit,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
