@@ -15,12 +15,13 @@ use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
-use filament_exact::{Incomplete, Meter, NodeKey, Outcome, Refusal, Undefined, Value};
+use filament_exact::{NodeKey, Outcome, Refusal, Stop, Undefined, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::value::{
-    BinderCharges, CheckedPackageEvaluation, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply,
+    CheckedPackageEvaluation, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply,
 };
 use fsl_package::BarePackage;
+use fsl_eval::context::EvalContext;
 
 /// What a slot evaluation produced.
 #[derive(Debug)]
@@ -42,8 +43,8 @@ pub enum SlotOutcome {
     Undefined(Undefined),
     /// The kernel refused the slot.
     Refused(Refusal),
-    /// The kernel stopped on a resource bound.
-    Incomplete(Incomplete),
+    /// The kernel stopped or the route was cancelled.
+    Stopped(Stop),
     /// The slot's family reported a result of its own, such as an
     /// unsupported construct.
     Family(FamilyResult),
@@ -61,49 +62,39 @@ pub fn outcome_of(outcome: FamilyOutcome<Value>) -> SlotOutcome {
             SlotOutcome::Undefined(undefined)
         }
         FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => SlotOutcome::Refused(refusal),
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            SlotOutcome::Incomplete(incomplete)
-        }
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => SlotOutcome::Stopped(stop),
         FamilyOutcome::FamilyEvaluated(result) => SlotOutcome::Family(result),
     }
 }
 
-/// A slot's mapped outcome with FSL's per-binder charge log (FSL FR-520-AC-11),
-/// carried unchanged.
+/// A slot's mapped outcome.
 #[derive(Debug)]
 pub struct SlotEvaluation {
     /// The outcome of FR-520's map.
     pub outcome: SlotOutcome,
-    /// The charges of each binder read, the unattributed entry and the
-    /// accounting version.
-    pub charges: BinderCharges,
 }
 
 /// Evaluate `slot` of `package` over `supply` and map the result.
 ///
 /// # Errors
 ///
-/// FSL's [`CallFailure`], unchanged: an admission failure is the owner's
-/// record and charges nothing.
+/// FSL's [`CallFailure`], unchanged.
 pub fn evaluate(
     package: &BarePackage<'_>,
     slot: &ProtocolSlot,
     supply: &ProtocolSupply<'_>,
-    meter: &mut Meter,
+    context: &mut EvalContext<'_>,
 ) -> Result<SlotEvaluation, CallFailure> {
-    Ok(match package.evaluate_protocol_slot(slot, supply, meter)? {
-        ProtocolSlotEvaluation::Evaluated(evaluation, charges) => SlotEvaluation {
+    Ok(match package.evaluate_protocol_slot(slot, supply, context)? {
+        ProtocolSlotEvaluation::Evaluated(evaluation) => SlotEvaluation {
             outcome: outcome_of(evaluation.outcome),
-            charges,
         },
         ProtocolSlotEvaluation::Unavailable {
             binder,
             cause,
-            charges,
             ..
         } => SlotEvaluation {
             outcome: SlotOutcome::Unavailable { binder, cause },
-            charges,
         },
     })
 }
