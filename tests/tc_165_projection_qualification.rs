@@ -52,7 +52,6 @@ fn truths(
 fn admissions() -> [OutputAdmission; 3] {
     std::array::from_fn(|_| {
         OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         })
     })
@@ -124,7 +123,6 @@ fn a_projection_claim_leaves_a_global_conformance_result_untouched() {
             ClaimRequest::GlobalConformance("conformant"),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         }),
         CertificationPolicy::AdmitAny,

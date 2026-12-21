@@ -62,9 +62,6 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 20,
 };
 
 fn ident(suffix: &str) -> String {
@@ -752,7 +749,6 @@ pub fn refuted_record() -> (
 
     let fixture = Realizability::worked(super::projection::PICK, "");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let result = realize(

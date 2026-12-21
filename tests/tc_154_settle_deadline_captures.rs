@@ -19,7 +19,7 @@ mod observation_owner;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_exact::{FieldValue, Integer, Meter, NodeKey, Value, ValueType};
+use filament_exact::{FieldValue, Integer, NodeKey, Value, ValueType};
 use filament_observation::authority::{observation, TemporalBoundary};
 use filament_observation::{
     Anchor, ClockRange, QualifiedSubject, Relationship, RelationshipIdentity, SubjectIdentity,
@@ -48,7 +48,7 @@ use ix_trace_rs::trace;
 
 use awaiting::Awaiting;
 use handoff::{join_budget, written};
-use limits::UNLIMITED;
+use limits::context;
 use observation_owner::{
     admitted_producer, after_observation, qualified_subject, scope_views, ScopeViews,
 };
@@ -1471,7 +1471,7 @@ fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
         )],
         observation: None,
     };
-    evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED))
+    evaluate(&bare, &slot, &supply, &mut context())
         .expect("the guard evaluates")
         .outcome
 }

@@ -15,7 +15,7 @@ use filament_contract_model::CheckedPackageReadLimits;
 use filament_eval::CallFailure;
 use filament_exact::{
     from_admitted, CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer,
-    LimitKind, Meter, NodeKey, Quantity, Rational, Value, ValueType,
+    NodeKey, Quantity, Rational, Value, ValueType,
 };
 use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
 use filament_protocol::compensation::algebra::{
@@ -30,7 +30,7 @@ use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, Suppl
 use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
 use support::handoff::{join_budget, written};
-use support::limits::UNLIMITED;
+use support::limits::context;
 
 fn handoff() -> AdmittedHandoff {
     let handoff = written("event_position", Corpus::None);
@@ -187,7 +187,7 @@ fn guard(admitted: &AdmittedHandoff, name: &str, ready: bool) -> SlotEvaluation 
         "trigger.guard",
         vec![(&format!("trigger{name}"), Some(value))],
     );
-    evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("guard evaluates")
+    evaluate(&bare, &slot, &supply, &mut context()).expect("guard evaluates")
 }
 
 fn retry(
@@ -218,7 +218,7 @@ fn retry(
         .map(|(n, v)| (n.as_str(), v.clone()))
         .collect();
     let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("retry evaluates")
+    evaluate(&bare, &slot, &supply, &mut context()).expect("retry evaluates")
 }
 
 /// A `Total` of `amount` for the retry relation of the compensation `name`.
@@ -237,8 +237,8 @@ fn holds(evaluation: &SlotEvaluation) -> bool {
 
 /// FR-045-AC-1: the outcome-map rows over R's `Full` and `Partial`
 /// compensations that evaluate today: true and false `trigger.guard` and
-/// `retry.relation`, an unavailable binder, a wrongly typed value and a meter
-/// one below measured usage. R's `recovery.predicate` rows are in
+/// `retry.relation`, an unavailable binder, and a wrongly typed value. R's
+/// `recovery.predicate` rows are in
 /// `the_recovery_predicate_rows_have_their_successor_outcomes`.
 #[test]
 #[trace("FR-045-AC-1", "TC-151")]
@@ -269,7 +269,7 @@ fn every_outcome_row_has_its_successor_outcome() {
         let notice = notice(&bare, &node, "Full", false);
         let _ = notice;
         let (slot, supply) = call(&bare, &node, "trigger.guard", vec![("triggerFull", None)]);
-        evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("call")
+        evaluate(&bare, &slot, &supply, &mut context()).expect("call")
     };
     let SlotOutcome::Unavailable { binder, cause } = &unavailable.outcome else {
         panic!("expected Unavailable, got {:?}", unavailable.outcome);
@@ -290,7 +290,7 @@ fn every_outcome_row_has_its_successor_outcome() {
         )
     );
 
-    // A value of the wrong type is refused at admission with nothing charged.
+    // A value of the wrong type is refused at admission.
     let (slot, mut supply) = call(
         &bare,
         &node,
@@ -300,35 +300,9 @@ fn every_outcome_row_has_its_successor_outcome() {
     for (_, supplied) in &mut supply.binders {
         supplied.value = SuppliedValue::Value(Value::Boolean(true));
     }
-    let mut meter = Meter::new(UNLIMITED);
-    let failure = evaluate(&bare, &slot, &supply, &mut meter).expect_err("wrong type");
+    let mut execution = context();
+    let failure = evaluate(&bare, &slot, &supply, &mut execution).expect_err("wrong type");
     assert!(matches!(failure, CallFailure::Admission(_)), "{failure:?}");
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0, "nothing charged");
-
-    // A meter one below measured usage stops the call as Incomplete; the
-    // exact usage completes.
-    let (slot, supply) = call(
-        &bare,
-        &node,
-        "trigger.guard",
-        vec![("triggerFull", Some(notice(&bare, &node, "Full", false)))],
-    );
-    let mut measured = Meter::new(UNLIMITED);
-    evaluate(&bare, &slot, &supply, &mut measured).expect("measured");
-    let used = measured.consumed(LimitKind::WorkUnits);
-    assert!(used > 0);
-    let mut below = UNLIMITED;
-    below.work_units = used - 1;
-    let stopped = evaluate(&bare, &slot, &supply, &mut Meter::new(below)).expect("call");
-    assert!(
-        matches!(stopped.outcome, SlotOutcome::Incomplete(_)),
-        "{:?}",
-        stopped.outcome
-    );
-    let mut exact = UNLIMITED;
-    exact.work_units = used;
-    let at_budget = evaluate(&bare, &slot, &supply, &mut Meter::new(exact)).expect("call");
-    assert!(holds(&at_budget), "the exact budget completes");
 }
 
 /// FR-045-AC-3 (the part that runs today): an unavailable binder of the retry
@@ -352,7 +326,7 @@ fn an_unavailable_binder_is_never_a_true_result() {
         .map(|(name, value)| (name, (name != missing).then_some(value)))
         .collect();
         let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        let result = evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("call");
+        let result = evaluate(&bare, &slot, &supply, &mut context()).expect("call");
         assert!(
             matches!(result.outcome, SlotOutcome::Unavailable { .. }),
             "{missing}: {:?}",
@@ -475,7 +449,6 @@ fn no_source_names_the_retired_state_module() {
             "StateView",
             "EvaluationReport",
             "state::evaluate_v2",
-            "ACCOUNTING_VERSION",
         ] {
             let named = text
                 .lines()
@@ -483,59 +456,6 @@ fn no_source_names_the_retired_state_module() {
                 .any(|line| line.contains(retired));
             assert!(!named, "{path} names {retired}");
         }
-    }
-}
-
-/// FR-045-AC-8: the charge log has an entry for each binder read, none for a
-/// binder the expression did not read, and the entries with the unattributed
-/// one equal the call's total; the log carries its accounting version.
-#[test]
-#[trace("FR-045-AC-8", "TC-151")]
-fn the_charge_log_attributes_each_binder_read() {
-    let admitted = handoff();
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, "Full");
-    let values = vec![
-        ("targetFull", Some(total(&bare, &node, "Full", 5))),
-        ("activatedFull", Some(Value::Boolean(false))),
-        ("earlierFull", Some(attempt(&bare, &node, "Full", 0))),
-        ("laterFull", Some(attempt(&bare, &node, "Full", 1))),
-    ];
-    let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    let mut meter = Meter::new(UNLIMITED);
-    let result = evaluate(&bare, &slot, &supply, &mut meter).expect("call");
-    let charges = &result.charges;
-    assert_eq!(
-        charges.accounting_version(),
-        fsl_eval::value::BINDER_ACCOUNTING_VERSION
-    );
-    let selected = bare
-        .select_protocol_slot(&ProtocolSlotDescriptor::new(
-            node.clone(),
-            "retry.relation",
-            None,
-        ))
-        .expect("selects");
-    let work = |name: &str| {
-        let source = selected
-            .sources()
-            .iter()
-            .find(|source| source.name() == name)
-            .expect("binder");
-        charges
-            .binder(source.binder())
-            .map(|amounts| amounts.amount(LimitKind::WorkUnits))
-    };
-    for read in ["targetFull", "activatedFull", "earlierFull", "laterFull"] {
-        assert!(work(read).is_some(), "{read} has an entry");
-    }
-    assert!(work("earlierFull").is_some_and(|units| units > 0));
-    for kind in LimitKind::ALL {
-        assert_eq!(
-            charges.total().amount(kind),
-            meter.consumed(kind),
-            "entries and the unattributed entry equal the call's total for {kind:?}"
-        );
     }
 }
 
@@ -553,15 +473,13 @@ impl filament_semantic_value::catalog::CatalogCoded for Unsupported {
 }
 
 /// FR-045-AC-1 and AC-3: each owner outcome maps to its own row and none to
-/// a Boolean. A non-Boolean completion, an undefined, a refusal, an
-/// incomplete and a family result are each carried with the owner's value;
-/// no admitted input of R reaches them through a slot (R's slots complete
-/// with a Boolean or stop on the meter), so the mapping is called directly.
+/// a Boolean. A non-Boolean completion, an undefined, a refusal, a bounded
+/// stop and a family result are each carried with the owner's value.
 #[test]
 #[trace("FR-045-AC-1", "FR-045-AC-3", "TC-151")]
 fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{Incomplete, InexactTarget, IntegerInterval, Outcome, Refusal, Undefined};
+    use filament_exact::{InexactTarget, IntegerInterval, Outcome, Refusal, Stop, Undefined};
     use filament_protocol::slot::outcome_of;
 
     let evaluated = |outcome| FamilyOutcome::Evaluated(outcome);
@@ -594,16 +512,11 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
         panic!("a refusal is Refused");
     };
     assert_eq!(held, refusal);
-    let stopped = Incomplete {
-        limit_kind: LimitKind::WorkUnits,
-        limit: 4,
-        consumed: 4,
-        next_charge: 1_i64.into(),
-        charge_point: filament_exact::ChargePoint::CollectionElement,
+    let stopped = Stop::Cancelled {
+        cause: filament_exact::CancelCause::Requested,
     };
-    let SlotOutcome::Incomplete(held) = outcome_of(evaluated(Outcome::Incomplete(stopped.clone())))
-    else {
-        panic!("an incomplete is Incomplete");
+    let SlotOutcome::Stopped(held) = outcome_of(evaluated(Outcome::Stopped(stopped.clone()))) else {
+        panic!("a bounded stop is Stopped");
     };
     assert_eq!(held, stopped);
     let SlotOutcome::Family(FamilyResult::Refused(family)) = outcome_of(
@@ -758,7 +671,7 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
             ),
         ];
         let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("evaluates")
+        evaluate(&bare, &slot, &supply, &mut context()).expect("evaluates")
     };
 
     let forward = Definition {
@@ -986,86 +899,6 @@ fn expand_use_tree(tree: &str) -> Vec<String> {
         .collect()
 }
 
-/// FR-045-AC-7: with the per-binder charge log of AC-8 in place, each
-/// assessment reports attribution as supported: the log is FSL's, carried
-/// whole on a completed and on an unavailable result, the unavailable binder
-/// has its own entry, and a binder the slot does not read has none (no zero
-/// entry is substituted for it).
-#[test]
-#[trace("FR-045-AC-7", "TC-151")]
-fn attribution_is_supported_and_no_zero_entry_stands_in_for_a_missing_binder() {
-    let admitted = handoff();
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, "Full");
-    let selected = |member: &str| {
-        bare.select_protocol_slot(&ProtocolSlotDescriptor::new(node.clone(), member, None))
-            .expect("selects")
-    };
-    let retry_slot = selected("retry.relation");
-    let guard_slot = selected("trigger.guard");
-    let binder = |slot: &fsl_package::BareSlot, name: &str| {
-        slot.sources()
-            .iter()
-            .find(|source| source.name() == name)
-            .expect("binder")
-            .binder()
-            .clone()
-    };
-
-    // One unavailable binder among four.
-    let values = vec![
-        ("targetFull", None),
-        ("activatedFull", Some(Value::Boolean(false))),
-        ("earlierFull", Some(attempt(&bare, &node, "Full", 0))),
-        ("laterFull", Some(attempt(&bare, &node, "Full", 1))),
-    ];
-    let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    let mut meter = Meter::new(UNLIMITED);
-    let result = evaluate(&bare, &slot, &supply, &mut meter).expect("call");
-    assert!(matches!(result.outcome, SlotOutcome::Unavailable { .. }));
-    let unavailable = binder(&retry_slot, "targetFull");
-    assert!(
-        result.charges.binder(&unavailable).is_some(),
-        "the unavailable binder has its own entry (its work is not charged: it is never read)"
-    );
-    assert_eq!(
-        result.charges.accounting_version(),
-        fsl_eval::value::BINDER_ACCOUNTING_VERSION
-    );
-    for kind in LimitKind::ALL {
-        assert_eq!(
-            result.charges.total().amount(kind),
-            meter.consumed(kind),
-            "{kind:?}"
-        );
-    }
-    // A binder of another slot is not read here and has no entry.
-    let foreign = binder(&guard_slot, "triggerFull");
-    assert!(result.charges.binder(&foreign).is_none());
-
-    // The same log is carried whole on a completed result.
-    let values = vec![
-        ("targetFull", Some(total(&bare, &node, "Full", 5))),
-        ("activatedFull", Some(Value::Boolean(false))),
-        ("earlierFull", Some(attempt(&bare, &node, "Full", 0))),
-        ("laterFull", Some(attempt(&bare, &node, "Full", 1))),
-    ];
-    let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    let mut meter = Meter::new(UNLIMITED);
-    let done = evaluate(&bare, &slot, &supply, &mut meter).expect("call");
-    assert!(holds(&done));
-    for name in ["targetFull", "activatedFull", "earlierFull", "laterFull"] {
-        assert!(
-            done.charges.binder(&binder(&retry_slot, name)).is_some(),
-            "{name} has an entry on a completed result"
-        );
-    }
-    for kind in LimitKind::ALL {
-        assert_eq!(done.charges.total().amount(kind), meter.consumed(kind));
-    }
-    assert!(done.charges.binder(&foreign).is_none());
-}
-
 /// The import scan expands brace groups, so a grouped import cannot hide an
 /// I/O path from the FR-045-AC-5 scan.
 #[test]
@@ -1161,7 +994,7 @@ fn recovers(
         .map(|(n, v)| (n.as_str(), v.clone()))
         .collect();
     let (slot, supply) = call(&bare, &node, "recovery.predicate", values);
-    evaluate(&bare, &slot, &supply, &mut Meter::new(UNLIMITED)).expect("recovery evaluates")
+    evaluate(&bare, &slot, &supply, &mut context()).expect("recovery evaluates")
 }
 
 /// FR-045-AC-1, the recovery-predicate rows: `Full` holds for receipts that sum

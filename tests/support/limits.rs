@@ -1,19 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A meter budget no test reaches.
+//! Finite value bounds and a fresh execution context for slot tests.
 
-use filament_exact::ScalarLimits;
+use std::sync::OnceLock;
 
-/// Every counter at its maximum.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use filament_eval::StorageLimits;
+use filament_exact::{Bounds, Cancel, ValueLimits};
+use fsl_eval::context::{EvalContext, StorageSettings};
+
+static BOUNDS: OnceLock<Bounds> = OnceLock::new();
+
+/// Shared finite semantic value limits for fixture evaluations.
+pub fn bounds() -> &'static Bounds {
+    BOUNDS.get_or_init(|| {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 1 << 20,
+                decimal_digits: 1 << 20,
+                scale_expansion: 1 << 20,
+                text_input_bytes: 1 << 20,
+                text_scalars: 1 << 20,
+                normalized_scalars: 1 << 20,
+                unit_edges: 1 << 20,
+                value_occurrences: 1 << 20,
+            },
+            Cancel::new(),
+        )
+    })
+}
+
+/// Create one evaluator context for a fixture route.
+pub fn context() -> EvalContext<'static> {
+    EvalContext::route_root(
+        bounds(),
+        StorageLimits::default(),
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}

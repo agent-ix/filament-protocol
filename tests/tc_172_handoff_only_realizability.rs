@@ -26,7 +26,6 @@ fn a_handoff_only_subject_proves_a_protocol_every_role_can_tell_apart() {
     let result = settle(
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -48,7 +47,6 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     let result = settle(
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -84,7 +82,6 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     assert!(carried.operands.is_none());
     assert!(separating_witness.operands.is_none());
     let mut path_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 1_000_000,
     });
     assert_eq!(

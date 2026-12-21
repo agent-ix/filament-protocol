@@ -42,7 +42,6 @@ fn assert_same_witness(actual: &SeparatingWitnessRecord, expected: &SeparatingWi
     assert!(actual.operands.is_none());
     assert!(expected.operands.is_none());
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 1_000_000,
     });
     assert_eq!(
@@ -96,7 +95,6 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     let result = settle(
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -109,7 +107,6 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
         .witness()
         .expect("a decisive result carries a witness");
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 1_000_000,
     });
     assert!(record
@@ -130,7 +127,6 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     let outcome = dispatched(
         decisive(SettlementBasis::DecisiveCounterexample, Some(held.clone())),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -152,7 +148,6 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
     let result = settle(
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -175,7 +170,6 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
         let outcome = dispatched(
             stray,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
                 output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
@@ -193,7 +187,6 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
     let outcome = dispatched(
         decisive(SettlementBasis::DecisiveCounterexample, None),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -230,7 +223,6 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
         let outcome = dispatched(
             decisive(SettlementBasis::DecisiveCounterexample, Some(witness)),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
                 output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
@@ -253,7 +245,6 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
         dispatched(
             bare,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
                 output_bytes: 1_000_000,
             }),
             CertificationPolicy::AdmitAny,
@@ -279,7 +270,6 @@ fn a_backend_that_writes_no_record_settles_unsupported_with_a_warning() {
     assert!(settle(
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000
         }),
         CertificationPolicy::AdmitAny,
@@ -300,7 +290,6 @@ fn a_witness_bearing_result_is_produced_under_the_draft_two_contract() {
     let result = settle(
         &fixture,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,

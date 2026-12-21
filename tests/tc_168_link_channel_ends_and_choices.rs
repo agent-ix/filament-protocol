@@ -107,7 +107,6 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         dynamic.linked().declarations(),
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 0,
         }),
         CertificationPolicy::AdmitAny,

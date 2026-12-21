@@ -139,7 +139,6 @@ fn result(outcome: ProtocolOutcome<ConformanceResult, Binding<()>>) -> Conforman
 fn a_deadlock_free_protocol_is_proved_by_the_checker_and_carried_satisfied() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let result = result(settle(
@@ -266,7 +265,6 @@ fn assert_same_record(
 fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let dispatched = result(settle(
@@ -276,7 +274,6 @@ fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
         &Cancel::new(),
     ));
     let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     assert_same_record(
@@ -290,7 +287,6 @@ fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
 fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() {
     let fixture = deadlocked();
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let result = result(settle(
@@ -301,7 +297,6 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
     ));
     // What FSL settles from a refused replay, carried unchanged.
     let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let settled = direct(&fixture, &mut direct_admission, &Cancel::new());
@@ -326,7 +321,6 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut empty = Boundary::new();
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
         output_bytes: 0,
     });
     let outcome = dispatch(
@@ -362,7 +356,6 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // them (the in-memory rewrite of the other fixtures is not applied).
     let fixture = Realizability::unbounded();
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let outcome = settle(
@@ -389,7 +382,6 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // the model's unbounded root and nothing else.
     let bounded = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     assert_eq!(

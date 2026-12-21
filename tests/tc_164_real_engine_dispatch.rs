@@ -30,7 +30,6 @@ fn a_sound_projection_is_decided_by_the_real_engine_and_carried_satisfied() {
         "Warehouse",
         "bounded-static",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -60,7 +59,6 @@ fn a_refuted_projection_carries_the_engines_witness_unchanged() {
         "Warehouse",
         "bounded-static",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
@@ -91,7 +89,6 @@ fn a_request_the_engine_refuses_is_not_a_result_and_settles_no_truth() {
         "Warehouse",
         "unbounded",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         }),
         CertificationPolicy::AdmitAny,

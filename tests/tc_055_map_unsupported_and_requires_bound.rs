@@ -106,7 +106,6 @@ fn each_adr_listed_cause_is_carried_by_its_fsl_name_with_the_constructs_node() {
             &mut standin,
             &[premises(&claim)],
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -164,7 +163,6 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
                 &mut standin,
                 &requests,
                 &mut OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 0,
                     output_bytes: 0,
                 }),
                 CertificationPolicy::AdmitAny,
@@ -277,7 +275,6 @@ fn an_unrecognised_cause_is_retained_unchanged_and_mapped_to_no_known_cause() {
         &mut standin,
         &[premises(&claim)],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 0,
         }),
         CertificationPolicy::AdmitAny,
@@ -348,7 +345,6 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
         &mut standin,
         &[premises(&claim)],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 0,
         }),
         CertificationPolicy::AdmitAny,
@@ -394,7 +390,6 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
         &mut standin,
         &[premises(&claim)],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 0,
         }),
         CertificationPolicy::AdmitAny,
@@ -467,7 +462,6 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
             },
             &claims,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,

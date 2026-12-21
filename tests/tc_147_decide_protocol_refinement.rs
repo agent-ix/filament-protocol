@@ -139,7 +139,6 @@ fn settle(
     requests: Vec<Claims>,
 ) -> Vec<Settled> {
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let cancel = Cancel::new();
@@ -875,7 +874,6 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
         .record(&action.channel, position)
         .expect("FSL's record of the deciding step");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     assert!(witness

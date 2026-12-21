@@ -31,7 +31,6 @@ type Decided = CompositionOutcome<Entry>;
 fn settle(dynamic: &Dynamic, requests: Vec<Claims>) -> Vec<Settled> {
     let mut admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100_000,
             output_bytes: 100_000,
         },
     );

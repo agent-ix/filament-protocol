@@ -46,7 +46,6 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
     let declarations = dynamic.linked().declarations();
     let global = || ClaimRequest::GlobalConformance("conformant");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let cancel = Cancel::new();
@@ -64,7 +63,6 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
         &cancel,
     );
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let alone = dispatch_claims::<_, _, CheckedNodeId, _>(
@@ -104,7 +102,6 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -123,7 +120,6 @@ fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
         output_bytes: 100_000,
     });
     let cancel = Cancel::new();
@@ -180,7 +176,6 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             declarations,
             &request(&dynamic, kind, &["Head"]),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -201,7 +196,6 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             declarations,
             &named,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -239,7 +233,6 @@ fn a_backend_serving_only_refinement_is_sent_neither_claim() {
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -266,7 +259,6 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             declarations,
             &r,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -289,7 +281,6 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             declarations,
             &r,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
                 output_bytes: 0,
             }),
             CertificationPolicy::AdmitAny,
@@ -349,7 +340,6 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
         dynamic.linked().declarations(),
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
             output_bytes: 0,
         }),
         CertificationPolicy::AdmitAny,
