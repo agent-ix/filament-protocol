@@ -479,7 +479,7 @@ impl filament_semantic_value::catalog::CatalogCoded for Unsupported {
 #[trace("FR-045-AC-1", "FR-045-AC-3", "TC-151")]
 fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{InexactTarget, IntegerInterval, Outcome, Refusal, Stop, Undefined};
+    use filament_exact::{InexactTarget, IntegerInterval, Outcome, Refusal, Undefined};
     use filament_protocol::slot::outcome_of;
 
     let evaluated = |outcome| FamilyOutcome::Evaluated(outcome);
@@ -512,19 +512,43 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
         panic!("a refusal is Refused");
     };
     assert_eq!(held, refusal);
-    let stopped = Stop::Cancelled {
-        cause: filament_exact::CancelCause::Requested,
-    };
-    let SlotOutcome::Stopped(held) = outcome_of(evaluated(Outcome::Stopped(stopped.clone()))) else {
-        panic!("a bounded stop is Stopped");
-    };
-    assert_eq!(held, stopped);
     let SlotOutcome::Family(FamilyResult::Refused(family)) = outcome_of(
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(Unsupported))),
     ) else {
         panic!("a family result is Family");
     };
     assert_eq!(format!("{family:?}"), "Unsupported");
+}
+
+/// FR-045: a pre-requested cancellation reaches the public slot outcome with
+/// the original cause intact.
+#[test]
+#[trace("FR-045-AC-1", "TC-151")]
+fn evaluation_propagates_requested_cancellation_as_stop() {
+    use filament_exact::{Cancel, CancelCause};
+    use support::limits::{bounds_with_cancel, context_for};
+
+    let admitted = handoff();
+    let bare = bare(&admitted);
+    let node = compensation_key(&admitted, "Full");
+    let (slot, supply) = call(
+        &bare,
+        &node,
+        "trigger.guard",
+        vec![("triggerFull", Some(notice(&bare, &node, "Full", false)))],
+    );
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let bounds = bounds_with_cancel(cancel);
+    let mut execution = context_for(&bounds);
+
+    let stopped = evaluate(&bare, &slot, &supply, &mut execution).expect("stop is an outcome");
+    assert!(matches!(
+        stopped.outcome,
+        SlotOutcome::Stopped(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
 }
 
 /// FR-045-AC-4: a node that authors no bound reads as no bound, a node that
