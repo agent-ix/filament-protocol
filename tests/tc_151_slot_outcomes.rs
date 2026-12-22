@@ -550,8 +550,8 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     assert_eq!(format!("{family:?}"), "Unsupported");
 }
 
-/// FR-045: a cancellation requested after slot setup reaches the public slot
-/// outcome with the original cause intact.
+/// FR-045: a cancellation requested after slot setup reaches the public call
+/// boundary with the original cause intact.
 #[test]
 #[trace("FR-045-AC-1", "TC-151")]
 fn evaluation_propagates_requested_cancellation_as_stop() {
@@ -570,13 +570,9 @@ fn evaluation_propagates_requested_cancellation_as_stop() {
     cancel.cancel(CancelCause::Requested);
     let mut execution = bare.owner.context();
 
-    let stopped = evaluate(&bare, &slot, &supply, &mut execution).expect("stop is an outcome");
-    assert!(matches!(
-        stopped.outcome,
-        SlotOutcome::Stopped(filament_exact::Stop::Cancelled {
-            cause: CancelCause::Requested
-        })
-    ));
+    let failure = evaluate(&bare, &slot, &supply, &mut execution)
+        .expect_err("cancellation before evaluation is a call failure");
+    assert_eq!(failure, CallFailure::Cancelled(CancelCause::Requested));
 }
 
 /// FR-045-AC-4: a node that authors no bound reads as no bound, a node that
