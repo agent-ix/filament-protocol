@@ -1465,8 +1465,6 @@ pub const BOUNDED_OWNER_SITES: &[&str] = &[
     "history::IncrementalHistory::new",
     "history::IncrementalHistory::advance",
     "history::assess",
-    "history::assess_joins",
-    "history::assess_loops",
     "ids::Identity::new",
     "link::link",
     "observation_link::Link::retained_bytes",

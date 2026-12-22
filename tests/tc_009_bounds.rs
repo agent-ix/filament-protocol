@@ -202,8 +202,6 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
             "history::IncrementalHistory::advance",
             "history::IncrementalHistory::new",
             "history::assess",
-            "history::assess_joins",
-            "history::assess_loops",
             "ids::Identity::new",
             "link::link",
             "observation_link::Link::retained_bytes",
@@ -264,7 +262,7 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
 
     let source = |module: &str| match module {
         "checked_package" => include_str!("../src/checked_package.rs"),
-        "compensation" => include_str!("../src/compensation/mod.rs"),
+        "compensation" => include_str!("../src/compensation/algebra.rs"),
         "conformance" => include_str!("../src/conformance.rs"),
         "declarations" => include_str!("../src/declarations.rs"),
         "deadline" => include_str!("../src/deadline.rs"),

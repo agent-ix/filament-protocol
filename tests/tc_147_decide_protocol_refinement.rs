@@ -342,7 +342,12 @@ fn a_channel_of_symbolic_capacity_in_the_fragment_is_unsupported() {
     let unbounded =
         Realizability::delivering("exactly-once-premise", "", symbolic, PICK, CANCELLED);
     let plain = wide();
-    let request = asked_over(&mut context, &unbounded, &plain, &["Order", "Pick", "Cancelled", "Sym"]);
+    let request = asked_over(
+        &mut context,
+        &unbounded,
+        &plain,
+        &["Order", "Pick", "Cancelled", "Sym"],
+    );
     let found = decided(&context, &unbounded, &plain, &request);
     assert!(found.undecidable.contains(&Undecidable::UnboundedQueue(
         unbounded.named("channel", "Sym")
@@ -419,7 +424,10 @@ fn a_refinement_past_its_bound_is_incomplete_and_never_refines() {
     assert!(!cut.complete);
     assert_eq!(cut.verdict(), Verdict::Refuted);
     request.max_states = 100_000;
-    assert_eq!(decided(&context, &wide, &wide, &request).verdict(), Verdict::Refines);
+    assert_eq!(
+        decided(&context, &wide, &wide, &request).verdict(),
+        Verdict::Refines
+    );
 }
 
 #[test]
@@ -735,7 +743,10 @@ fn behaviour_the_specification_shares_is_not_a_fault() {
     let (wide, narrow, spinning) = (wide(), narrow(), spinning());
     // Stopping in a final state is not a deadlock.
     let stops = asked(&mut context, &narrow, &wide);
-    assert_eq!(decided(&context, &narrow, &wide, &stops).verdict(), Verdict::Refines);
+    assert_eq!(
+        decided(&context, &narrow, &wide, &stops).verdict(),
+        Verdict::Refines
+    );
     // Both stop where neither continues.
     let twin = self::wide();
     assert_eq!(
