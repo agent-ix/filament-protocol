@@ -893,8 +893,8 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
     assert_eq!(witness.trace_position(), Some(position as u64));
     // The bytes are FSL's canonical record, read back strictly.
     let bytes = witness.to_bytes().expect("canonical bytes");
-    let round_trip = fsl_replay::RefinementWitness::from_bytes(&bytes, &bounds, &storage)
-        .expect("strict read");
+    let round_trip =
+        fsl_replay::RefinementWitness::from_bytes(&bytes, &bounds, &storage).expect("strict read");
     assert_eq!(round_trip.to_bytes().expect("round-trip bytes"), bytes);
     // The dispatcher carries it unchanged.
     let settled = settle(&wide, &narrow, vec![Claims::Refinement(request)]);

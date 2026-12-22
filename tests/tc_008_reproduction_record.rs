@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
 //! TC-008 (partial, chunk C-31): the reproduction record.
 //!
 //! This file covers one slice of TC-008: that the deterministic seed, toolchain
@@ -6,6 +7,10 @@
 //! typed fields, and that a missing one refuses rather than defaults. The
 //! equivalent-presentation permutation properties of NFR-001-AC-1 and the
 //! full one-axis mutation matrix of NFR-001-AC-2 are not covered here.
+
+mod support {
+    pub mod limits;
+}
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

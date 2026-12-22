@@ -183,7 +183,6 @@ pub fn serve(boundary: &mut Boundary, name: &str, kinds: &[Capability], answer: 
         kinds.iter().map(|kind| (*kind, Mode::Unbounded)),
         None,
         None,
-        None,
     )
     .expect("a descriptor FSL's registry accepts");
     boundary

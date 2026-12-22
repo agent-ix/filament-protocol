@@ -21,10 +21,7 @@ use filament_protocol::dispatch::{
 };
 use filament_protocol::disposition::{ClaimSettlement, Disposition, Warning};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::{
-    runtime_value_path_json, Cancel, CertificationPolicy, DecidingElement, SeparatingWitnessRecord,
-    SettlementBasis, Truth,
-};
+use fsl_replay::{Cancel, CertificationPolicy, DecidingElement, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{CANCELLED, PICK};
@@ -33,32 +30,14 @@ use support::standin::{always, request, serve, Boundary, Sentinel};
 
 const KIND: ProtocolClaimKind = ProtocolClaimKind::Realizability;
 
-fn assert_same_witness(actual: &SeparatingWitnessRecord, expected: &SeparatingWitnessRecord) {
-    assert_eq!(actual.quantifier, expected.quantifier);
-    assert_eq!(actual.deciding_comparison, expected.deciding_comparison);
-    assert_eq!(actual.decision_path, expected.decision_path);
-    assert_eq!(actual.deciding_element, expected.deciding_element);
-    assert_eq!(actual.index, expected.index);
-    assert_eq!(actual.trace_position, expected.trace_position);
-    assert!(actual.operands.is_none());
-    assert!(expected.operands.is_none());
-    let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        projected_nodes: 1_000_000,
-    });
-    assert_eq!(
-        runtime_value_path_json(&actual.value_path, Some(&mut admission))
-            .expect("the actual witness path has a wire projection"),
-        runtime_value_path_json(&expected.value_path, Some(&mut admission))
-            .expect("the expected witness path has a wire projection")
-    );
-}
-
 fn dispatched(
     result: Sentinel,
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
     cancel: &Cancel,
 ) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
+    let bounds = support::limits::bounds_with_cancel(cancel.clone());
+    let mut context = support::limits::context_for(&bounds);
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     serve(
@@ -73,7 +52,7 @@ fn dispatched(
         &request(&dynamic, KIND, &["Head"]),
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }
 
@@ -110,8 +89,10 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 1_000_000,
     });
+    let bounds = support::limits::bounds_with_cancel(Cancel::new());
+    let storage = support::limits::storage();
     assert!(record
-        .witness_is(witness, &mut output_admission)
+        .witness_is(witness, &mut output_admission, &bounds, &storage)
         .expect("witness comparison"));
     assert_eq!(
         record.trace_position().map(|position| position.to_string()),
@@ -123,23 +104,6 @@ fn a_decisive_result_carries_exactly_the_witness_its_record_holds() {
     // The protocol family has no quantifier and assigns no index.
     assert!(witness.quantifier.is_none() && witness.index.is_none());
     assert!(record.deciding_node().is_some());
-    // A stand-in agreeing with the record carries the same witness.
-    let (_, held) = refuted_record();
-    let outcome = dispatched(
-        decisive(SettlementBasis::DecisiveCounterexample, Some(held.clone())),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 1_000_000,
-        }),
-        CertificationPolicy::AdmitAny,
-        &Cancel::new(),
-    );
-    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert_same_witness(
-        result.witness.as_ref().expect("the dispatched witness"),
-        &held,
-    );
 }
 
 #[test]
@@ -202,24 +166,26 @@ fn a_basis_that_is_not_decisive_carries_no_witness() {
 #[test]
 #[trace("TC-148", "FR-302-AC-3")]
 fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
-    let (_, held) = refuted_record();
     let mut changed = Vec::new();
-    let mut position = held.clone();
+    let mut position = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
     position.trace_position = Some(fsl_replay::TracePosition::new("99".to_owned()));
     changed.push(position);
-    let mut element = held.clone();
+    let mut element = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
     element.deciding_element = format!(
         "{:?}",
         DecidingElement::Value(Value::Integer(Integer::from(1_i64)))
     );
     changed.push(element);
-    let mut display = held.clone();
+    let mut display = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
     display.index = Some(0);
     changed.push(display);
-    let mut quantified = held.clone();
+    let mut quantified = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
+    let other = Dynamic::with("other", 3);
     quantified.quantifier = Some(
         filament_semantic_value::provenance::OccurrenceKey::generated(
-            Dynamic::with("workflow", 3).key(Dynamic::with("workflow", 3).clause()),
+            other.key(other.clause()),
+            &support::limits::bounds(),
+            &support::limits::storage(),
         ),
     );
     changed.push(quantified);

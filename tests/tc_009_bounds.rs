@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use filament_exact::{Cancel, CancelCause};
 use filament_protocol::bounds::inventory::{
-    production_entries, production_inventory, production_sources, BoundaryCase,
-    Budget, BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory, InventoryEntry,
+    production_entries, production_inventory, production_sources, BoundaryCase, Budget,
+    BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory, InventoryEntry,
     InventoryError, LimitAuthority, ResourceAccountant, SourceSite, Termination,
 };
 use filament_protocol::bounds::{SiteId, SiteKind};
-use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]
@@ -496,11 +496,8 @@ fn tc_009_deadline_cancellation_stops_request_owned_retention() {
     let context = limits::context_for(&bounds);
     cancel.cancel(CancelCause::Deadline);
 
-    let stopped = filament_protocol::repro::ToolchainIdentity::new(
-        b"toolchain",
-        "toolchain",
-        &context,
-    );
+    let stopped =
+        filament_protocol::repro::ToolchainIdentity::new(b"toolchain", "toolchain", &context);
     assert!(stopped.is_err(), "the request deadline stops retention");
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }

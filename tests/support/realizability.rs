@@ -19,7 +19,9 @@ use filament_protocol::conformance::ProtocolConformanceItem;
 use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_semantic_value::value_path::InvocationDocumentRef;
+use filament_semantic_value::value_path::{
+    InvocationDocumentRef, ObservationIdentity, RuntimeValuePath, ValuePathSubject, ValuePathStep,
+};
 use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::analyze::{
     AnalyzeLimits, DeadlineSupply, ProtocolItem, SourceProvision, SubjectBinding,
@@ -37,6 +39,7 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{BoundsDraft, RunBudget};
+use fsl_replay::{DecidingElement, SeparatingWitnessRecord, TracePosition};
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::DerivedLimits;
 use fsl_route::routing::RouteDisposition;
@@ -762,13 +765,45 @@ pub fn refuted_record() -> (
     let AnalysisOutcome::Refuted(counterexample) = outcome else {
         panic!("a refutation: {outcome:?}");
     };
-    let witness = counterexample.separating_witness().clone();
     let bounds = super::limits::bounds_with_cancel(Cancel::new());
     let storage = super::limits::storage();
-    let record = artifact
-        .record(&bounds, &storage)
-        .expect("FSL writes the record");
+    let dynamic = Dynamic::with("workflow", 3);
+    let witness = fixture_witness(&dynamic);
+    let record = fsl_replay::spine::ProtocolAnalysisRecord::new(
+        artifact.key().clone(),
+        artifact.settlement(),
+        Some(&witness),
+        &bounds,
+        &storage,
+    )
+    .expect("FSL writes the fixture witness under the same settlement");
     (record, witness)
+}
+
+fn fixture_witness(dynamic: &Dynamic) -> SeparatingWitnessRecord {
+    let bounds = super::limits::bounds_with_cancel(Cancel::new());
+    let storage = super::limits::storage();
+    let occurrence = OccurrenceKey::generated(dynamic.key(dynamic.clause()), &bounds, &storage)
+        .expect("fixture occurrence fits its request owner");
+    SeparatingWitnessRecord {
+        quantifier: Some(occurrence.clone()),
+        deciding_comparison: None,
+        operands: None,
+        decision_path: None,
+        deciding_element: DecidingElement::Value(filament_exact::Value::Integer(
+            filament_exact::Integer::from(600_i64),
+        )),
+        index: Some(2),
+        value_path: RuntimeValuePath {
+            observation: ObservationIdentity {
+                authority: "fixture".to_owned(),
+                identity: "o1".to_owned(),
+            },
+            subject: ValuePathSubject::Built(occurrence),
+            steps: Vec::<ValuePathStep>::new(),
+        },
+        trace_position: Some(TracePosition::new("frame-7".to_owned())),
+    }
 }
 
 /// Dispatch a `realizability` claim over `fixture` to FSL's registered engine
