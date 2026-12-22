@@ -11,10 +11,10 @@ use filament_exact::{
     UniverseId,
 };
 use filament_protocol::dispatch::{
-    dispatch, Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind,
-    ProtocolOutcome, ProtocolRequest, ProviderBoundary,
+    Binding, ChannelPremise, Fragment, Internality, Premises, ProtocolClaimKind, ProtocolOutcome,
+    ProtocolRequest, ProviderBoundary, dispatch,
 };
-use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
+use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_protocol::link::LinkedProtocol;
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::ProjectionRequest;

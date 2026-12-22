@@ -17,18 +17,17 @@
 use core::{fmt, marker::PhantomData};
 use std::time::Duration;
 
+use crate::ByteDigest;
 use crate::bounds::inventory::{
     self, AccountingFault, Budget, BudgetDimension, BudgetError, ChargeError, ResourceAccountant,
-    SourceSite, Usage,
+    SourceSite,
 };
 use crate::bounds::{Clock, Phase, SiteId, SiteKind, UnitLabel};
 use crate::outcome::OperationOutcome;
 use crate::refusal::catalog::{self, CatalogSelection, RetainedBytes};
 use crate::refusal::{
-    AffectedIdentity, ProtocolCause, ProtocolRefusal, ProtocolStage, RefusalAxis, ResourceUsage,
-    Unavailability,
+    AffectedIdentity, ProtocolCause, ProtocolRefusal, ProtocolStage, RefusalAxis, Unavailability,
 };
-use crate::ByteDigest;
 
 #[cfg(test)]
 mod tests;
@@ -631,7 +630,6 @@ pub(crate) struct ResolvedRequest {
     request: ResolutionRequestIdentity,
     entries: Vec<ManifestEntry>,
     artifacts: Vec<ResolvedArtifactValue>,
-    usage: Usage,
 }
 
 impl ResolvedRequest {
@@ -643,11 +641,6 @@ impl ResolvedRequest {
     /// Required entries in deterministic lexicographic key order.
     pub(crate) fn entries(&self) -> &[ManifestEntry] {
         &self.entries
-    }
-
-    /// Resource use retained for this completed resolution.
-    pub(crate) fn usage(&self) -> Usage {
-        self.usage
     }
 
     /// Validate an adapter-compiled interface selection without cloning or
@@ -742,7 +735,7 @@ impl ResolvedRequest {
             OperationOutcome::Completed(()) => {}
             OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
             OperationOutcome::ResourceIncomplete(incomplete) => {
-                return OperationOutcome::ResourceIncomplete(incomplete)
+                return OperationOutcome::ResourceIncomplete(incomplete);
             }
         }
         OperationOutcome::Completed(ResolvedInterface {
@@ -886,7 +879,6 @@ fn refusal(
         ProtocolStage::ContractResolution,
         RefusalAxis::from_registered_code(registered),
         cause.into(),
-        ResourceUsage::protocol("filament.protocol/resolution-usage/1", &[]),
     )
     .expect("every resolver code belongs to the resolution domain")
     .identity(identity)
@@ -1367,7 +1359,7 @@ where
         OperationOutcome::Completed(ordered) => ordered,
         OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
         OperationOutcome::ResourceIncomplete(incomplete) => {
-            return OperationOutcome::ResourceIncomplete(incomplete)
+            return OperationOutcome::ResourceIncomplete(incomplete);
         }
     };
 
@@ -1382,7 +1374,7 @@ where
         OperationOutcome::Completed(required_bytes) => required_bytes,
         OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
         OperationOutcome::ResourceIncomplete(incomplete) => {
-            return OperationOutcome::ResourceIncomplete(incomplete)
+            return OperationOutcome::ResourceIncomplete(incomplete);
         }
     };
 
@@ -1430,7 +1422,7 @@ where
             OperationOutcome::Completed(resolved) => resolved,
             OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
             OperationOutcome::ResourceIncomplete(incomplete) => {
-                return OperationOutcome::ResourceIncomplete(incomplete)
+                return OperationOutcome::ResourceIncomplete(incomplete);
             }
         };
         if let Some(bytes) = bytes {
@@ -1453,7 +1445,7 @@ where
             OperationOutcome::Completed(value) => Some(value),
             OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
             OperationOutcome::ResourceIncomplete(incomplete) => {
-                return OperationOutcome::ResourceIncomplete(incomplete)
+                return OperationOutcome::ResourceIncomplete(incomplete);
             }
         }
     } else {
@@ -1465,7 +1457,6 @@ where
             request,
             entries,
             artifacts,
-            usage: resources.usage(),
         },
         verified,
     ))

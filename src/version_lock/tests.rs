@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::bounds::inventory::BudgetDimension;
 use crate::bounds::Clock;
+use crate::bounds::inventory::BudgetDimension;
 use crate::outcome::OperationOutcome;
 use crate::refusal::{AffectedIdentity, PartialOutput, ProtocolStage, RefusalCause};
 
@@ -156,19 +156,6 @@ fn tc_013_resolution_mints_only_exact_request_bound_capabilities() {
     assert_eq!(resolved.entries().len(), 2);
     assert_entry_exact(&resolved.entries()[0], &artifact);
     assert_entry_exact(&resolved.entries()[1], &interface);
-    assert_eq!(
-        resolved
-            .usage()
-            .consumed(BudgetDimension::ResolutionEntryCount),
-        2
-    );
-    assert_eq!(
-        resolved
-            .usage()
-            .consumed(BudgetDimension::ResolutionBytesDigested),
-        ARTIFACT_BYTES.len()
-    );
-
     let selected_artifact = ArtifactSelection::<ArtifactContract>::new(
         artifact.key().clone(),
         artifact.revision().expect("pinned revision").as_bytes(),
@@ -320,8 +307,10 @@ fn tc_013_manifest_order_changes_neither_first_cause_nor_partial_state() {
             ScriptedClock::new(&[0, 0, 1, 1]),
         )
     });
-    let [OperationOutcome::Refused(first_refusal), OperationOutcome::Refused(second_refusal)] =
-        &outcomes
+    let [
+        OperationOutcome::Refused(first_refusal),
+        OperationOutcome::Refused(second_refusal),
+    ] = &outcomes
     else {
         panic!("every manifest permutation must refuse");
     };

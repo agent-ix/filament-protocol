@@ -5,8 +5,7 @@
 //! The record is `quoin_evidence::scenario::ScenarioEvidence`, imported. This
 //! module declares no member, enumeration or wire string of its shape; it
 //! fills the owner's value from values this library already holds: the
-//! version-lock manifest (FR-012), the budget granted and consumed per
-//! dimension (FR-016), and the dispositions of the claims (FR-029) with their
+//! version-lock manifest (FR-012), and the dispositions of the claims (FR-029) with their
 //! execution, truth and settlement-basis axes. Nothing is stored or read back
 //! here: the value is handed to Quoin's `write_scenario_evidence`.
 
@@ -15,11 +14,10 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
 use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
-    BudgetFigure, CausingEntry, ClaimOutcome, INTAKE_CONTRACT, Integration, PinnedEntry,
-    ResolutionState, ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner,
+    CausingEntry, ClaimOutcome, INTAKE_CONTRACT, Integration, PinnedEntry, ResolutionState,
+    ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner,
 };
 
-use crate::bounds::inventory::{Budget, BudgetDimension, Usage};
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::composition::CompositionOutcome;
 use crate::dispatch::{
@@ -42,10 +40,6 @@ pub struct Scenario<'a> {
     pub manifest: &'a VersionLockManifest,
     /// Each consumed producer value and the entry it resolved through.
     pub value_owners: &'a [(&'a str, &'a EntryKey)],
-    /// The budget the request was granted (FR-016).
-    pub budget: &'a Budget,
-    /// The work the request consumed.
-    pub usage: Usage,
     /// The acceptance criterion the scenario is bound to.
     pub criterion: &'a str,
 }
@@ -63,8 +57,6 @@ pub enum Unexecuted {
     /// A consumed value names an entry that is absent from the reached
     /// manifest or not pinned.
     ValueOwnerUnresolved(String),
-    /// A budget figure does not fit the record's figure.
-    FigureUnrepresentable(&'static str),
     /// The dispositions are not one per requested claim (FR-029).
     DispositionsNotPerRequest {
         /// How many claims were requested.
@@ -88,10 +80,6 @@ impl core::fmt::Display for Unexecuted {
             Self::ValueOwnerUnresolved(value) => write!(
                 formatter,
                 "the value {value:?} resolves through no pinned entry of the reached manifest"
-            ),
-            Self::FigureUnrepresentable(dimension) => write!(
-                formatter,
-                "the {dimension} budget figure does not fit the record"
             ),
             Self::DispositionsNotPerRequest {
                 requested,
@@ -331,22 +319,6 @@ where
     })
 }
 
-fn budget(budget: &Budget, usage: Usage) -> Result<Vec<BudgetFigure>, Unexecuted> {
-    BudgetDimension::ALL
-        .iter()
-        .map(|&dimension| {
-            let figure = |n: usize| {
-                u64::try_from(n).map_err(|_| Unexecuted::FigureUnrepresentable(dimension.as_str()))
-            };
-            Ok(BudgetFigure {
-                dimension: dimension.as_str().to_owned(),
-                granted: budget.grant_for(dimension).map(figure).transpose()?,
-                consumed: figure(usage.consumed(dimension))?,
-            })
-        })
-        .collect()
-}
-
 /// Compose the record of `scenario` from the live `operation` outcome and the
 /// dispositions of the claims it returned, one per entry of `requests` in
 /// request order (FR-029, FR-206).
@@ -397,7 +369,7 @@ where
         resolution,
         value_owners,
         outcome: outcome(requests, operation)?,
-        budget: budget(scenario.budget, scenario.usage)?,
+        budget: Vec::new(),
         trace_binding: TraceBinding {
             criterion: scenario.criterion.to_owned(),
         },

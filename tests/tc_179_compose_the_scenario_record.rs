@@ -13,26 +13,23 @@ use std::{cell::Cell, convert::Infallible};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
-use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, ResourceAccountant,
-};
 use filament_protocol::conformance::{
-    engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
+    ConformanceResult, FslProtocolCheck, engine_descriptor as conformance_descriptor,
 };
 use filament_protocol::dispatch::{
-    dispatch, dispatch_claims, BackendResult, Binding, ClaimDisposition, ClaimRequest,
-    DispositionRefusal, Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+    BackendResult, Binding, ClaimDisposition, ClaimRequest, DispositionRefusal, Fragment,
+    ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch, dispatch_claims,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
+use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
 use filament_protocol::outcome::OperationOutcome;
-use filament_protocol::scenario::{compose, Scenario, Unexecuted};
+use filament_protocol::scenario::{Scenario, Unexecuted, compose};
 use filament_protocol::version_lock::{EntryKey, ManifestEntry, VersionLockManifest};
-use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
+use fsl_analyze::analyze::{EngineBounds, ProtocolItem, checked_model_subject};
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::BackendId;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{ProjectionBoundsDraft, RunBudget};
 use fsl_replay::{
     Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, OwnedCheckItem,
@@ -41,12 +38,12 @@ use fsl_replay::{
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
-    write_scenario_evidence, ClaimOutcome, Integration, ResolutionState, ScenarioEvidence,
-    INTAKE_CONTRACT,
+    ClaimOutcome, INTAKE_CONTRACT, Integration, ResolutionState, ScenarioEvidence,
+    write_scenario_evidence,
 };
 use quoin_evidence::{EvidenceSource, MemoryEvidence};
 use support::dynamic::Dynamic;
-use support::projection::{assessed_root, claim, claim_of, worked, CANCELLED, PICK};
+use support::projection::{CANCELLED, PICK, assessed_root, claim, claim_of, worked};
 use support::realizability::Realizability;
 
 type Request = ClaimRequest<Infallible, (), CheckedNodeId>;
@@ -136,11 +133,6 @@ fn record_of(
     requests: &[Request],
     dispositions: Vec<Disposition>,
 ) -> Result<ScenarioEvidence, Unexecuted> {
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::Node, 1000)
-        .expect("a positive grant");
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let manifest = manifest();
     let key = key();
     compose(
@@ -149,8 +141,6 @@ fn record_of(
             scenario: SCENARIO,
             manifest: &manifest,
             value_owners: &[(VALUE, &key)],
-            budget: &budget,
-            usage,
             criterion: CRITERION,
         },
         requests,
@@ -190,16 +180,7 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
     assert!(matches!(record.resolution, ResolutionState::Full { .. }));
     assert_eq!(record.value_owners[0].owner, "example-owner");
     assert_eq!(record.value_owners[0].revision, "rev-1");
-    // An absent grant stays absent; a grant stays a grant.
-    let figure = |name: &str| {
-        record
-            .budget
-            .iter()
-            .find(|figure| figure.dimension == name)
-            .expect("every dimension is retained")
-    };
-    assert_eq!(figure("node").granted, Some(1000));
-    assert_eq!(figure("edge").granted, None);
+    assert!(record.budget.is_empty());
 
     let mut store = MemoryEvidence::new();
     let document = serde_json::to_value(&record).expect("the owner's value serialises");
@@ -347,9 +328,7 @@ fn a_refused_claim_keeps_its_kind() {
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         std::slice::from_ref(&composition),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -456,9 +435,6 @@ fn compose_conformance<G: BackendResult>(
     requests: &[ClaimRequest<G, (), CheckedNodeId>],
     dispositions: Vec<ClaimDisposition<G, (), CheckedNodeId, ConformanceResult>>,
 ) -> ScenarioEvidence {
-    let budget = Budget::nothing_granted();
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let manifest = manifest();
     compose(
         &Scenario {
@@ -466,8 +442,6 @@ fn compose_conformance<G: BackendResult>(
             scenario: SCENARIO,
             manifest: &manifest,
             value_owners: &[],
-            budget: &budget,
-            usage,
             criterion: CRITERION,
         },
         requests,
@@ -565,9 +539,6 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
 #[trace("TC-179", "FR-206-AC-3")]
 fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
     let dynamic = worked(PICK, CANCELLED);
-    let budget = Budget::nothing_granted();
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let key = key();
     let compose_with = |manifest: &VersionLockManifest, owners: &[(&str, &EntryKey)]| {
         let (requests, dispositions) = dispatch_projections(
@@ -586,8 +557,6 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
                 scenario: SCENARIO,
                 manifest,
                 value_owners: owners,
-                budget: &budget,
-                usage,
                 criterion: CRITERION,
             },
             &requests,

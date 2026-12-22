@@ -157,7 +157,7 @@ impl FslBoundary<Asked, Sentinel> for Standin {
         bound: &Asked,
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
         _certification: fsl_replay::CertificationPolicy,
-        _cancel: &fsl_replay::Cancel,
+        _context: &mut fsl_eval::context::EvalContext<'_>,
     ) -> FslReport<Sentinel> {
         self.calls.0.borrow_mut().push(bound.clone());
         (self.answer)(bound)
