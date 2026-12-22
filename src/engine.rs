@@ -644,7 +644,7 @@ mod tests {
         let stop = bounds.poll().expect_err("the owner records the deadline");
         assert!(matches!(
             terminal_failure::<()>(
-                TerminalValue::Inconclusive(IncompleteCause::KernelStopped(stop.clone())),
+                TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop.clone())),
                 Some(CODE),
                 &context,
             ),

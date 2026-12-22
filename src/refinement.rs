@@ -1729,17 +1729,17 @@ pub fn decide(
                 &request.assumptions,
                 context,
                 |assumption| {
-                stronger_count = stronger_count
-                    .checked_add(1)
-                    .ok_or_else(refinement_capacity_stop)?;
-                stronger_bytes = stronger_bytes
-                    .checked_add(std::mem::size_of::<StrongerAssumption>())
-                    .and_then(|bytes| {
-                        checked_node_clone_bytes(assumption)
-                            .and_then(|node_bytes| bytes.checked_add(node_bytes))
-                    })
-                    .and_then(|bytes| bytes.checked_add(offered_bytes))
-                    .ok_or_else(refinement_capacity_stop)?;
+                    stronger_count = stronger_count
+                        .checked_add(1)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    stronger_bytes = stronger_bytes
+                        .checked_add(std::mem::size_of::<StrongerAssumption>())
+                        .and_then(|bytes| {
+                            checked_node_clone_bytes(assumption)
+                                .and_then(|node_bytes| bytes.checked_add(node_bytes))
+                        })
+                        .and_then(|bytes| bytes.checked_add(offered_bytes))
+                        .ok_or_else(refinement_capacity_stop)?;
                     Ok(())
                 },
             )?;
@@ -1766,16 +1766,16 @@ pub fn decide(
                 &request.assumptions,
                 context,
                 |assumption| {
-                let mut offered = Vec::new();
-                offered
-                    .try_reserve_exact(request.assumptions.len())
-                    .map_err(|_| refinement_allocation_stop(offered_bytes))?;
-                offered.extend(request.assumptions.iter().cloned());
-                stronger_assumptions.push(StrongerAssumption {
-                    party,
-                    assumption: assumption.clone(),
-                    offered,
-                });
+                    let mut offered = Vec::new();
+                    offered
+                        .try_reserve_exact(request.assumptions.len())
+                        .map_err(|_| refinement_allocation_stop(offered_bytes))?;
+                    offered.extend(request.assumptions.iter().cloned());
+                    stronger_assumptions.push(StrongerAssumption {
+                        party,
+                        assumption: assumption.clone(),
+                        offered,
+                    });
                     Ok(())
                 },
             )?;

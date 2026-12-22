@@ -186,7 +186,7 @@ fn realizability(
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let owner = Owner::new(cancel.clone());
     let mut context = owner.context();
-    fixture.with_package_request(&context, |package, request| {
+    fixture.with_package_request(&mut context, |package, request, context| {
         let mut request = Some(request);
         let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
         let engine = FslEngine::new(package, move |_: &Binding<()>| {
@@ -214,7 +214,7 @@ fn realizability(
             &asked,
             output_admission,
             certification,
-            &mut context,
+            context,
         )
     })
 }

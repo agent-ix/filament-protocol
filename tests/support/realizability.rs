@@ -602,8 +602,8 @@ impl Realizability {
     /// admitted package passed to the protocol engine.
     pub fn with_package_request<T>(
         &self,
-        context: &EvalContext<'_>,
-        run: impl FnOnce(&CheckedPackageV2, RealizabilityRequest<'_>) -> T,
+        context: &mut EvalContext<'_>,
+        run: impl FnOnce(&CheckedPackageV2, RealizabilityRequest<'_>, &mut EvalContext<'_>) -> T,
     ) -> T {
         let files = HandoffFiles {
             checked_package: &self.handoff.files["checked-package.json"],
@@ -641,7 +641,7 @@ impl Realizability {
         .expect("the admitted package model input builds");
         let mut request = self.request();
         request.subject.model.simulation.input = package_model.input();
-        run(package, request)
+        run(package, request, context)
     }
 }
 
@@ -869,7 +869,7 @@ fn settle_with_owner(
 
     use super::projection::{claim_of, Asked};
 
-    fixture.with_package_request(context, |package, request| {
+    fixture.with_package_request(context, |package, request, context| {
         let mut request = Some(request);
         let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
             ProviderBoundary::new();
