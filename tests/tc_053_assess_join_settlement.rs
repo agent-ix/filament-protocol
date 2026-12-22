@@ -52,9 +52,12 @@ fn outcomes<'a>(
 ) -> Result<Vec<JoinOutcome<'a>>, HistoryRefusal> {
     let owner = support::limits::Owner::new(filament_exact::Cancel::new());
     let context = owner.context();
-    assess_joins(dynamic.linked().declarations(), facts, |node| {
-        dynamic.construct(node)
-    }, &context)
+    assess_joins(
+        dynamic.linked().declarations(),
+        facts,
+        |node| dynamic.construct(node),
+        &context,
+    )
 }
 
 #[derive(Debug)]
@@ -342,9 +345,13 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         let mut facts = history(&dynamic, "JoinAll", "w1", vec![JoinEvent::Settled]);
         facts[0].workflow =
             WorkflowInstanceId::new(identity, "w", &context).expect("identity fits bounds");
-        assess_joins(dynamic.linked().declarations(), &facts, |node| {
-            dynamic.construct(node)
-        }, &context)
+        assess_joins(
+            dynamic.linked().declarations(),
+            &facts,
+            |node| dynamic.construct(node),
+            &context,
+        )
+        .map(|_| ())
     };
     assert_eq!(
         refused(b"\xff\xfe"),
