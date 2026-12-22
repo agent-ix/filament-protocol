@@ -399,13 +399,19 @@ fn the_extra_trace_case_carries_a_replayable_pair_of_runs() {
     let found = decided(&implementation, &specification, &request);
     assert!(has_fault(&found, |f| matches!(f, Fault::ExtraTrace { .. })));
     for counter in &found.counterexamples {
-        assert!(limits::replay_counterexample(counter, &request), "{counter:?}");
+        assert!(
+            limits::replay_counterexample(counter, &request),
+            "{counter:?}"
+        );
     }
     // The same counterexample does not replay against the narrow claim's
     // reverse: the specification is the wide protocol there and accepts it.
     let reversed = asked_over(&specification, &implementation, &CHANNELS);
     for counter in &found.counterexamples {
-        assert!(!limits::replay_counterexample(counter, &reversed), "{counter:?}");
+        assert!(
+            !limits::replay_counterexample(counter, &reversed),
+            "{counter:?}"
+        );
     }
 }
 

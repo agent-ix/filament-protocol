@@ -30,8 +30,8 @@ use fsl_analyze::protocol_analysis::{
     protocol_subject, RealizabilityRequest, SubjectBindings, SubjectPackage,
 };
 use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
-use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
 use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PackageModelInput, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
@@ -897,7 +897,7 @@ fn settle_with_owner(
             &asked,
             output_admission,
             certification,
-                context,
+            context,
         ) {
             ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
                 assert_eq!(

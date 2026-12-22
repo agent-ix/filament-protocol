@@ -790,9 +790,9 @@ impl Graph {
         let bytes = capacity
             .checked_mul((std::mem::size_of::<StateId>() + 32) * 2)
             .ok_or_else(refinement_capacity_stop)?;
-        let _scratch = context.builder().reserve(
-            u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?,
-        )?;
+        let _scratch = context
+            .builder()
+            .reserve(u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?)?;
         let mut seen = set.clone();
         let mut stack = Vec::new();
         stack
@@ -824,9 +824,9 @@ impl Graph {
         let bytes = capacity
             .checked_mul(std::mem::size_of::<StateId>() + 32)
             .ok_or_else(refinement_capacity_stop)?;
-        let _scratch = context.builder().reserve(
-            u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?,
-        )?;
+        let _scratch = context
+            .builder()
+            .reserve(u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?)?;
         let mut reached = BTreeSet::new();
         for state in set {
             context.bounds().poll()?;
@@ -908,7 +908,9 @@ fn request_copy_bytes(
     context: &EvalContext<'_>,
 ) -> Result<usize, Stop> {
     fn add(total: &mut usize, bytes: usize) -> Result<(), Stop> {
-        *total = total.checked_add(bytes).ok_or_else(refinement_capacity_stop)?;
+        *total = total
+            .checked_add(bytes)
+            .ok_or_else(refinement_capacity_stop)?;
         Ok(())
     }
     fn add_node(
@@ -935,7 +937,9 @@ fn request_copy_bytes(
                 | CheckedNodePathSegment::Index(_)
                 | CheckedNodePathSegment::Operand(_) => 0,
             };
-            bytes = bytes.checked_add(extra).ok_or_else(refinement_capacity_stop)?;
+            bytes = bytes
+                .checked_add(extra)
+                .ok_or_else(refinement_capacity_stop)?;
         }
         add(total, bytes)
     }
@@ -1398,7 +1402,11 @@ impl Counterexample {
     /// scan cannot continue under its bounds or storage budget.
     #[must_use]
     #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
-    pub fn replay(&self, request: &RefinementRequest, context: &EvalContext<'_>) -> Result<bool, Stop> {
+    pub fn replay(
+        &self,
+        request: &RefinementRequest,
+        context: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
         let implementation = Graph::bounded(&request.implementation.system, context)?;
         let specification = Graph::bounded(&request.specification.system, context)?;
         let mut retained = context.builder().reserve(0)?;
@@ -1420,7 +1428,8 @@ impl Counterexample {
             implementation.initial,
             &self.implementation,
             context,
-        )? else {
+        )?
+        else {
             return Ok(false);
         };
         let mut reached = specification.start(context)?;
@@ -1606,17 +1615,46 @@ fn undecidable(components: &[&Declarations], request: &RefinementRequest) -> Vec
 }
 
 /// The assumptions in `rested` that `offered` does not hold, each once.
-fn unoffered<'a, T: Ord>(
-    rested: &'a [T],
-    offered: &'a [T],
-) -> impl Iterator<Item = &'a T> + 'a {
-    rested.iter().filter(|assumption| !offered.contains(assumption))
+fn for_each_unoffered<T: Ord>(
+    rested: &[T],
+    offered: &[T],
+    context: &EvalContext<'_>,
+    mut visit: impl FnMut(&T) -> Result<(), Stop>,
+) -> Result<(), Stop> {
+    for assumption in rested {
+        context.bounds().poll()?;
+        let mut is_offered = false;
+        for offered_assumption in offered {
+            context.bounds().poll()?;
+            if offered_assumption == assumption {
+                is_offered = true;
+                break;
+            }
+        }
+        if !is_offered {
+            visit(assumption)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn unoffered<'a, T: Ord>(rested: &'a [T], offered: &'a [T]) -> impl Iterator<Item = &'a T> + 'a {
+    rested
+        .iter()
+        .filter(|assumption| !offered.contains(assumption))
 }
 
 /// Decide one `refinement` claim (FR-301): bind it, then run the procedure.
 /// A `refines` or `refuted` verdict needs a source identity to be attributed
 /// to (FR-030).
-#[implements("FR-301-AC-4", "FR-302-AC-1", "FR-204-AC-1", "NFR-002-AC-1", "NFR-002-AC-2")]
+#[implements(
+    "FR-301-AC-4",
+    "FR-302-AC-1",
+    "FR-204-AC-1",
+    "NFR-002-AC-1",
+    "NFR-002-AC-2"
+)]
 pub fn decide(
     components: &[&Declarations],
     request: &RefinementRequest,
@@ -1670,67 +1708,91 @@ pub fn decide(
             storage: None,
         }
     };
-    let request_copy_bytes = request_copy_bytes(request, context)?;
-    let stronger = [
-        (Party::Implementation, &request.implementation),
-        (Party::Specification, &request.specification),
-    ];
-    let mut stronger_count = 0usize;
-    let mut stronger_bytes = 0usize;
-    let mut offered_bytes = 0usize;
-    for node in &request.assumptions {
-        context.bounds().poll()?;
-        offered_bytes = offered_bytes
-            .checked_add(checked_node_clone_bytes(node).ok_or_else(refinement_capacity_stop)?)
+    let output = (|| -> Result<(Vec<StrongerAssumption>, StorageLease), Stop> {
+        let request_copy_bytes = request_copy_bytes(request, context)?;
+        let stronger = [
+            (Party::Implementation, &request.implementation),
+            (Party::Specification, &request.specification),
+        ];
+        let mut stronger_count = 0usize;
+        let mut stronger_bytes = 0usize;
+        let mut offered_bytes = 0usize;
+        for node in &request.assumptions {
+            context.bounds().poll()?;
+            offered_bytes = offered_bytes
+                .checked_add(checked_node_clone_bytes(node).ok_or_else(refinement_capacity_stop)?)
+                .ok_or_else(refinement_capacity_stop)?;
+        }
+        for (_, side) in stronger {
+            for_each_unoffered(
+                &side.system.assumptions,
+                &request.assumptions,
+                context,
+                |assumption| {
+                stronger_count = stronger_count
+                    .checked_add(1)
+                    .ok_or_else(refinement_capacity_stop)?;
+                stronger_bytes = stronger_bytes
+                    .checked_add(std::mem::size_of::<StrongerAssumption>())
+                    .and_then(|bytes| {
+                        checked_node_clone_bytes(assumption)
+                            .and_then(|node_bytes| bytes.checked_add(node_bytes))
+                    })
+                    .and_then(|bytes| bytes.checked_add(offered_bytes))
+                    .ok_or_else(refinement_capacity_stop)?;
+                    Ok(())
+                },
+            )?;
+        }
+        let output_bytes = request_copy_bytes
+            .checked_add(stronger_bytes)
             .ok_or_else(refinement_capacity_stop)?;
-    }
-    for (_, side) in stronger {
-        for assumption in unoffered(&side.system.assumptions, &request.assumptions) {
-            stronger_count = stronger_count
-                .checked_add(1)
-                .ok_or_else(refinement_capacity_stop)?;
-            stronger_bytes = stronger_bytes
-                .checked_add(std::mem::size_of::<StrongerAssumption>())
-                .and_then(|bytes| {
-                    checked_node_clone_bytes(assumption)
-                        .and_then(|node_bytes| bytes.checked_add(node_bytes))
-                })
-                .and_then(|bytes| bytes.checked_add(offered_bytes))
-                .ok_or_else(refinement_capacity_stop)?;
+        context.bounds().poll()?;
+        let request_storage = context
+            .builder()
+            .reserve(u64::try_from(output_bytes).map_err(|_| refinement_capacity_stop())?)?;
+        let mut stronger_assumptions = Vec::new();
+        stronger_assumptions
+            .try_reserve_exact(stronger_count)
+            .map_err(|_| {
+                let bytes = stronger_count
+                    .checked_mul(std::mem::size_of::<StrongerAssumption>())
+                    .unwrap_or(usize::MAX);
+                refinement_allocation_stop(bytes)
+            })?;
+        for (party, side) in stronger {
+            for_each_unoffered(
+                &side.system.assumptions,
+                &request.assumptions,
+                context,
+                |assumption| {
+                let mut offered = Vec::new();
+                offered
+                    .try_reserve_exact(request.assumptions.len())
+                    .map_err(|_| refinement_allocation_stop(offered_bytes))?;
+                offered.extend(request.assumptions.iter().cloned());
+                stronger_assumptions.push(StrongerAssumption {
+                    party,
+                    assumption: assumption.clone(),
+                    offered,
+                });
+                    Ok(())
+                },
+            )?;
         }
-    }
-    let output_bytes = request_copy_bytes
-        .checked_add(stronger_bytes)
-        .ok_or_else(refinement_capacity_stop)?;
-    context.bounds().poll()?;
-    let request_storage = context.builder().reserve(
-        u64::try_from(output_bytes).map_err(|_| refinement_capacity_stop())?,
-    )?;
-    let mut stronger_assumptions = Vec::new();
-    stronger_assumptions
-        .try_reserve_exact(stronger_count)
-        .map_err(|_| {
-            let bytes = stronger_count
-                .checked_mul(std::mem::size_of::<StrongerAssumption>())
-                .unwrap_or(usize::MAX);
-            refinement_allocation_stop(bytes)
-        })?;
-    for (party, side) in stronger {
-        for assumption in unoffered(&side.system.assumptions, &request.assumptions) {
-            let mut offered = Vec::new();
-            offered
-                .try_reserve_exact(request.assumptions.len())
-                .map_err(|_| refinement_allocation_stop(offered_bytes))?;
-            offered.extend(request.assumptions.iter().cloned());
-            stronger_assumptions.push(StrongerAssumption {
-                party,
-                assumption: assumption.clone(),
-                offered,
-            });
+        stronger_assumptions.sort();
+        stronger_assumptions.dedup();
+        Ok((stronger_assumptions, request_storage))
+    })();
+    let (stronger_assumptions, request_storage) = match output {
+        Ok(output) => output,
+        Err(stop) => {
+            return match context.portable_stop(stop.clone(), None) {
+                Ok(record) => RefinementOutcome::Stopped { stop, record },
+                Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+            };
         }
-    }
-    stronger_assumptions.sort();
-    stronger_assumptions.dedup();
+    };
     let mut refinement = Refinement {
         request: request.clone(),
         undecidable: undecidable(components, request),

@@ -924,25 +924,15 @@ fn encode_accounting_fault(fault: AccountingFault) -> (AffectedIdentity, Protoco
             detail.extend_from_slice(b"unregistered-site");
             site
         }
-        AccountingFault::CounterOverflow {
-            site,
-            ..
-        } => {
+        AccountingFault::CounterOverflow { site, .. } => {
             detail.extend_from_slice(b"counter-overflow");
             site
         }
-        AccountingFault::CounterUnderflow {
-            site,
-            ..
-        } => {
+        AccountingFault::CounterUnderflow { site, .. } => {
             detail.extend_from_slice(b"counter-underflow");
             site
         }
-        AccountingFault::ClockRegressed {
-            unit,
-            phase,
-            ..
-        } => {
+        AccountingFault::ClockRegressed { unit, phase, .. } => {
             detail.extend_from_slice(b"clock-regressed");
             detail.extend_from_slice(unit.as_str().as_bytes());
             detail.push(match phase {

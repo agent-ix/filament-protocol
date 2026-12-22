@@ -213,7 +213,7 @@ where
         };
         match record.protocol_check {
             Some(record) => FslReport::Result(ConformanceResult { record: *record }),
-            None => crate::engine::without_result(record),
+            None => crate::engine::without_result(record, context),
         }
     }
 }

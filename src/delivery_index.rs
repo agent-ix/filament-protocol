@@ -7,8 +7,8 @@
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
-use std::collections::BTreeSet;
 use ix_trace_rs::implements;
+use std::collections::BTreeSet;
 
 use crate::bounds::inventory::{BudgetDimension, OperationOutcome, ResourceAccountant, SourceSite};
 use crate::bounds::{SiteId, SiteKind};

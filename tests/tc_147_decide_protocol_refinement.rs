@@ -23,7 +23,6 @@ use filament_protocol::refinement::{
     decide, step_system, Action, AssessedSubject, Counterexample, Fault, Label, Party, Refinement,
     RefinementOutcome, RefinementRequest, Side, StateId, Transition, Undecidable, Verdict,
 };
-use support::limits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -32,6 +31,7 @@ use fsl_replay::{Cancel, CertificationPolicy};
 use fsl_replay::{SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
+use support::limits;
 use support::projection::{assessed_root, CANCELLED, PICK, PICK2};
 use support::realizability::Realizability;
 
@@ -900,7 +900,9 @@ fn a_counterexample_replays_and_an_altered_one_does_not() {
         assert!(!limits::replay_counterexample(&forged, &asked));
         let mut forged = counter.clone();
         forged.implementation.clear();
-    assert!(!limits::replay_counterexample(&forged, &asked) || forged.implementation.is_empty());
+        assert!(
+            !limits::replay_counterexample(&forged, &asked) || forged.implementation.is_empty()
+        );
     }
     // Fault-specific forgeries.
     let counter = decided(&context, &wide, &narrow, &extra).counterexamples[0].clone();

@@ -37,8 +37,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
     CauseCodecError, CertificationPolicy, IncompleteCause, InconclusiveCause,
-    SeparatingWitnessRecord, SettlementBasis,
-    TerminalRecord, TerminalValue, Truth,
+    SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
@@ -132,21 +131,21 @@ impl EngineResult {
             .ok_or(EngineResultError::Failure(FailureCause::NoArtifact))?;
         // FSL writes the record for every result it settles; an engine that
         // cannot write it has failed, which is not an absent record.
-        let run_record = artifact.record(context.bounds(), context.builder()).map_err(|error| {
-            match error {
+        let run_record = artifact
+            .record(context.bounds(), context.builder())
+            .map_err(|error| match error {
                 fsl_replay::spine::ProtocolRecordError::Witness(
                     CauseCodecError::Stopped(stop)
                     | CauseCodecError::IdentityComparison(stop)
                     | CauseCodecError::ProofBasisIdentityCopy(stop),
                 )
-                | fsl_replay::spine::ProtocolRecordError::Witness(
-                    CauseCodecError::ValueWire(fsl_foundation::value_wire::ValueWireError::Stopped(stop)),
-                ) => EngineResultError::Stop(stop),
-                other => EngineResultError::Failure(FailureCause::RunRecordRefused(
-                    other.to_string(),
-                )),
-            }
-        })?;
+                | fsl_replay::spine::ProtocolRecordError::Witness(CauseCodecError::ValueWire(
+                    fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+                )) => EngineResultError::Stop(stop),
+                other => {
+                    EngineResultError::Failure(FailureCause::RunRecordRefused(other.to_string()))
+                }
+            })?;
         Ok(Self {
             body: Body::Analysis(Box::new(Analysis { record, run_record })),
         })
@@ -209,7 +208,7 @@ fn terminal_failure<R>(
     context: &EvalContext<'_>,
 ) -> FslReport<R> {
     match value {
-        TerminalValue::Inconclusive(IncompleteCause::KernelStopped(stop)) => {
+        TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop)) => {
             stopped_report(context, stop)
         }
         other => FslReport::Failed(settled_failure(other, code)),
@@ -378,7 +377,10 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord, context: &EvalContext<'_>
         AnalysisSettlement::Terminal(terminal) => {
             let code = terminal.diagnostic();
             if matches!(terminal.value(), TerminalValue::Declined { .. }) {
-                code.map_or_else(|| terminal_failure(terminal.into_value(), None, context), FslReport::Refusal)
+                code.map_or_else(
+                    || terminal_failure(terminal.into_value(), None, context),
+                    FslReport::Refusal,
+                )
             } else {
                 terminal_failure(terminal.into_value(), code, context)
             }
