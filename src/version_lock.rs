@@ -15,6 +15,7 @@
 //! manifest entry exactly.
 
 use core::{fmt, marker::PhantomData};
+use filament_exact::{Bounds, Stop};
 use std::time::Duration;
 
 use ix_trace_rs::implements;
@@ -1048,30 +1049,40 @@ fn bounded_outcome<T>(
     }
 }
 
-fn sorted_duplicate_entry(entries: &[ManifestEntry]) -> Option<EntryKey> {
+fn sorted_duplicate_entry(entries: &[ManifestEntry], bounds: &Bounds) -> Result<Option<EntryKey>, Stop> {
+    bounds.poll()?;
     let mut keys = entries.iter().map(|entry| &entry.key).collect::<Vec<_>>();
     keys.sort();
-    keys.windows(2)
-        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone()))
+    bounds.poll()?;
+    Ok(keys
+        .windows(2)
+        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone())))
 }
 
-fn sorted_duplicate_key(keys: &[EntryKey]) -> Option<EntryKey> {
+fn sorted_duplicate_key(keys: &[EntryKey], bounds: &Bounds) -> Result<Option<EntryKey>, Stop> {
+    bounds.poll()?;
     let mut ordered = keys.iter().collect::<Vec<_>>();
     ordered.sort();
-    ordered
+    bounds.poll()?;
+    Ok(ordered
         .windows(2)
-        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone()))
+        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone())))
 }
 
-fn sorted_duplicate_member(deliveries: &[ArtifactDelivery]) -> Option<ExactBytes> {
+fn sorted_duplicate_member(
+    deliveries: &[ArtifactDelivery],
+    bounds: &Bounds,
+) -> Result<Option<ExactBytes>, Stop> {
+    bounds.poll()?;
     let mut members = deliveries
         .iter()
         .map(|delivery| &delivery.member)
         .collect::<Vec<_>>();
     members.sort();
-    members
+    bounds.poll()?;
+    Ok(members
         .windows(2)
-        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone()))
+        .find_map(|pair| (pair[0] == pair[1]).then(|| pair[0].clone())))
 }
 
 fn entry_for<'a>(manifest: &'a VersionLockManifest, key: &EntryKey) -> Option<&'a ManifestEntry> {
@@ -1088,8 +1099,13 @@ fn outcome_refusal<T>(outcome: OperationOutcome<T>) -> ProtocolRefusal {
 fn prevalidate_manifest(
     manifest: &VersionLockManifest,
     required: &[EntryKey],
-) -> Result<Vec<EntryKey>, ProtocolRefusal> {
-    if let Some(key) = sorted_duplicate_entry(&manifest.entries) {
+    bounds: &Bounds,
+) -> Result<Result<Vec<EntryKey>, Stop>, ProtocolRefusal> {
+    let duplicate_entry = match sorted_duplicate_entry(&manifest.entries, bounds) {
+        Ok(duplicate) => duplicate,
+        Err(stop) => return Ok(Err(stop)),
+    };
+    if let Some(key) = duplicate_entry {
         return Err(refusal(
             ResolutionRefusalCode::DuplicateEntryKey,
             AffectedIdentity::retained(&key.identity_bytes()),
@@ -1099,7 +1115,11 @@ fn prevalidate_manifest(
             },
         ));
     }
-    if let Some(key) = sorted_duplicate_key(required) {
+    let duplicate_required = match sorted_duplicate_key(required, bounds) {
+        Ok(duplicate) => duplicate,
+        Err(stop) => return Ok(Err(stop)),
+    };
+    if let Some(key) = duplicate_required {
         return Err(refusal(
             ResolutionRefusalCode::DuplicateRequiredKey,
             AffectedIdentity::retained(&key.identity_bytes()),
@@ -1113,6 +1133,9 @@ fn prevalidate_manifest(
     let mut ordered = required.to_vec();
     ordered.sort();
     for key in &ordered {
+        if let Err(stop) = bounds.poll() {
+            return Ok(Err(stop));
+        }
         let Some(entry) = entry_for(manifest, key) else {
             return Err(outcome_refusal(refused_key::<()>(
                 ResolutionRefusalCode::EntryAbsent,
@@ -1182,15 +1205,20 @@ fn prevalidate_manifest(
             | EntrySubject::Interface { .. } => {}
         }
     }
-    Ok(ordered)
+    Ok(Ok(ordered))
 }
 
 fn prevalidate_delivery(
     manifest: &VersionLockManifest,
     required: &[EntryKey],
     deliveries: &[ArtifactDelivery],
-) -> Result<usize, ProtocolRefusal> {
-    if let Some(member) = sorted_duplicate_member(deliveries) {
+    bounds: &Bounds,
+) -> Result<Result<usize, Stop>, ProtocolRefusal> {
+    let duplicate_member = match sorted_duplicate_member(deliveries, bounds) {
+        Ok(duplicate) => duplicate,
+        Err(stop) => return Ok(Err(stop)),
+    };
+    if let Some(member) = duplicate_member {
         return Err(outcome_refusal(refused_member::<()>(
             ResolutionRefusalCode::DuplicateDeliveryMember,
             &member,
@@ -1204,11 +1232,24 @@ fn prevalidate_delivery(
     let mut selected_members = Vec::new();
     let mut required_bytes = 0usize;
     for key in required {
+        if let Err(stop) = bounds.poll() {
+            return Ok(Err(stop));
+        }
         let entry = entry_for(manifest, key)
             .expect("manifest prevalidation established every required entry");
         if let Some(member) = entry.member() {
             selected_members.push(member);
-            let Some(delivery) = deliveries.iter().find(|offer| offer.member() == member) else {
+            let mut found = None;
+            for offered in deliveries {
+                if let Err(stop) = bounds.poll() {
+                    return Ok(Err(stop));
+                }
+                if offered.member() == member {
+                    found = Some(offered);
+                    break;
+                }
+            }
+            let Some(delivery) = found else {
                 return Err(outcome_refusal(refused_key::<()>(
                     ResolutionRefusalCode::DeliveryMemberAbsent,
                     key,
@@ -1231,11 +1272,28 @@ fn prevalidate_delivery(
         }
     }
 
-    let mut unexpected = deliveries
-        .iter()
-        .filter(|delivery| !selected_members.contains(&&delivery.member))
-        .collect::<Vec<_>>();
+    let mut unexpected = Vec::new();
+    for delivery in deliveries {
+        if let Err(stop) = bounds.poll() {
+            return Ok(Err(stop));
+        }
+        let mut is_selected = false;
+        for member in &selected_members {
+            if let Err(stop) = bounds.poll() {
+                return Ok(Err(stop));
+            }
+            if *member == &delivery.member {
+                is_selected = true;
+                break;
+            }
+        }
+        if !is_selected {
+            unexpected.push(delivery);
+        }
+    }
+    bounds.poll()?;
     unexpected.sort_by(|left, right| left.member.cmp(&right.member));
+    bounds.poll()?;
     if let Some(delivery) = unexpected.first() {
         return Err(outcome_refusal(refused_member::<()>(
             ResolutionRefusalCode::UnexpectedDeliveryMember,
@@ -1243,7 +1301,7 @@ fn prevalidate_delivery(
             wrong_kind(b"selected-delivery-member", delivery.member.as_bytes()),
         )));
     }
-    Ok(required_bytes)
+    Ok(Ok(required_bytes))
 }
 
 /// Resolve every independently required key before returning a capability.
@@ -1255,7 +1313,8 @@ pub(crate) fn resolve<C: Clock + 'static>(
     deliveries: &[ArtifactDelivery],
     budget: ResolutionBudget,
     clock: C,
-) -> OperationOutcome<ResolvedRequest> {
+    bounds: &Bounds,
+) -> Result<OperationOutcome<ResolvedRequest>, Stop> {
     resolve_selected(
         request,
         manifest,
@@ -1266,9 +1325,10 @@ pub(crate) fn resolve<C: Clock + 'static>(
         },
         budget,
         clock,
+        bounds,
         None::<(usize, SiteId, fn() -> ())>,
     )
-    .map(|(resolved, _)| resolved)
+    .map(|outcome| outcome.map(|(resolved, _)| resolved))
 }
 
 struct SelectedResolution<'a> {
@@ -1283,11 +1343,13 @@ fn resolve_selected<C, T>(
     selected: SelectedResolution<'_>,
     budget: ResolutionBudget,
     clock: C,
+    bounds: &Bounds,
     verification: Option<(usize, SiteId, impl FnOnce() -> T)>,
-) -> OperationOutcome<(ResolvedRequest, Option<T>)>
+) -> Result<OperationOutcome<(ResolvedRequest, Option<T>)>, Stop>
 where
     C: Clock + 'static,
 {
+    bounds.poll()?;
     let production_inventory = inventory::production_inventory()
         .expect("the compile-time Protocol resource inventory must reconcile");
     let mut resources = ResourceAccountant::with_resolution_clock(
@@ -1298,82 +1360,88 @@ where
 
     let entry_work = manifest.entries.len().max(required.len());
     if let Err(error) = resources.charge(RESOLUTION_ENTRY_SOURCE.id(), entry_work) {
-        return charge_outcome(error);
+        return Ok(charge_outcome(error));
     }
 
     let manifest_outcome = resources.run_resolution_unit(MANIFEST_UNIT, |_| {
-        inventory::OperationOutcome::from_domain(prevalidate_manifest(manifest, required).and_then(
-            |ordered| {
-                for interface in selected.interfaces {
-                    let entry = entry_for(manifest, &interface.key)
-                        .expect("manifest prevalidation established each interface key");
-                    let Some(revision) = entry.revision.as_ref() else {
-                        return Err(outcome_refusal(refused_key::<()>(
-                            ResolutionRefusalCode::RevisionAbsent,
-                            &interface.key,
-                            incomplete_field(b"revision"),
-                        )));
-                    };
-                    if entry.kind() != EntryKind::Interface {
-                        return Err(outcome_refusal(refused_key::<()>(
-                            ResolutionRefusalCode::InterfaceSelectionMismatch,
-                            &interface.key,
-                            wrong_kind(b"interface", b"artifact"),
-                        )));
-                    }
-                    if revision != &interface.revision {
-                        return Err(outcome_refusal(refused_key::<()>(
-                            ResolutionRefusalCode::InterfaceSelectionMismatch,
-                            &interface.key,
-                            identity_mismatch(&interface.revision, revision),
-                        )));
-                    }
-                    let assertion = entry
-                        .immutability_assertion
-                        .as_ref()
-                        .expect("manifest prevalidation established an owner assertion");
-                    if assertion != &interface.immutability_assertion {
-                        return Err(outcome_refusal(refused_key::<()>(
-                            ResolutionRefusalCode::InterfaceSelectionMismatch,
-                            &interface.key,
-                            identity_mismatch(&interface.immutability_assertion, assertion),
-                        )));
-                    }
-                }
-                Ok(ordered)
-            },
+        inventory::OperationOutcome::from_domain(prevalidate_manifest(
+            manifest,
+            required,
+            bounds,
         ))
     });
     let ordered = match bounded_outcome(manifest_outcome) {
-        OperationOutcome::Completed(ordered) => ordered,
-        OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
+        OperationOutcome::Completed(Ok(ordered)) => ordered,
+        OperationOutcome::Completed(Err(stop)) => return Err(stop),
+        OperationOutcome::Refused(refusal) => return Ok(OperationOutcome::Refused(refusal)),
         OperationOutcome::ResourceIncomplete(incomplete) => {
-            return OperationOutcome::ResourceIncomplete(incomplete);
+            return Ok(OperationOutcome::ResourceIncomplete(incomplete));
         }
     };
+
+    for interface in selected.interfaces {
+        bounds.poll()?;
+        let entry = entry_for(manifest, &interface.key)
+            .expect("manifest prevalidation established each interface key");
+        let Some(revision) = entry.revision.as_ref() else {
+            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
+                ResolutionRefusalCode::RevisionAbsent,
+                &interface.key,
+                incomplete_field(b"revision"),
+            ))));
+        };
+        if entry.kind() != EntryKind::Interface {
+            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
+                ResolutionRefusalCode::InterfaceSelectionMismatch,
+                &interface.key,
+                wrong_kind(b"interface", b"artifact"),
+            ))));
+        }
+        if revision != &interface.revision {
+            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
+                ResolutionRefusalCode::InterfaceSelectionMismatch,
+                &interface.key,
+                identity_mismatch(&interface.revision, revision),
+            ))));
+        }
+        let assertion = entry
+            .immutability_assertion
+            .as_ref()
+            .expect("manifest prevalidation established an owner assertion");
+        if assertion != &interface.immutability_assertion {
+            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
+                ResolutionRefusalCode::InterfaceSelectionMismatch,
+                &interface.key,
+                identity_mismatch(&interface.immutability_assertion, assertion),
+            ))));
+        }
+    }
 
     let delivery_outcome = resources.run_resolution_unit(DELIVERY_UNIT, |_| {
         inventory::OperationOutcome::from_domain(prevalidate_delivery(
             manifest,
             &ordered,
             selected.deliveries,
+            bounds,
         ))
     });
     let required_bytes = match bounded_outcome(delivery_outcome) {
-        OperationOutcome::Completed(required_bytes) => required_bytes,
-        OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
+        OperationOutcome::Completed(Ok(required_bytes)) => required_bytes,
+        OperationOutcome::Completed(Err(stop)) => return Err(stop),
+        OperationOutcome::Refused(refusal) => return Ok(OperationOutcome::Refused(refusal)),
         OperationOutcome::ResourceIncomplete(incomplete) => {
-            return OperationOutcome::ResourceIncomplete(incomplete);
+            return Ok(OperationOutcome::ResourceIncomplete(incomplete));
         }
     };
 
     if let Err(error) = resources.charge(RESOLUTION_BYTES_SOURCE.id(), required_bytes) {
-        return charge_outcome(error);
+        return Ok(charge_outcome(error));
     }
 
     let mut entries = Vec::with_capacity(ordered.len());
     let mut artifacts = Vec::new();
     for key in &ordered {
+        bounds.poll()?;
         let entry =
             entry_for(manifest, key).expect("manifest prevalidation established every ordered key");
         let digest_outcome = resources.run_resolution_unit(DIGEST_UNIT, |_| {
@@ -1409,11 +1477,12 @@ where
         });
         let (bytes, resolved_entry) = match bounded_outcome(digest_outcome) {
             OperationOutcome::Completed(resolved) => resolved,
-            OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
+            OperationOutcome::Refused(refusal) => return Ok(OperationOutcome::Refused(refusal)),
             OperationOutcome::ResourceIncomplete(incomplete) => {
-                return OperationOutcome::ResourceIncomplete(incomplete);
+                return Ok(OperationOutcome::ResourceIncomplete(incomplete));
             }
         };
+        bounds.poll()?;
         if let Some(bytes) = bytes {
             artifacts.push(ResolvedArtifactValue {
                 key: key.clone(),
@@ -1424,29 +1493,31 @@ where
     }
 
     let verified = if let Some((selection_bytes, selection_source, verify)) = verification {
+        bounds.poll()?;
         if let Err(error) = resources.charge(selection_source, selection_bytes) {
-            return charge_outcome(error);
+            return Ok(charge_outcome(error));
         }
         let outcome = resources.run_resolution_unit(REQUEST_SELECTION_UNIT, |_| {
             inventory::OperationOutcome::from_domain(Ok::<T, ProtocolRefusal>(verify()))
         });
+        bounds.poll()?;
         match bounded_outcome(outcome) {
             OperationOutcome::Completed(value) => Some(value),
-            OperationOutcome::Refused(refusal) => return OperationOutcome::Refused(refusal),
+            OperationOutcome::Refused(refusal) => return Ok(OperationOutcome::Refused(refusal)),
             OperationOutcome::ResourceIncomplete(incomplete) => {
-                return OperationOutcome::ResourceIncomplete(incomplete);
+                return Ok(OperationOutcome::ResourceIncomplete(incomplete));
             }
         }
     } else {
         None
     };
 
-    OperationOutcome::Completed((
+    Ok(OperationOutcome::Completed((
         ResolvedRequest {
             request,
             entries,
             artifacts,
         },
         verified,
-    ))
+    )))
 }

@@ -2003,7 +2003,7 @@ mod tests {
     fn transition_copy_admission_includes_the_full_channel_identity() {
         let channel = CheckedNodeId {
             package: "package".to_owned(),
-            path: vec![CheckedNodePathSegment::Name("channel".repeat(2_048).into())],
+            path: vec![CheckedNodePathSegment::Name("channel".repeat(8_192).into())],
             ordinal: 7,
         };
         let step = Transition {
