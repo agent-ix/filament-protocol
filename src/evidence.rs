@@ -10,9 +10,9 @@
 //! reinterpreted, renamed or merged, and the request and result are
 //! in-memory values with no document and no contract identifier.
 
-use filament_contract_model::{CheckedNodeId, NativeJoinBudget};
+use filament_contract_model::CheckedNodeId;
 use filament_eval::CallFailure;
-use filament_exact::Meter;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::evidence::{
     ActivationState, EvidencePackage, EvidenceRequest, EvidenceResult, Indeterminate, NonValue,
     PackageMismatch, SupportRef, TemporalEvidenceSettlement, Truth,
@@ -59,18 +59,19 @@ pub enum EvidenceRefusal {
     Call(CallFailure),
 }
 
-/// The evidence package of `bare`, built from its nodes alone. `budget` is
-/// the caller's one finite native-join allowance for the pass; capture
-/// projections the bare package did not retain charge it (FSL FR-531).
+/// The evidence package of `bare`, built from its nodes alone. `context` is
+/// the caller's one execution owner; capture projections the bare package did
+/// not retain use its bounds and builder owner.
 ///
 /// # Errors
 ///
 /// [`EvidenceRefusal::Construction`] with FSL's [`PackageMismatch`].
 pub fn package<'p>(
     bare: &'p BarePackage<'p>,
-    budget: &mut NativeJoinBudget,
+    context: &EvalContext<'_>,
 ) -> Result<EvidencePackage<'p>, EvidenceRefusal> {
-    EvidencePackage::from_package(bare, budget).map_err(EvidenceRefusal::Construction)
+    EvidencePackage::from_package(bare, context.bounds(), context.builder())
+        .map_err(EvidenceRefusal::Construction)
 }
 
 /// Assess the temporal clause `clause` of `package` over `request`.
@@ -84,10 +85,10 @@ pub fn assess(
     producer: &filament_observation::AdmittedStaticBundle,
     clause: &CheckedNodeId,
     request: &EvidenceRequest,
-    meter: &mut Meter,
+    context: &mut EvalContext<'_>,
 ) -> Result<EvidenceRecord, EvidenceRefusal> {
     package
-        .evaluate_temporal_evidence(producer, clause, request, meter)
+        .evaluate_temporal_evidence(producer, clause, request, context)
         .map(|result| EvidenceRecord::from(result.result()))
         .map_err(EvidenceRefusal::Call)
 }

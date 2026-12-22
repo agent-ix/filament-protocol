@@ -15,11 +15,13 @@
 use std::fmt;
 
 use filament_contract_model::{
-    read_checked_package, CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageHostAllocationFailed, CheckedPackageIncomplete, CheckedPackageReadLimits,
-    CheckedPackageRefusal, CheckedPackageV2, NativeJoinBudget,
+    CatalogReadError, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
 };
+use filament_exact::Stop;
 use fsl_command::checked_handoff::{CheckedHandoffSelection, SelectionReadError, SelectionRefusal};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, ReadEqualityRows, ReadIdentityRows};
 use ix_trace_rs::implements;
 
@@ -80,8 +82,16 @@ pub enum Refusal {
     /// The reader could not read its operation catalog. This is not a judgment
     /// about the offered package; the owner's path and message are unchanged.
     CatalogUnavailable(CatalogReadError),
-    /// The host refused an allocation required by the reader.
-    HostAllocationFailed(CheckedPackageHostAllocationFailed),
+    /// Bounded execution stopped before the reader reached a conclusion.
+    Stopped {
+        /// The exact stop returned by the reader.
+        stop: Stop,
+        /// The portable record produced from the same request context.
+        record: Box<StopRecord>,
+    },
+    /// The kernel returned a semantic or physical outcome that is not a
+    /// portable bounded stop.
+    NotAStop(Stop),
     /// `read_checked_package` refused the package.
     Reader(Box<CheckedPackageRefusal>),
     /// `read_checked_package` reached a read limit before a conclusion. This
@@ -101,9 +111,10 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::CatalogUnavailable(error) => write!(f, "{error}"),
-            Self::HostAllocationFailed(error) => {
-                write!(f, "the package reader could not allocate: {error:?}")
+            Self::Stopped { stop, .. } => {
+                write!(f, "the package reader stopped: {stop:?}")
             }
+            Self::NotAStop(stop) => write!(f, "the package reader returned a non-stop: {stop:?}"),
             Self::Reader(refusal) => write!(f, "the reader refused the package: {refusal:?}"),
             Self::Incomplete(incomplete) => {
                 write!(f, "the reader reached a limit: {incomplete:?}")
@@ -124,9 +135,8 @@ impl std::error::Error for Refusal {}
 /// defect the reader refuses is a [`Refusal::Reader`] and a defect only the
 /// selection can see is a [`Refusal::Selection`]. `evidence` is the evidence
 /// assembled from the handoff's own files (FSL FR-517) and `limits` the read
-/// limits of the caller. `budget` is the caller's one finite native-join
-/// allowance for the pass; the identity-row join charges it and nothing here
-/// builds, defaults or enlarges one (FSL FR-531).
+/// limits of the caller. `context` is the caller's one execution owner for
+/// this pass; this function creates no owner.
 ///
 /// # Errors
 ///
@@ -139,9 +149,15 @@ pub fn admit(
     files: &HandoffFiles<'_>,
     evidence: &CheckedPackageEvidence,
     limits: CheckedPackageReadLimits,
-    budget: &mut NativeJoinBudget,
+    context: &EvalContext<'_>,
 ) -> Result<AdmittedHandoff, Refusal> {
-    let package = match read_checked_package(files.checked_package, limits, evidence) {
+    let package = match filament_contract_model::read_checked_package_bounded(
+        files.checked_package,
+        limits,
+        evidence,
+        context.bounds(),
+        context.builder(),
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         CheckedPackageDispatchResult::Refused(refusal) => {
             return Err(Refusal::Reader(Box::new(refusal)));
@@ -152,17 +168,31 @@ pub fn admit(
         CheckedPackageDispatchResult::CatalogUnavailable(error) => {
             return Err(Refusal::CatalogUnavailable(error));
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(error) => {
-            return Err(Refusal::HostAllocationFailed(error));
+        CheckedPackageDispatchResult::Stopped(stop) => {
+            return Err(match context.portable_stop(stop.clone(), None) {
+                Ok(record) => Refusal::Stopped { stop, record },
+                Err(not_stop) => Refusal::NotAStop(not_stop.0),
+            });
         }
     };
     CheckedHandoffSelection::read(files.selection)
         .map_err(Refusal::SelectionFile)?
         .check(&package)
         .map_err(Refusal::Selection)?;
-    let identities =
-        ReadIdentityRows::read(files.identities, &package, budget).map_err(Refusal::Identities)?;
-    let equality = ReadEqualityRows::read(files.equality, &package).map_err(Refusal::Equality)?;
+    let identities = ReadIdentityRows::read(
+        files.identities,
+        &package,
+        context.bounds(),
+        context.builder(),
+    )
+    .map_err(Refusal::Identities)?;
+    let equality = ReadEqualityRows::read(
+        files.equality,
+        &package,
+        context.bounds(),
+        context.builder(),
+    )
+    .map_err(Refusal::Equality)?;
     Ok(AdmittedHandoff {
         package,
         canonical_bytes: files.checked_package.into(),

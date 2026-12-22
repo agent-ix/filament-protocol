@@ -7,8 +7,10 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_checked::model::capability::Capability;
@@ -49,8 +51,12 @@ type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
     let certificate_subject = fixture.subject();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let exec = owner.context();
     let checked_subject = ProtocolCheckSubject {
-        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        model: checked_model_subject(&certificate_subject.model, &exec)
+            .expect("the checked subject copies within its owner")
+            .expect("a checked model subject"),
         protocol: certificate_subject.protocol,
         over: certificate_subject.over,
         roles: certificate_subject.roles,
@@ -58,6 +64,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         memory: certificate_subject.memory,
     };
     ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             subject,
             workers: 1,
@@ -82,8 +89,9 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
+        value: *owner.bounds().limits(),
     }
 }
 
@@ -114,13 +122,15 @@ fn settle(
     certification: CertificationPolicy,
     cancel: &Cancel,
 ) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
+    let bounds = support::limits::bounds_with_cancel(cancel.clone());
+    let mut context = support::limits::context_for(&bounds);
     dispatch(
         &mut boundary(fixture),
         fixture.linked().declarations(),
         &claim(fixture),
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }
 
@@ -139,8 +149,7 @@ fn result(outcome: ProtocolOutcome<ConformanceResult, Binding<()>>) -> Conforman
 fn a_deadlock_free_protocol_is_proved_by_the_checker_and_carried_satisfied() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let result = result(settle(
         &fixture,
@@ -151,9 +160,9 @@ fn a_deadlock_free_protocol_is_proved_by_the_checker_and_carried_satisfied() {
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     let record = result.record();
-    assert_eq!(record.label, ResultLabel::Proved);
-    assert!(matches!(record.value, TerminalValue::Proved { .. }));
-    assert!(record.counterexample.is_none());
+    assert_eq!(record.label(), ResultLabel::Proved);
+    assert!(matches!(record.value(), TerminalValue::Proved { .. }));
+    assert!(record.counterexample().is_none());
 }
 
 /// The ship branch sends twice on a channel of capacity one that blocks, and
@@ -189,7 +198,12 @@ fn direct(
         &temporal,
         &Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded),
     );
-    let written = request.derived(&registry, None, &limits);
+    let bounds = support::limits::bounds_with_cancel(cancel.clone());
+    let storage = support::limits::storage();
+    let exec = support::limits::context_for(&bounds);
+    let written = request
+        .derived(&registry, None, &limits, (&bounds, &storage))
+        .expect("the derived request fits its owner");
     let derived = written
         .items()
         .iter()
@@ -203,6 +217,7 @@ fn direct(
         vec![derived_protocol_item(derived, obligation, run)
             .expect("the protocol item is internally consistent")],
         cancel,
+        &exec,
         CertificationPolicy::AdmitAny,
         output_admission,
     )
@@ -219,7 +234,8 @@ fn assert_same_record(
     carried: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
     direct: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 ) {
-    let (carried_basis, carried_certification, carried_cause) = match carried.value.native_value() {
+    let (carried_basis, carried_certification, carried_cause) = match carried.value().native_value()
+    {
         TerminalValue::Proved {
             basis,
             certification,
@@ -228,7 +244,7 @@ fn assert_same_record(
         TerminalValue::Inconclusive(cause) => (None, None, Some(format!("{cause:?}"))),
         other => panic!("unexpected terminal value for this fixture: {other:?}"),
     };
-    let (direct_basis, direct_certification, direct_cause) = match direct.value.native_value() {
+    let (direct_basis, direct_certification, direct_cause) = match direct.value().native_value() {
         TerminalValue::Proved {
             basis,
             certification,
@@ -240,25 +256,25 @@ fn assert_same_record(
     assert_eq!(carried_basis, direct_basis);
     assert_eq!(carried_certification, direct_certification);
     assert_eq!(carried_cause, direct_cause);
-    assert_eq!(carried.label, direct.label);
-    assert_eq!(carried.basis, direct.basis);
-    assert_eq!(carried.execution, direct.execution);
-    assert_eq!(carried.truth, direct.truth);
-    assert_eq!(carried.method, direct.method);
-    assert_eq!(carried.depth, direct.depth);
-    assert_eq!(carried.limits, direct.limits);
-    assert_eq!(carried.limit_reached, direct.limit_reached);
-    assert_eq!(carried.memory_bound, direct.memory_bound);
-    assert_eq!(carried.instance_bound, direct.instance_bound);
-    assert_eq!(carried.exploration, direct.exploration);
-    assert_eq!(carried.checker, direct.checker);
-    assert_eq!(carried.hints, direct.hints);
-    assert!(carried.canonical_refusal.is_none());
-    assert!(direct.canonical_refusal.is_none());
-    assert!(carried.counterexample.is_none());
-    assert!(direct.counterexample.is_none());
-    assert!(carried.warnings.is_empty());
-    assert!(direct.warnings.is_empty());
+    assert_eq!(carried.label(), direct.label());
+    assert_eq!(carried.basis(), direct.basis());
+    assert_eq!(carried.execution(), direct.execution());
+    assert_eq!(carried.truth(), direct.truth());
+    assert_eq!(carried.method(), direct.method());
+    assert_eq!(carried.depth(), direct.depth());
+    assert_eq!(carried.limits(), direct.limits());
+    assert_eq!(carried.limit_reached(), direct.limit_reached());
+    assert_eq!(carried.memory_bound(), direct.memory_bound());
+    assert_eq!(carried.instance_bound(), direct.instance_bound());
+    assert_eq!(carried.exploration(), direct.exploration());
+    assert_eq!(carried.checker(), direct.checker());
+    assert_eq!(carried.hints(), direct.hints());
+    assert!(carried.canonical_refusal().is_none());
+    assert!(direct.canonical_refusal().is_none());
+    assert!(carried.counterexample().is_none());
+    assert!(direct.counterexample().is_none());
+    assert!(carried.warnings().is_empty());
+    assert!(direct.warnings().is_empty());
 }
 
 #[test]
@@ -266,8 +282,7 @@ fn assert_same_record(
 fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let dispatched = result(settle(
         &fixture,
@@ -276,8 +291,7 @@ fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
         &Cancel::new(),
     ));
     let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     assert_same_record(
         dispatched.record(),
@@ -290,8 +304,7 @@ fn the_dispatched_record_is_the_checkers_own_record_unchanged() {
 fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() {
     let fixture = deadlocked();
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let result = result(settle(
         &fixture,
@@ -301,23 +314,22 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
     ));
     // What FSL settles from a refused replay, carried unchanged.
     let mut direct_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let settled = direct(&fixture, &mut direct_admission, &Cancel::new());
     assert!(
         matches!(
-            settled.value,
+            settled.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
         ),
         "{:?}",
-        settled.value
+        settled.value()
     );
     assert_same_record(result.record(), &settled);
-    assert_ne!(settled.truth, Truth::Violated);
+    assert_ne!(settled.truth(), Truth::Violated);
     assert_ne!(result.truth(), Truth::Violated);
-    assert!(result.record().counterexample.is_none());
-    assert_ne!(result.record().label, ResultLabel::Refuted);
+    assert!(result.record().counterexample().is_none());
+    assert_ne!(result.record().label(), ResultLabel::Refuted);
 }
 
 #[test]
@@ -325,17 +337,14 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
 fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut empty = Boundary::new();
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
     let outcome = dispatch(
         &mut empty,
         fixture.linked().declarations(),
         &claim(&fixture),
         &mut output_admission,
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(found))) =
@@ -362,8 +371,7 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // them (the in-memory rewrite of the other fixtures is not applied).
     let fixture = Realizability::unbounded();
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let outcome = settle(
         &fixture,
@@ -379,9 +387,10 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     };
     // FSL's typed requires-bound outcome names the unbounded integer roots;
     // no bound is chosen here.
-    let Err(ModelCheckRefusal::RequiresBound(direct)) =
-        check_protocol(item(&fixture).request, &Cancel::new())
-    else {
+    let Err(ModelCheckRefusal::RequiresBound(direct)) = check_protocol(
+        item(&fixture).request,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    ) else {
         panic!("the checker reports the unbounded roots");
     };
     assert_eq!(found.outcome.as_ref(), Some(&direct));
@@ -389,8 +398,7 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // the model's unbounded root and nothing else.
     let bounded = Realizability::worked(PICK, CANCELLED);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     assert_eq!(
         result(settle(

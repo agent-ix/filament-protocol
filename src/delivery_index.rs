@@ -7,6 +7,8 @@
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
+use filament_exact::{Bounds, Stop};
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use crate::bounds::inventory::{BudgetDimension, OperationOutcome, ResourceAccountant, SourceSite};
@@ -19,13 +21,6 @@ pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
     "delivery_index::DeliveryIndex::new_bounded",
     BudgetDimension::InputByte,
     SiteKind::Retention,
-);
-/// The bounded assembly creates one retained consumer-owned index value.
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("delivery-index/index/allocate"),
-    "delivery_index::DeliveryIndex::new_bounded",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
 );
 
 /// Exact consumer-selected root for a delivered producer revision.
@@ -304,12 +299,9 @@ const fn protocol_dimension_order(value: BudgetDimension) -> u8 {
         BudgetDimension::ResultItem => 11,
         BudgetDimension::DerivedArtifact => 12,
         BudgetDimension::OutputByte => 13,
-        BudgetDimension::Operation => 14,
-        BudgetDimension::AccountedAllocation => 15,
-        BudgetDimension::ElapsedTime => 16,
-        BudgetDimension::ResolutionEntryCount => 17,
-        BudgetDimension::ResolutionBytesDigested => 18,
-        BudgetDimension::ResolutionDeadline => 19,
+        BudgetDimension::ResolutionEntryCount => 14,
+        BudgetDimension::ResolutionBytesDigested => 15,
+        BudgetDimension::ResolutionDeadline => 16,
     }
 }
 
@@ -558,100 +550,124 @@ impl DeliveryIndex {
     pub fn observed(
         key: DeliveryIndexKey,
         read: IndexRead,
+        bounds: &Bounds,
         resources: &mut ResourceAccountant<'_>,
-    ) -> OperationOutcome<Self, DeliveryIndexError> {
+    ) -> Result<OperationOutcome<Self, DeliveryIndexError>, Stop> {
+        bounds.poll()?;
         if let Err(error) = validate_key(&key) {
-            return OperationOutcome::DomainError(error);
+            return Ok(OperationOutcome::DomainError(error));
         }
         match read {
-            IndexRead::MissingRoot => OperationOutcome::DomainError(
+            IndexRead::MissingRoot => Ok(OperationOutcome::DomainError(
                 DeliveryIndexError::MissingRoot(key.delivery_root().clone()),
-            ),
-            IndexRead::MissingIndex => OperationOutcome::DomainError(
+            )),
+            IndexRead::MissingIndex => Ok(OperationOutcome::DomainError(
                 DeliveryIndexError::MissingIndex(key.delivery_root().clone()),
-            ),
-            IndexRead::Unreadable(reason) => {
-                OperationOutcome::DomainError(DeliveryIndexError::UnreadableIndex {
+            )),
+            IndexRead::Unreadable(reason) => Ok(OperationOutcome::DomainError(
+                DeliveryIndexError::UnreadableIndex {
                     root: key.delivery_root().clone(),
                     reason,
-                })
-            }
-            IndexRead::Present(contents) => Self::new_bounded(key, contents, resources),
+                },
+            )),
+            IndexRead::Present(contents) => Self::new_bounded(key, contents, bounds, resources),
         }
     }
 
     /// Validate and retain one index under a caller-owned resource accountant.
     ///
-    /// Domain validation happens without mutating accounting. The exact byte
-    /// count and final index allocation are then charged as one transaction
-    /// before the completed consumer record is returned. There is no public
-    /// unbounded final constructor.
+    /// The complete retained byte count is charged before any duplicate scan
+    /// or retained copy. Bounded search polls the same caller bounds between
+    /// comparisons, and the validated input is moved into the index only after
+    /// the scan completes. There is no public unbounded final constructor.
+    #[implements("FR-018-AC-9", "NFR-002-AC-1", "NFR-002-AC-3")]
     pub fn new_bounded(
         key: DeliveryIndexKey,
         contents: DeliveryIndexContents,
+        bounds: &Bounds,
         resources: &mut ResourceAccountant<'_>,
-    ) -> OperationOutcome<Self, DeliveryIndexError> {
-        let candidate = match Self::validated(key, contents) {
-            Ok(value) => value,
-            Err(error) => return OperationOutcome::DomainError(error),
-        };
-        let bytes = match retained_bytes(&candidate.key, &candidate.contents) {
-            Ok(value) => value,
-            Err(error) => return OperationOutcome::DomainError(error),
-        };
-        if let Err(error) =
-            resources.charge_all(&[(INPUT_SOURCE.id(), bytes), (ALLOCATION_SOURCE.id(), 1)])
-        {
-            return OperationOutcome::from_charge(error);
+    ) -> Result<OperationOutcome<Self, DeliveryIndexError>, Stop> {
+        // Validate through borrowed input first, then reserve the complete
+        // retained representation before moving it into the index. This keeps
+        // successful validation allocation-free and avoids retaining a second
+        // copy before the caller's byte grant has admitted it.
+        bounds.poll()?;
+        if let Err(error) = validate_key(&key) {
+            return Ok(OperationOutcome::DomainError(error));
         }
-        OperationOutcome::Completed(candidate)
+        let bytes = match retained_bytes(&key, &contents) {
+            Ok(value) => value,
+            Err(error) => return Ok(OperationOutcome::DomainError(error)),
+        };
+        if let Err(error) = resources.charge(INPUT_SOURCE.id(), bytes) {
+            return Ok(OperationOutcome::from_charge(error));
+        }
+        match Self::validate(&contents, bounds)? {
+            Ok(()) => Ok(OperationOutcome::Completed(Self { key, contents })),
+            Err(error) => Ok(OperationOutcome::DomainError(error)),
+        }
     }
 
-    fn validated(
-        key: DeliveryIndexKey,
-        contents: DeliveryIndexContents,
-    ) -> Result<Self, DeliveryIndexError> {
-        validate_key(&key)?;
-        let mut input_roles = BTreeSet::new();
-        for input in &contents.inputs {
-            if !input_roles.insert(input.role.clone()) {
-                return Err(DeliveryIndexError::RepeatedInputRole(input.role.clone()));
+    fn validate(
+        contents: &DeliveryIndexContents,
+        bounds: &Bounds,
+    ) -> Result<Result<(), DeliveryIndexError>, Stop> {
+        // Avoid allocating a temporary set before `new_bounded` has charged
+        // the retained input bytes. Input length is already a finite named
+        // size bound; pairwise comparison uses no unadmitted scratch storage.
+        for (index, input) in contents.inputs.iter().enumerate() {
+            bounds.poll()?;
+            for prior in &contents.inputs[..index] {
+                bounds.poll()?;
+                if prior.role == input.role {
+                    return Ok(Err(DeliveryIndexError::RepeatedInputRole(
+                        input.role.clone(),
+                    )));
+                }
             }
         }
         let mut prior = None;
         for binding in &contents.temporal_bindings {
+            bounds.poll()?;
             if let Some(previous) = prior {
                 if binding.declaration == previous {
-                    return Err(DeliveryIndexError::RepeatedDeclaration(binding.declaration));
+                    return Ok(Err(DeliveryIndexError::RepeatedDeclaration(
+                        binding.declaration,
+                    )));
                 }
                 if binding.declaration < previous {
-                    return Err(DeliveryIndexError::UnsortedBindings {
+                    return Ok(Err(DeliveryIndexError::UnsortedBindings {
                         previous,
                         declaration: binding.declaration,
-                    });
+                    }));
                 }
             }
             prior = Some(binding.declaration);
         }
-        let mut mutation_scenarios = BTreeSet::new();
-        for mutation in &contents.mutations {
-            if !mutation_scenarios.insert(mutation.scenario.clone()) {
-                return Err(DeliveryIndexError::AmbiguousMutation(
-                    mutation.scenario.clone(),
-                ));
+        for (index, mutation) in contents.mutations.iter().enumerate() {
+            bounds.poll()?;
+            for prior in &contents.mutations[..index] {
+                bounds.poll()?;
+                if prior.scenario == mutation.scenario {
+                    return Ok(Err(DeliveryIndexError::AmbiguousMutation(
+                        mutation.scenario.clone(),
+                    )));
+                }
             }
         }
-        let mut limit_keys = BTreeSet::new();
-        for limit in &contents.limits {
-            let limit_key = (limit.accountant.clone(), limit.dimension);
-            if !limit_keys.insert(limit_key) {
-                return Err(DeliveryIndexError::RepeatedLimit {
-                    accountant: limit.accountant.clone(),
-                    dimension: limit.dimension,
-                });
+        for (index, limit) in contents.limits.iter().enumerate() {
+            bounds.poll()?;
+            for prior in &contents.limits[..index] {
+                bounds.poll()?;
+                if prior.accountant == limit.accountant && prior.dimension == limit.dimension {
+                    return Ok(Err(DeliveryIndexError::RepeatedLimit {
+                        accountant: limit.accountant.clone(),
+                        dimension: limit.dimension,
+                    }));
+                }
             }
         }
-        Ok(Self { key, contents })
+        Ok(Ok(()))
     }
 
     /// Consumer-authored index identity.

@@ -5,8 +5,10 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_protocol::dispatch::BackendResult;
@@ -24,7 +26,14 @@ fn assert_witness_preserved(actual: &SeparatingWitnessRecord, expected: &Separat
     assert!(actual.deciding_comparison.is_none() && expected.deciding_comparison.is_none());
     assert!(actual.operands.is_none() && expected.operands.is_none());
     assert!(actual.decision_path.is_none() && expected.decision_path.is_none());
-    assert_eq!(actual.deciding_element, expected.deciding_element);
+    let owner = support::limits::Owner::new(Cancel::new());
+    assert!(actual
+        .deciding_element
+        .same_as(
+            &expected.deciding_element,
+            &fsl_foundation::identity_text::WireLimits::new(owner.bounds(), owner.storage()),
+        )
+        .expect("deciding elements compare under the owner"));
     assert!(actual.index.is_none() && expected.index.is_none());
     assert_eq!(
         actual.value_path.observation,
@@ -41,8 +50,7 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
     let result = settle(
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -50,10 +58,11 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
-    let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-        panic!("a realizability result");
-    };
-    assert!(matches!(found.outcome, AnalysisOutcome::Proved(_)));
+    let found = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+        .expect("a realizability result");
+    assert!(matches!(found, AnalysisOutcome::Proved(_)));
 }
 
 #[test]
@@ -62,21 +71,21 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
     let result = settle(
         &Realizability::worked(PICK, ""),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
-    let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-        panic!("a realizability result");
-    };
+    let found = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+        .expect("a realizability result");
     let AnalysisOutcome::Refuted(RealizabilityCounterexample::IndistinguishableHistories {
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };
@@ -99,23 +108,23 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
     let result = settle(
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
-    let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-        panic!("a realizability result");
-    };
+    let found = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+        .expect("a realizability result");
     let AnalysisOutcome::Refuted(RealizabilityCounterexample::IndistinguishableHistories {
         action_a,
         action_b,
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };
@@ -156,10 +165,9 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+    let owner = support::limits::Owner::new(Cancel::new());
+    let mut context = owner.context();
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(refused))) =
         dispatch(
             &mut boundary,
@@ -167,7 +175,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
             &asked,
             &mut output_admission,
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         )
     else {
         panic!("a refusal");

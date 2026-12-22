@@ -22,8 +22,8 @@ use filament_semantic_value::value_path::{
 use fsl_foundation::BackendId;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    DecidingElement, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord,
-    TracePosition, Truth,
+    InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TracePosition,
+    Truth,
 };
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 
@@ -54,7 +54,7 @@ pub struct Sentinel {
 #[derive(Debug, Eq, PartialEq)]
 pub struct WitnessIdentity {
     pub quantifier: Option<OccurrenceKey>,
-    pub deciding_element: DecidingElement,
+    pub deciding_element: String,
     pub index: Option<u64>,
     pub observation: ObservationIdentity,
     pub subject: ValuePathSubject,
@@ -69,7 +69,7 @@ pub fn witness_identity(witness: &SeparatingWitnessRecord) -> WitnessIdentity {
     assert!(witness.value_path.steps.is_empty());
     WitnessIdentity {
         quantifier: witness.quantifier.clone(),
-        deciding_element: witness.deciding_element.clone(),
+        deciding_element: format!("{:?}", witness.deciding_element),
         index: witness.index,
         observation: witness.value_path.observation.clone(),
         subject: witness.value_path.subject.clone(),
@@ -157,7 +157,7 @@ impl FslBoundary<Asked, Sentinel> for Standin {
         bound: &Asked,
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
         _certification: fsl_replay::CertificationPolicy,
-        _cancel: &fsl_replay::Cancel,
+        _context: &mut fsl_eval::context::EvalContext<'_>,
     ) -> FslReport<Sentinel> {
         self.calls.0.borrow_mut().push(bound.clone());
         (self.answer)(bound)
@@ -179,6 +179,7 @@ pub fn serve(boundary: &mut Boundary, name: &str, kinds: &[Capability], answer: 
     let descriptor = BackendDescriptor::new(
         candidate(name),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         kinds.iter().map(|kind| (*kind, Mode::Unbounded)),
         None,
         None,
@@ -264,7 +265,10 @@ pub fn request(dynamic: &Dynamic, kind: ProtocolClaimKind, channels: &[&str]) ->
 
 /// A separating-witness record over `dynamic`, with `steps` in its value path.
 pub fn witness(dynamic: &Dynamic, steps: Vec<ValuePathStep>) -> SeparatingWitnessRecord {
-    let occurrence = OccurrenceKey::generated(dynamic.key(dynamic.clause()));
+    let bounds = super::limits::bounds_with_cancel(fsl_replay::Cancel::new());
+    let storage = super::limits::storage();
+    let occurrence = OccurrenceKey::generated(dynamic.key(dynamic.clause()), &bounds, &storage)
+        .expect("fixture occurrence fits its owner");
     SeparatingWitnessRecord {
         quantifier: Some(occurrence.clone()),
         deciding_comparison: None,

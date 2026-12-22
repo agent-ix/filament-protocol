@@ -13,7 +13,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::document::{
@@ -29,15 +29,15 @@ use fsl_analyze::protocol_analysis::{
     projection_item, realizability_item, ProjectionRequest, ProtocolAnalysisArtifact,
     RealizabilityRequest,
 };
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
+use fsl_package::wire_id::{WireGraph, WireIdError};
 use fsl_package::CheckedPackage;
-use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
-    Cancel, CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
-    TerminalRecord, TerminalValue, Truth,
+    CauseCodecError, CertificationPolicy, IncompleteCause, InconclusiveCause,
+    SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{
@@ -119,28 +119,35 @@ enum Body {
 #[derive(Debug)]
 struct Analysis {
     record: AnalyzeRecord,
-    settlement: ProtocolAnalysisSettlement,
     run_record: ProtocolAnalysisRecord,
 }
 
 impl EngineResult {
-    fn of(record: AnalyzeRecord) -> Result<Self, FailureCause> {
+    #[implements("FR-150-AC-20", "NFR-002-AC-2")]
+    fn of(record: AnalyzeRecord, context: &EvalContext<'_>) -> Result<Self, EngineResultError> {
         let artifact = record
             .protocol_analysis
             .as_deref()
-            .ok_or(FailureCause::NoArtifact)?;
-        let settlement = artifact.settlement();
+            .ok_or(EngineResultError::Failure(FailureCause::NoArtifact))?;
         // FSL writes the record for every result it settles; an engine that
         // cannot write it has failed, which is not an absent record.
         let run_record = artifact
-            .record()
-            .map_err(|error| FailureCause::RunRecordRefused(error.to_string()))?;
+            .record(context.bounds(), context.builder())
+            .map_err(|error| match error {
+                fsl_replay::spine::ProtocolRecordError::Witness(
+                    CauseCodecError::Stopped(stop)
+                    | CauseCodecError::IdentityComparison(stop)
+                    | CauseCodecError::ProofBasisIdentityCopy(stop),
+                )
+                | fsl_replay::spine::ProtocolRecordError::Witness(CauseCodecError::ValueWire(
+                    fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+                )) => EngineResultError::Stop(stop),
+                other => {
+                    EngineResultError::Failure(FailureCause::RunRecordRefused(other.to_string()))
+                }
+            })?;
         Ok(Self {
-            body: Body::Analysis(Box::new(Analysis {
-                record,
-                settlement,
-                run_record,
-            })),
+            body: Body::Analysis(Box::new(Analysis { record, run_record })),
         })
     }
 
@@ -165,7 +172,9 @@ impl EngineResult {
     #[must_use]
     pub fn settlement(&self) -> Option<&ProtocolAnalysisSettlement> {
         match &self.body {
-            Body::Analysis(analysis) => Some(&analysis.settlement),
+            Body::Analysis(analysis) => {
+                Some(analysis.record.protocol_analysis.as_deref()?.settlement())
+            }
             Body::Replay(_) => None,
         }
     }
@@ -181,42 +190,52 @@ impl EngineResult {
     }
 }
 
+enum EngineResultError {
+    Stop(Stop),
+    Failure(FailureCause),
+}
+
+fn stopped_report<R>(context: &EvalContext<'_>, stop: Stop) -> FslReport<R> {
+    match context.portable_stop(stop.clone(), None) {
+        Ok(record) => FslReport::Stopped { stop, record },
+        Err(not_stop) => FslReport::Failed(FailureCause::NotAStop(not_stop.0)),
+    }
+}
+
+fn terminal_failure<R>(
+    value: TerminalValue,
+    code: Option<CatalogCode>,
+    context: &EvalContext<'_>,
+) -> FslReport<R> {
+    match value {
+        TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop)) => {
+            stopped_report(context, stop)
+        }
+        other => FslReport::Failed(settled_failure(other, code)),
+    }
+}
+
 impl BackendResult for EngineResult {
     /// A replay's truth and basis are read from FSL's outcome axes of its
     /// terminal record (FR-303).
     fn truth(&self) -> Truth {
         match &self.body {
-            Body::Analysis(analysis) => analysis.settlement.truth,
+            Body::Analysis(_) => self.settlement().map_or(Truth::Unavailable, |s| s.truth),
             Body::Replay(record) => replay_settlement(record.value()).0,
         }
     }
 
     fn basis(&self) -> SettlementBasis {
         match &self.body {
-            Body::Analysis(analysis) => analysis.settlement.basis,
+            Body::Analysis(_) => self
+                .settlement()
+                .map_or(SettlementBasis::Unavailable, |s| s.basis),
             Body::Replay(record) => replay_settlement(record.value()).1,
         }
     }
 
     fn witness(&self) -> Option<&SeparatingWitnessRecord> {
-        match self.artifact()? {
-            ProtocolAnalysisArtifact::Projection(result) => match &result.outcome {
-                AnalysisOutcome::Refuted(found) => Some(&found.separating_witness),
-                _ => None,
-            },
-            ProtocolAnalysisArtifact::Realizability(result) => match &result.outcome {
-                AnalysisOutcome::Refuted(
-                    RealizabilityCounterexample::IndistinguishableHistories {
-                        separating_witness,
-                        ..
-                    }
-                    | RealizabilityCounterexample::EnvironmentDefeat {
-                        separating_witness, ..
-                    },
-                ) => Some(separating_witness),
-                _ => None,
-            },
-        }
+        self.artifact()?.separating_witness()
     }
 
     fn run_record(&self) -> Option<&ProtocolAnalysisRecord> {
@@ -272,6 +291,13 @@ fn analyze_failure(error: AnalyzeDocumentError) -> FailureCause {
     }
 }
 
+fn analyze_error_report<R>(error: AnalyzeDocumentError) -> FslReport<R> {
+    match error {
+        AnalyzeDocumentError::Stopped { stop, record } => FslReport::Stopped { stop, record },
+        other => FslReport::Failed(analyze_failure(other)),
+    }
+}
+
 /// The cause of a failure FSL disposed of with `kind`: its diagnostic code when
 /// it wrote one, otherwise the disposition itself.
 fn disposed_failure(kind: DispositionKind, code: Option<CatalogCode>) -> FailureCause {
@@ -292,7 +318,7 @@ fn settled_failure(value: TerminalValue, code: Option<CatalogCode>) -> FailureCa
 
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
 #[implements("FR-058-AC-4")]
-pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
+pub(crate) fn without_result<R>(record: AnalyzeRecord, context: &EvalContext<'_>) -> FslReport<R> {
     match record.settlement {
         // FSL carries the unbound symbolic capacities unchanged (FSpec FR-785).
         AnalysisSettlement::Disposed(Disposed {
@@ -359,11 +385,11 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
             let code = terminal.diagnostic();
             if matches!(terminal.value(), TerminalValue::Declined { .. }) {
                 code.map_or_else(
-                    || FslReport::Failed(settled_failure(terminal.into_value(), None)),
+                    || terminal_failure(terminal.into_value(), None, context),
                     FslReport::Refusal,
                 )
             } else {
-                FslReport::Failed(settled_failure(terminal.into_value(), code))
+                terminal_failure(terminal.into_value(), code, context)
             }
         }
     }
@@ -391,21 +417,38 @@ const INAPPLICABLE_KIND: CatalogCode = CatalogCode::new("invalid_capability", "i
 impl<S> FslEngine<'_, S> {
     /// Whether the replay item's claim is one of the dispatched claim's source
     /// identities, read in the package this engine is bound to.
-    fn is_the_bound_claim<A>(&self, binding: &Binding<A>, claim: &NodeKey) -> bool {
-        let Ok(graph) = WireGraph::new(
+    #[implements("FR-303-AC-9", "NFR-002-AC-2")]
+    fn is_the_bound_claim<A>(
+        &self,
+        binding: &Binding<A>,
+        claim: &NodeKey,
+        context: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let graph = match WireGraph::new(
             self.package
                 .resolved_graph()
                 .nodes
                 .iter()
                 .map(|n| &n.node_id),
-        ) else {
-            return false;
+            context.bounds(),
+            context.builder(),
+        ) {
+            Ok(graph) => graph,
+            Err(WireIdError::Stopped(stop)) => return Err(stop),
+            Err(_) => return Ok(false),
         };
-        binding
-            .request
-            .sources
-            .iter()
-            .any(|source| graph.key(source).is_ok_and(|key| key == *claim))
+        for source in &binding.request.sources {
+            match graph.key(source, context.bounds(), context.builder()) {
+                Ok(key) if key == *claim => return Ok(true),
+                Ok(_) => {}
+                Err(WireIdError::Stopped(stop)) => return Err(stop),
+                // One malformed source does not prove that a later source is
+                // not the dispatched claim. Continue scanning the supplied
+                // set; only a completed scan is a mismatch.
+                Err(_) => continue,
+            }
+        }
+        Ok(false)
     }
 
     /// Run FSL's `finite-replay` item (FSL FR-636) and read what it returned:
@@ -416,7 +459,7 @@ impl<S> FslEngine<'_, S> {
         &self,
         binding: &Binding<A>,
         request: FiniteReplayRequest<'_>,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
         certification: CertificationPolicy,
     ) -> FslReport<EngineResult> {
         let FiniteReplayRequest {
@@ -448,6 +491,7 @@ impl<S> FslEngine<'_, S> {
             &[package.checker_record().source().clone()],
             &subject_binding,
             &limits,
+            context,
         );
         let [resolved] = items.as_mut_slice() else {
             return FslReport::Refusal(INAPPLICABLE_KIND);
@@ -456,8 +500,15 @@ impl<S> FslEngine<'_, S> {
             if claim.item.kind != Capability::FiniteReplay {
                 return FslReport::Refusal(INAPPLICABLE_KIND);
             }
-            if !self.is_the_bound_claim(binding, claim.item.claim.node()) {
-                return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
+            match self.is_the_bound_claim(binding, claim.item.claim.node(), context) {
+                Ok(true) => {}
+                Ok(false) => return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim),
+                Err(stop) => {
+                    return match context.portable_stop(stop.clone(), None) {
+                        Ok(record) => FslReport::Stopped { stop, record },
+                        Err(not_stop) => FslReport::Failed(FailureCause::NotAStop(not_stop.0)),
+                    };
+                }
             }
         }
         let run = AnalyzeRun {
@@ -472,9 +523,9 @@ impl<S> FslEngine<'_, S> {
             source_observation,
             selections: &selections,
         };
-        let settled = match settle_run(run, &Stated(disposition, diagnostic), cancel) {
+        let settled = match settle_run(run, &Stated(disposition, diagnostic), context) {
             Ok(settled) => settled,
-            Err(error) => return FslReport::Failed(analyze_failure(error)),
+            Err(error) => return analyze_error_report(error),
         };
         let Some(record) = settled.records.into_iter().next() else {
             return FslReport::Failed(FailureCause::NoRecord);
@@ -497,7 +548,7 @@ impl<S> FslEngine<'_, S> {
             },
             _ => {
                 let code = record.diagnostic();
-                FslReport::Failed(settled_failure(record.into_value(), code))
+                terminal_failure(record.into_value(), code, context)
             }
         }
     }
@@ -512,19 +563,24 @@ where
         binding: &Binding<A>,
         output_admission: &mut OutputAdmission,
         certification: CertificationPolicy,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
     ) -> FslReport<EngineResult> {
         let index = RequestIndex::new(0);
         // The request the caller supplies must be the claim's own kind.
         let item = match ((self.supply)(binding), binding.request.kind) {
             (EngineRequest::FiniteReplay(request), ProtocolClaimKind::FiniteReplay) => {
-                return self.replay(binding, *request, cancel, certification);
+                return self.replay(binding, *request, context, certification);
             }
             (EngineRequest::Projection(request), ProtocolClaimKind::LocalProjection) => {
                 projection_item(index, self.package, *request)
             }
             (EngineRequest::Realizability(request), ProtocolClaimKind::Realizability) => {
-                realizability_item(index, self.package, *request)
+                realizability_item(
+                    index,
+                    self.package,
+                    *request,
+                    context.bounds().limits().clone(),
+                )
             }
             // The supplied request is another kind than the claim's.
             _ => return FslReport::Refusal(INAPPLICABLE_KIND),
@@ -532,7 +588,8 @@ where
         let mut records = match analyze_items(
             &self.engines,
             vec![item],
-            cancel,
+            context.bounds().cancel(),
+            context,
             certification,
             output_admission,
         ) {
@@ -545,18 +602,105 @@ where
             return FslReport::Failed(FailureCause::NoRecord);
         };
         if record.protocol_analysis.is_none() {
-            return without_result(record);
+            return without_result(record, context);
         }
-        EngineResult::of(record).map_or_else(FslReport::Failed, FslReport::Result)
+        match EngineResult::of(record, context) {
+            Ok(result) => FslReport::Result(result),
+            Err(EngineResultError::Stop(stop)) => stopped_report(context, stop),
+            Err(EngineResultError::Failure(cause)) => FslReport::Failed(cause),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+    use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
     const CODE: CatalogCode = CatalogCode::new("invalid_runtime_input", "invalid-value");
+
+    #[trace("TC-178", "FR-150-AC-20", "NFR-002-AC-2")]
+    #[test]
+    fn kernel_stopped_terminal_keeps_the_typed_stop_ahead_of_diagnostic() {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            cancel.clone(),
+        );
+        let context = EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        cancel.cancel(CancelCause::Deadline);
+        let stop = bounds.poll().expect_err("the owner records the deadline");
+        assert!(matches!(
+            terminal_failure::<()>(
+                TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop.clone())),
+                Some(CODE),
+                &context,
+            ),
+            FslReport::Stopped { stop: returned, .. } if returned == stop
+        ));
+    }
+
+    #[trace("TC-178", "FR-303-AC-10", "NFR-002-AC-2")]
+    #[test]
+    fn analyze_stopped_error_preserves_its_raw_stop_and_record() {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            Cancel::new(),
+        );
+        let context = EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let stop = filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested,
+        };
+        let record = context
+            .portable_stop(stop.clone(), None)
+            .expect("the requested cancellation is portable");
+        let report = analyze_error_report::<()>(AnalyzeDocumentError::Stopped {
+            stop: stop.clone(),
+            record: record.clone(),
+        });
+        assert!(matches!(
+            report,
+            FslReport::Stopped {
+                stop: returned,
+                record: returned_record,
+            } if returned == stop && format!("{returned_record:?}") == format!("{record:?}")
+        ));
+    }
 
     #[trace("TC-164", "FR-150-AC-20")]
     #[test]

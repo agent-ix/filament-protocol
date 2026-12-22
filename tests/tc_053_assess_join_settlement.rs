@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use filament_checked::model::protocol::CheckedOutstanding;
@@ -12,8 +13,7 @@ use filament_exact::Integer;
 use filament_protocol::declarations::JoinPolicy;
 use filament_protocol::disposition::{AssessmentUnsupported, UnsupportedCause};
 use filament_protocol::dynamics::{
-    assess_joins, BranchOutcome, HistoryRefusal, JoinAssessment, JoinEvent, JoinFact, JoinOutcome,
-    JoinViolation,
+    assess_joins, BranchOutcome, HistoryRefusal, JoinEvent, JoinFact, JoinOutcome, JoinViolation,
 };
 use fsl_package::OccurrenceKeyError;
 use ix_trace_rs::trace;
@@ -46,16 +46,37 @@ fn history(dynamic: &Dynamic, join: &str, who: &str, events: Vec<JoinEvent>) -> 
         .collect()
 }
 
-fn outcomes(dynamic: &Dynamic, facts: &[JoinFact]) -> Result<Vec<JoinOutcome>, HistoryRefusal> {
-    assess_joins(dynamic.linked().declarations(), facts, |node| {
-        dynamic.construct(node)
-    })
+fn outcomes<'a>(
+    dynamic: &Dynamic,
+    facts: &'a [JoinFact],
+) -> Result<Vec<JoinOutcome<'a>>, HistoryRefusal> {
+    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
+    assess_joins(
+        dynamic.linked().declarations(),
+        facts,
+        |node| dynamic.construct(node),
+        &context,
+    )
 }
 
-fn assessed(dynamic: &Dynamic, join: &str, events: Vec<JoinEvent>) -> JoinAssessment {
+#[derive(Debug)]
+struct Assessment {
+    settled: bool,
+    permitted: Option<bool>,
+    outstanding: std::collections::BTreeMap<Box<str>, Option<BranchOutcome>>,
+    violations: Vec<JoinViolation>,
+}
+
+fn assessed(dynamic: &Dynamic, join: &str, events: Vec<JoinEvent>) -> Assessment {
     let facts = history(dynamic, join, "w1", events);
     match outcomes(dynamic, &facts).expect("declared join").as_slice() {
-        [JoinOutcome::Assessed(assessment)] => assessment.clone(),
+        [JoinOutcome::Assessed(assessment)] => Assessment {
+            settled: assessment.settled,
+            permitted: assessment.permitted,
+            outstanding: assessment.outstanding.clone(),
+            violations: assessment.violations.clone(),
+        },
         other => panic!("{join}: {other:?}"),
     }
 }
@@ -217,7 +238,7 @@ fn a_predicate_join_is_unsupported_and_neither_settled_nor_not() {
         else {
             panic!("{join}: {result:?}");
         };
-        assert_eq!(*cause, UnsupportedCause::Assessment(expected), "{join}");
+        assert_eq!(cause, &UnsupportedCause::Assessment(expected), "{join}");
         assert_eq!(construct.node, dynamic.named("control", join));
     }
 }
@@ -319,9 +340,18 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
     use filament_protocol::ids::WorkflowInstanceId;
     let dynamic = Dynamic::with("workflow", 3);
     let refused = |identity: &[u8]| {
+        let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+        let context = owner.context();
         let mut facts = history(&dynamic, "JoinAll", "w1", vec![JoinEvent::Settled]);
-        facts[0].workflow = WorkflowInstanceId::new(identity, "w");
-        outcomes(&dynamic, &facts)
+        facts[0].workflow =
+            WorkflowInstanceId::new(identity, "w", &context).expect("identity fits bounds");
+        assess_joins(
+            dynamic.linked().declarations(),
+            &facts,
+            |node| dynamic.construct(node),
+            &context,
+        )
+        .map(|_| ())
     };
     assert_eq!(
         refused(b"\xff\xfe"),

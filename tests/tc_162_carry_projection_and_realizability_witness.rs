@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
     pub mod standin;
@@ -57,6 +58,8 @@ fn carried(
         .as_ref()
         .map(|record| record.to_bytes().expect("the record has a wire projection"));
     let expected_artifact = result.artifact;
+    let bounds = support::limits::bounds_with_cancel(cancel.clone());
+    let mut context = support::limits::context_for(&bounds);
     let mut boundary = Boundary::new();
     serve(
         &mut boundary,
@@ -71,7 +74,7 @@ fn carried(
         &asked,
         output_admission,
         CertificationPolicy::AdmitAny,
-        cancel,
+        &mut context,
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result {
         result: carried,
@@ -118,8 +121,7 @@ fn a_decisive_witness_is_carried_with_the_retained_source_identities() {
         ProtocolClaimKind::LocalProjection,
         result,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -138,8 +140,7 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
             SettlementBasis::DecisiveCounterexample,
         ),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -149,19 +150,22 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
 #[trace("TC-162", "FR-152-AC-3")]
 fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
     let dynamic = Dynamic::with("workflow", 3);
-    let steps = vec![
-        ValuePathStep::Field("a".to_owned()),
-        ValuePathStep::Index(2),
-        ValuePathStep::Index(0),
-        ValuePathStep::Field("a".to_owned()),
-        ValuePathStep::Index(2),
-    ];
+    let steps = || {
+        vec![
+            ValuePathStep::Field("a".to_owned()),
+            ValuePathStep::Index(2),
+            ValuePathStep::Index(0),
+            ValuePathStep::Field("a".to_owned()),
+            ValuePathStep::Index(2),
+        ]
+    };
+    let expected_steps = steps();
     let mut result = Sentinel::new(
         "long",
         Truth::Violated,
         SettlementBasis::DecisiveCounterexample,
     );
-    result.witness = Some(witness(&dynamic, steps.clone()));
+    result.witness = Some(witness(&dynamic, steps()));
     let mut boundary = Boundary::new();
     serve(
         &mut boundary,
@@ -174,18 +178,17 @@ fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");
     };
     let record = result.witness.expect("the witness");
-    assert_eq!(record.value_path.steps.len(), steps.len());
-    for (actual, expected) in record.value_path.steps.iter().zip(&steps) {
+    assert_eq!(record.value_path.steps.len(), expected_steps.len());
+    for (actual, expected) in record.value_path.steps.iter().zip(&expected_steps) {
         match (actual, expected) {
             (ValuePathStep::Field(actual), ValuePathStep::Field(expected)) => {
                 assert_eq!(actual, expected);
@@ -227,11 +230,10 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
             ClaimRequest::<&'static str, _, _>::Protocol(bound.clone()),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let alone: Vec<ClaimDisposition<&str, _, _, _>> = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
@@ -239,11 +241,10 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
         &[],
         &[ClaimRequest::Protocol(bound)],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert!(matches!(
         &together[0],
@@ -272,11 +273,10 @@ fn a_projected_local_artifact_is_carried_unchanged() {
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result {
         result: carried, ..
@@ -321,11 +321,10 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
             declarations,
             &request(&dynamic, KIND, &["Head"]),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         );
         assert!(matches!(
             outcome,
@@ -348,11 +347,10 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
         declarations,
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");

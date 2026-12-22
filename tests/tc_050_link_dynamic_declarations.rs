@@ -4,6 +4,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use filament_checked::model::protocol::CheckedOutstanding;
@@ -37,11 +38,15 @@ fn each_lifetime_kind_is_linked_with_its_checked_node() {
             population,
             lifetime,
             ..
-        } = &declared.replication
+        } = dynamic
+            .linked()
+            .declarations()
+            .role_replication(&role)
+            .expect("replication is in FSL's linked occurrence schema")
         else {
-            panic!("a replicated role, got {:?}", declared.replication);
+            panic!("a replicated role");
         };
-        assert_eq!(*lifetime, expected);
+        assert_eq!(lifetime, &expected);
         assert_eq!(population.as_str(), "workers");
         let static_role = dynamic.named("role", "S");
         assert_eq!(
@@ -49,8 +54,12 @@ fn each_lifetime_kind_is_linked_with_its_checked_node() {
                 .linked()
                 .declarations()
                 .role(&static_role)
-                .map(|role| role.replication.clone()),
-            Some(RoleReplication::Static)
+                .and_then(|_| dynamic
+                    .linked()
+                    .declarations()
+                    .role_replication(&static_role))
+                .is_some_and(|replication| matches!(replication, RoleReplication::Static)),
+            true
         );
     }
 }
@@ -61,8 +70,8 @@ fn the_authored_bound_is_carried_exactly() {
     for max in [1, 3, 7] {
         let dynamic = Dynamic::with("workflow", max);
         let role = dynamic.named("role", "R");
-        let declared = dynamic.linked().declarations().role(&role).expect("linked");
-        assert_eq!(declared.max(), Some(max));
+        let _declared = dynamic.linked().declarations().role(&role).expect("linked");
+        assert_eq!(dynamic.linked().declarations().role_max(&role), Some(max));
     }
     // A static role has no population and so no bound; none is supplied.
     let dynamic = Dynamic::with("workflow", 3);
@@ -71,14 +80,18 @@ fn the_authored_bound_is_carried_exactly() {
         .declarations()
         .role(&dynamic.named("role", "S"))
         .expect("linked");
-    assert_eq!(declared.max(), None);
+    assert_eq!(
+        dynamic.linked().declarations().role_max(&declared.node),
+        None
+    );
 }
 
 #[test]
 #[trace("TC-050", "FR-050-AC-3")]
 fn linking_twice_is_equal_and_mints_no_instance() {
     let dynamic = Dynamic::with("workflow", 3);
-    let again = link(dynamic.package(), dynamic.clause()).expect("links again");
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let again = link(dynamic.package(), dynamic.clause(), &owner.context()).expect("links again");
     assert_eq!(dynamic.linked().declarations(), again.declarations());
     // A role declaration holds the checked node and the authored group only:
     // one entry per authored role, none per instance.

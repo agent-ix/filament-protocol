@@ -5,17 +5,16 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use std::{cell::Cell, convert::Infallible};
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
-use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, ResourceAccountant,
-};
 use filament_protocol::conformance::{
     engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
 };
@@ -86,7 +85,7 @@ fn dispatch_projections(
     tamper: impl Fn(usize, &mut filament_protocol::dispatch::ProtocolRequest<()>),
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> (Vec<Request>, Vec<Disposition>) {
     let call = Cell::new(0usize);
     let mut boundary = ProviderBoundary::<Binding<()>, EngineResult>::new();
@@ -125,7 +124,7 @@ fn dispatch_projections(
         &requests,
         output_admission,
         certification,
-        cancel,
+        context,
     );
     (requests, dispositions)
 }
@@ -136,11 +135,6 @@ fn record_of(
     requests: &[Request],
     dispositions: Vec<Disposition>,
 ) -> Result<ScenarioEvidence, Unexecuted> {
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::Node, 1000)
-        .expect("a positive grant");
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let manifest = manifest();
     let key = key();
     compose(
@@ -149,8 +143,6 @@ fn record_of(
             scenario: SCENARIO,
             manifest: &manifest,
             value_owners: &[(VALUE, &key)],
-            budget: &budget,
-            usage,
             criterion: CRITERION,
         },
         requests,
@@ -180,27 +172,17 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = record_of(&requests, dispositions).expect("every component is retained");
     assert_eq!(record.contract, INTAKE_CONTRACT);
     assert!(matches!(record.resolution, ResolutionState::Full { .. }));
     assert_eq!(record.value_owners[0].owner, "example-owner");
     assert_eq!(record.value_owners[0].revision, "rev-1");
-    // An absent grant stays absent; a grant stays a grant.
-    let figure = |name: &str| {
-        record
-            .budget
-            .iter()
-            .find(|figure| figure.dimension == name)
-            .expect("every dimension is retained")
-    };
-    assert_eq!(figure("node").granted, Some(1000));
-    assert_eq!(figure("edge").granted, None);
+    assert!(record.budget.is_empty());
 
     let mut store = MemoryEvidence::new();
     let document = serde_json::to_value(&record).expect("the owner's value serialises");
@@ -223,11 +205,10 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let alone = record_of(&requests, dispositions).expect("composes");
     let (requests, dispositions) = dispatch_projections(
@@ -235,11 +216,10 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let together = record_of(&requests, dispositions).expect("composes");
     let (alone, together) = (identities(&alone), identities(&together));
@@ -262,11 +242,10 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let satisfied = record_of(&requests, dispositions).expect("composes");
     let satisfied = identities(&satisfied);
@@ -287,11 +266,10 @@ fn two_claims_of_one_kind_and_axes_are_told_apart_by_position() {
         &["bounded-static", "bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = record_of(&requests, dispositions).expect("composes");
     let identities = identities(&record);
@@ -316,11 +294,10 @@ fn a_refused_claim_keeps_its_kind() {
             request.fragment.roles.push(node("NoSuchRole"));
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert!(matches!(
         &dispositions[0],
@@ -353,12 +330,9 @@ fn a_refused_claim_keeps_its_kind() {
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         std::slice::from_ref(&composition),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ClaimDisposition::Composition(refused) = &dispositions[0] else {
         panic!("a composition disposition");
@@ -382,7 +356,13 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
     let certificate_subject = fixture.subject();
     let checked_subject = ProtocolCheckSubject {
-        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        model: {
+            let bounds = support::limits::bounds_with_cancel(Cancel::new());
+            let context = support::limits::context_for(&bounds);
+            checked_model_subject(&certificate_subject.model, &context)
+                .expect("the model subject read completes")
+                .expect("a checked model subject")
+        },
         protocol: certificate_subject.protocol,
         over: certificate_subject.over,
         roles: certificate_subject.roles,
@@ -390,6 +370,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         memory: certificate_subject.memory,
     };
     ProtocolItem {
+        clocks: fsl_replay::SettlementClockSelection::Configured(Vec::new()),
         request: ProtocolCheckRequest {
             subject,
             workers: 1,
@@ -414,8 +395,11 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
+        value: *support::limits::Owner::new(filament_exact::Cancel::new())
+            .bounds()
+            .limits(),
     }
 }
 
@@ -444,7 +428,7 @@ fn conformance_claim(fixture: &Realizability) -> filament_protocol::dispatch::Pr
 fn conformance_result(
     fixture: &Realizability,
     output_admission: &mut OutputAdmission,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Option<ConformanceResult> {
     match dispatch(
         &mut checked(fixture),
@@ -452,7 +436,7 @@ fn conformance_result(
         &conformance_claim(fixture),
         output_admission,
         CertificationPolicy::AdmitAny,
-        cancel,
+        context,
     ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) => Some(result),
         _ => None,
@@ -463,9 +447,6 @@ fn compose_conformance<G: BackendResult>(
     requests: &[ClaimRequest<G, (), CheckedNodeId>],
     dispositions: Vec<ClaimDisposition<G, (), CheckedNodeId, ConformanceResult>>,
 ) -> ScenarioEvidence {
-    let budget = Budget::nothing_granted();
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let manifest = manifest();
     compose(
         &Scenario {
@@ -473,8 +454,6 @@ fn compose_conformance<G: BackendResult>(
             scenario: SCENARIO,
             manifest: &manifest,
             value_owners: &[],
-            budget: &budget,
-            usage,
             criterion: CRITERION,
         },
         requests,
@@ -491,19 +470,17 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let requested_result = conformance_result(
         &sound,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker decides the claim");
     let disposition_result = conformance_result(
         &sound,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker decides the same claim again");
     let record = compose_conformance(
@@ -524,19 +501,17 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let requested_result = conformance_result(
         &deadlocked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker settles a record");
     let disposition_result = conformance_result(
         &deadlocked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker settles the same record again");
     let record = compose_conformance(
@@ -556,11 +531,10 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &[],
         std::slice::from_ref(&request),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = compose_conformance(std::slice::from_ref(&request), dispositions);
     assert_eq!(
@@ -577,9 +551,6 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
 #[trace("TC-179", "FR-206-AC-3")]
 fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
     let dynamic = worked(PICK, CANCELLED);
-    let budget = Budget::nothing_granted();
-    let inventory = production_inventory().expect("the inventory reconciles");
-    let usage = ResourceAccountant::new(budget.clone(), &inventory).usage();
     let key = key();
     let compose_with = |manifest: &VersionLockManifest, owners: &[(&str, &EntryKey)]| {
         let (requests, dispositions) = dispatch_projections(
@@ -587,11 +558,10 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
             &["bounded-static"],
             untampered,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         );
         compose(
             &Scenario {
@@ -599,8 +569,6 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
                 scenario: SCENARIO,
                 manifest,
                 value_owners: owners,
-                budget: &budget,
-                usage,
                 criterion: CRITERION,
             },
             &requests,
@@ -645,11 +613,10 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
         &["bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     dispositions.clear();
     assert_eq!(

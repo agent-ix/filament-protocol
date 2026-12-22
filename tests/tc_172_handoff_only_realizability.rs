@@ -5,12 +5,13 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_protocol::dispatch::BackendResult;
-use fsl_analyze::protocol_analysis::ProtocolAnalysisArtifact;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
 use fsl_replay::{runtime_value_path_json, Cancel, CertificationPolicy, SettlementBasis, Truth};
@@ -26,8 +27,7 @@ fn a_handoff_only_subject_proves_a_protocol_every_role_can_tell_apart() {
     let result = settle(
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -48,21 +48,22 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     let result = settle(
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
-    let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-        panic!("a realizability result");
-    };
+    let found = result
+        .artifact()
+        .expect("a realizability artifact")
+        .realizability_outcome()
+        .expect("a realizability outcome");
     let AnalysisOutcome::Refuted(RealizabilityCounterexample::IndistinguishableHistories {
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };
@@ -74,8 +75,8 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     );
     assert_eq!(carried.decision_path, separating_witness.decision_path);
     assert_eq!(
-        carried.deciding_element,
-        separating_witness.deciding_element
+        format!("{:?}", carried.deciding_element),
+        format!("{:?}", separating_witness.deciding_element)
     );
     assert_eq!(carried.index, separating_witness.index);
     assert_eq!(carried.trace_position, separating_witness.trace_position);
@@ -84,13 +85,19 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     assert!(carried.operands.is_none());
     assert!(separating_witness.operands.is_none());
     let mut path_admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
+    let bounds = support::limits::bounds_with_cancel(Cancel::new());
+    let storage = support::limits::storage();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
     assert_eq!(
-        runtime_value_path_json(&carried.value_path, Some(&mut path_admission))
+        runtime_value_path_json(&carried.value_path, Some(&mut path_admission), &wire_limits,)
             .expect("the carried path has a wire projection"),
-        runtime_value_path_json(&separating_witness.value_path, Some(&mut path_admission),)
-            .expect("the artifact path has a wire projection")
+        runtime_value_path_json(
+            &separating_witness.value_path,
+            Some(&mut path_admission),
+            &wire_limits,
+        )
+        .expect("the artifact path has a wire projection")
     );
 }

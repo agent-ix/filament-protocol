@@ -8,37 +8,38 @@ description = "Strict consumer boundary for accepted native Filament protocol pa
 publish = false
 
 [dependencies]
-# FSL main, followed by branch; Cargo.lock holds the commit. `fsl-command` owns
+# FSL bounded-execution track. Every FSL crate shares one source revision.
+# `fsl-command` owns
 # `checked_handoff` (FSL FR-517), which publishes `Selection` (the admission
 # compares an admitted package with it) and the in-process handoff writer the
 # tests call.
-fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
+fsl-foundation = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # The bytes-only identity and equality files (FSL FR-531, FR-533).
-fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-package = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # The checked-package evaluation entries (FSL FR-390, FR-520, FR-531, FR-533).
-fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-eval = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # The channel overflow, loss selector and outstanding vocabulary (FSL FR-308,
 # FR-218) the declarations retain, and the wire graph that keys protocol nodes in tests.
-fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-semantics = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # The capability-backend registry and candidate sets (FSL FR-075, FR-290), the
 # truth and settlement-basis vocabulary and the separating-witness record.
-fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # The protocol analysis engine and its `analyze` item adapters (FSL ADR-036).
-fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "532da20abfdef4f4e0a2e498ba28d279de87bbb4" }
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "d4d9096c732b1e6c374c502eb9f53f9a98b148f6" }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "39fdb64c5bac78ab8833d646c97ebc1ba77cd1c3" }
+fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
+fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec" }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
 # Contract IR's checked-package reader (FR-043); the one reader of the format.
 # Keep this revision aligned with the Contract IR pin in the selected FSL commit.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "ac524cd0665b32931998fb0d90b4e16ac70b36c3" }
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", branch = "track/bounded-exec" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "track/bounded-exec" }
 # Owner of the scenario record Quoin's intake takes (FR-206): `ScenarioEvidence`
 # and `write_scenario_evidence`. Default features only; `schema` stays off.
 quoin-evidence = { git = "https://github.com/agent-ix/quoin", branch = "main" }
-filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", branch = "main" }
+filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", tag = "v0.3.1" }
 # Owner of the claim-strength vocabulary (EA FR-022). Only the serde-only
 # `claim-strength` feature: no serde_json, no arbitrary_precision.
 engineering-assurance = { version = "=0.7.1", git = "https://github.com/agent-ix/engineering-assurance", branch = "main", default-features = false, features = ["claim-strength"] }
@@ -49,13 +50,13 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main"
 
 [dev-dependencies]
 # The owner's static-bundle test fixture (tc_003_compensation).
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "802cb0601eb36323111d00d49659f2c4a5529c99", features = ["test-support"] }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "track/bounded-exec", features = ["test-support"] }
 # FSL's public front end, which a realizability subject is built from in tests
 # (a `CheckedPackage` is FSL's in-process form; the handoff does not carry it).
-fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
-fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043" }
+fsl-cst = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
+fsl-forms = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 # `package_inputs` is only public with FSL's test-support surface.
-fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", rev = "2045504277de7fd9150031eb37c5ae641ef27043", features = ["test-support"] }
+fsl-command = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec", features = ["test-support"] }
 # The counterexample wire spells a state key as unpadded URL-safe base64 (FSpec
 # FR-433); the replay tests spell the keys FSL's own system computes.
 base64 = "0.22"

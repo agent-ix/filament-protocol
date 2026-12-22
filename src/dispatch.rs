@@ -20,7 +20,9 @@ use std::collections::BTreeMap;
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::BackendId;
 use fsl_package::protocol_view::Delivery;
 use fsl_replay::spine::ProtocolAnalysisRecord;
@@ -288,6 +290,15 @@ pub trait BackendResult {
 /// The settlement of one requested claim.
 #[derive(Debug)]
 pub enum ProtocolOutcome<R, B> {
+    /// Bounded execution stopped before a verdict.
+    Stopped {
+        /// The exact stop returned by the owner.
+        stop: filament_exact::Stop,
+        /// The portable record produced from that same owner and context.
+        record: Box<StopRecord>,
+        /// The binding the claim was requested against.
+        binding: B,
+    },
     /// The selected backend answered, or the claim settled `unsupported`.
     Settled(ClaimSettlement<R, B>),
     /// FR-290 settled the request itself `invalid-request`
@@ -313,6 +324,8 @@ impl<R: BackendResult, B> ProtocolOutcome<R, B> {
         match self {
             Self::Settled(ClaimSettlement::Result { result, .. }) => decided_truth(result),
             Self::Settled(ClaimSettlement::Disposition(_))
+            | Self::Settled(ClaimSettlement::Stopped { .. })
+            | Self::Stopped { .. }
             | Self::InvalidRequest { .. }
             | Self::Refused(_) => Truth::Unavailable,
         }
@@ -545,6 +558,13 @@ pub(crate) enum Rejected {
     NoRunRecord,
     /// A result and its run record could not be compared.
     Failed(crate::disposition::FailureCause),
+    /// Bounded witness comparison stopped under the caller's owner.
+    Stopped {
+        /// The original bounded stop.
+        stop: filament_exact::Stop,
+        /// Its record from the same caller context.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+    },
 }
 
 impl From<DispositionRefusal> for Rejected {
@@ -585,10 +605,10 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
     (capability, requested): (Capability, Option<&BackendId>),
     claim_of: impl FnOnce(&B) -> K,
     mark_selected: impl FnOnce(&mut B, BackendId),
-    refuse: impl FnOnce(&R, &B, &mut OutputAdmission) -> Option<Rejected>,
+    refuse: impl FnOnce(&R, &B, &mut OutputAdmission, &EvalContext<'_>) -> Option<Rejected>,
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &fsl_replay::Cancel,
+    context: &mut EvalContext<'_>,
 ) -> ProtocolOutcome<R, B> {
     let (selected, mut binding) = match select(&boundary.registry, capability, requested, binding) {
         Ok(selected) => selected,
@@ -605,10 +625,19 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
         binding,
         output_admission,
         certification,
-        cancel,
+        context,
     ) {
+        ClaimSettlement::Stopped {
+            stop,
+            record,
+            premises,
+        } => ProtocolOutcome::Stopped {
+            stop,
+            record,
+            binding: premises,
+        },
         ClaimSettlement::Result { result, premises } => {
-            match refuse(&result, &premises, output_admission) {
+            match refuse(&result, &premises, output_admission, context) {
                 Some(Rejected::Refused(refusal)) => ProtocolOutcome::Refused(refusal),
                 Some(Rejected::NoRunRecord) => {
                     ProtocolOutcome::Settled(ClaimSettlement::Disposition(
@@ -628,6 +657,11 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
                         crate::disposition::FailedDisposition { cause, premises },
                     )))
                 }
+                Some(Rejected::Stopped { stop, record }) => ProtocolOutcome::Stopped {
+                    stop,
+                    record,
+                    binding: premises,
+                },
                 None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
             }
         }
@@ -646,7 +680,7 @@ pub fn dispatch<A, P>(
     request: &ProtocolRequest<A>,
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &fsl_replay::Cancel,
+    context: &mut EvalContext<'_>,
 ) -> ProtocolOutcome<P, Binding<A>>
 where
     A: Clone,
@@ -662,12 +696,18 @@ where
         (request.kind.capability(), request.backend.as_ref()),
         Clone::clone,
         |binding, selected| binding.selected = Some(selected),
-        |result, binding, admission| {
-            carry_refusal(request.kind, result, &binding.request.sources, admission)
+        |result, binding, admission, context| {
+            carry_refusal(
+                request.kind,
+                result,
+                &binding.request.sources,
+                admission,
+                context,
+            )
         },
         output_admission,
         certification,
-        cancel,
+        context,
     )
 }
 
@@ -677,12 +717,13 @@ where
 /// it is refused, and without the record it settles `unsupported`. A result
 /// whose basis is not decisive carries no witness. The witness is compared with
 /// the record's, never read, normalised or reordered.
-#[implements("FR-302-AC-3")]
+#[implements("FR-302-AC-1", "FR-302-AC-3", "NFR-002-AC-2")]
 fn carry_refusal<R: BackendResult>(
     kind: ProtocolClaimKind,
     result: &R,
     sources: &[CheckedNodeId],
     output_admission: &mut OutputAdmission,
+    context: &EvalContext<'_>,
 ) -> Option<Rejected> {
     if kind == ProtocolClaimKind::FiniteReplay {
         return carry_replay_refusal(result, sources);
@@ -710,10 +751,31 @@ fn carry_refusal<R: BackendResult>(
     if record.truth() != result.truth() || record.basis() != result.basis() {
         return Some(DispositionRefusal::RecordNotTheResults.into());
     }
-    match record.witness_is(witness, output_admission) {
+    match record.witness_is(
+        witness,
+        output_admission,
+        context.bounds(),
+        context.builder(),
+    ) {
         Ok(true) => None,
         Ok(false) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
         Err(CauseCodecError::Shape(_)) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
+        Err(fsl_replay::CauseCodecError::ValueWire(
+            fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+        )) => match context.portable_stop(stop.clone(), None) {
+            Ok(record) => Some(Rejected::Stopped { stop, record }),
+            Err(not_stop) => Some(Rejected::Failed(
+                crate::disposition::FailureCause::NotAStop(not_stop.0),
+            )),
+        },
+        Err(CauseCodecError::Stopped(stop) | CauseCodecError::IdentityComparison(stop)) => {
+            match context.portable_stop(stop.clone(), None) {
+                Ok(record) => Some(Rejected::Stopped { stop, record }),
+                Err(not_stop) => Some(Rejected::Failed(
+                    crate::disposition::FailureCause::NotAStop(not_stop.0),
+                )),
+            }
+        }
         Err(error) => Some(Rejected::Failed(
             crate::disposition::FailureCause::WitnessComparison(error.to_string()),
         )),
@@ -774,7 +836,7 @@ pub fn dispatch_claims<G, A, T, P>(
     requests: &[ClaimRequest<G, A, T>],
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &fsl_replay::Cancel,
+    context: &mut EvalContext<'_>,
 ) -> Vec<ClaimDisposition<G, A, T, P>>
 where
     G: Clone,
@@ -794,13 +856,13 @@ where
                 request,
                 output_admission,
                 certification,
-                cancel,
+                context,
             )),
             ClaimRequest::Composition(request) => {
                 ClaimDisposition::Composition(decide(components, request))
             }
             ClaimRequest::Refinement(request) => {
-                ClaimDisposition::Refinement(decide_refinement(components, request))
+                ClaimDisposition::Refinement(decide_refinement(components, request, context))
             }
         })
         .collect()

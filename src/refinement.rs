@@ -39,19 +39,23 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::ObjectReference;
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageV2};
+use filament_exact::{Needed, ObjectReference, PhysicalStop, Stop, StorageLease};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::protocol_step_view;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::StepKind;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::value_wire::ValueWireError;
 use fsl_package::wire_id::WireGraph;
 use fsl_package::RoleReplication;
 use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
 use fsl_replay::{
-    ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, SettlementBasis,
-    StateIndex, Truth, UnsteppedConstruct,
+    CauseCodecError, ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError,
+    SettlementBasis, StateIndex, Truth, UnsteppedConstruct,
 };
+use ix_trace_rs::implements;
 
 use crate::assume_guarantee::{bind_fragment, owner};
 use crate::closure::AssessmentExecution;
@@ -106,6 +110,18 @@ pub struct TransitionSystem {
     assumptions: Vec<CheckedNodeId>,
     unsupported: Vec<UnsteppedConstruct>,
     incomplete: Option<String>,
+    stopped: Option<Stopped>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Stopped {
+    stop: Stop,
+    record: Box<StopRecord>,
+}
+
+enum SystemBuildFailure {
+    Stopped(Stop),
+    Incomplete(&'static str),
 }
 
 impl TransitionSystem {
@@ -161,6 +177,7 @@ impl TransitionSystem {
         package: &CheckedPackageV2,
         view: ProtocolStepView,
         observed: &[CheckedNodeId],
+        context: &EvalContext<'_>,
     ) -> Self {
         let held = |unsupported, incomplete| Self {
             initial: StateId(0),
@@ -169,11 +186,35 @@ impl TransitionSystem {
             assumptions: Vec::new(),
             unsupported,
             incomplete,
+            stopped: None,
         };
         match view {
             ProtocolStepView::Unsupported(found) => held(found, None),
-            ProtocolStepView::Steps(steps) => Self::from_steps(package, &steps, observed)
-                .unwrap_or_else(|why| held(Vec::new(), Some(why.to_owned()))),
+            ProtocolStepView::Steps(steps) => {
+                match Self::from_steps(package, &steps, observed, context) {
+                    Ok(system) => system,
+                    Err(SystemBuildFailure::Incomplete(why)) => {
+                        held(Vec::new(), Some(why.to_owned()))
+                    }
+                    Err(SystemBuildFailure::Stopped(stop)) => {
+                        match context.portable_stop(stop.clone(), None) {
+                            Ok(record) => Self {
+                                initial: StateId(0),
+                                final_states: Vec::new(),
+                                transitions: Vec::new(),
+                                assumptions: Vec::new(),
+                                unsupported: Vec::new(),
+                                incomplete: None,
+                                stopped: Some(Stopped { stop, record }),
+                            },
+                            Err(not_stop) => held(
+                                Vec::new(),
+                                Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
+                            ),
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -181,11 +222,12 @@ impl TransitionSystem {
         package: &CheckedPackageV2,
         steps: &ProtocolSteps,
         observed: &[CheckedNodeId],
-    ) -> Result<Self, &'static str> {
+        context: &EvalContext<'_>,
+    ) -> Result<Self, SystemBuildFailure> {
         let id = |at: StateIndex| {
             u32::try_from(at.0)
                 .map(StateId)
-                .map_err(|_| "a state index is beyond a state id")
+                .map_err(|_| SystemBuildFailure::Incomplete("a state index is beyond a state id"))
         };
         let mut transitions = Vec::with_capacity(steps.steps.len());
         for step in &steps.steps {
@@ -229,17 +271,36 @@ impl TransitionSystem {
             // One wire graph and one key per node, read once for every
             // required clause.
             let nodes = &package.resolved_graph().nodes;
-            let graph = WireGraph::new(nodes.iter().map(|node| &node.node_id))
-                .map_err(|_| "the package has no wire identities")?;
-            let keyed: Vec<_> = nodes
-                .iter()
-                .filter_map(|node| Some((graph.key(&node.node_id).ok()?, &node.node_id)))
-                .collect();
+            let graph = WireGraph::new(
+                nodes.iter().map(|node| &node.node_id),
+                context.bounds(),
+                context.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_package::wire_id::WireIdError::Stopped(stop) => {
+                    SystemBuildFailure::Stopped(stop)
+                }
+                _ => SystemBuildFailure::Incomplete("the package has no wire identities"),
+            })?;
+            let mut keyed = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let key = graph
+                    .key(&node.node_id, context.bounds(), context.builder())
+                    .map_err(|error| match error {
+                        fsl_package::wire_id::WireIdError::Stopped(stop) => {
+                            SystemBuildFailure::Stopped(stop)
+                        }
+                        _ => SystemBuildFailure::Incomplete("the package has no wire identities"),
+                    })?;
+                keyed.push((key, &node.node_id));
+            }
             for required in required {
                 let (_, clause) = keyed
                     .iter()
                     .find(|(key, _)| *key == required.clause)
-                    .ok_or("a required temporal clause names no node")?;
+                    .ok_or(SystemBuildFailure::Incomplete(
+                        "a required temporal clause names no node",
+                    ))?;
                 assumptions.push((*clause).clone());
             }
         }
@@ -254,6 +315,7 @@ impl TransitionSystem {
             assumptions,
             unsupported: Vec::new(),
             incomplete: None,
+            stopped: None,
         })
     }
 }
@@ -270,9 +332,44 @@ pub fn step_system(
     subject: &ProtocolSubject<'_>,
     fragment: &Fragment,
     max_states: usize,
+    context: &mut EvalContext<'_>,
 ) -> TransitionSystem {
-    match protocol_step_view(package, protocol, subject, max_states) {
-        Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels),
+    match protocol_step_view(package, protocol, subject, max_states, context) {
+        Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels, context),
+        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => {
+            if let Some(stop) = expansion.kernel.map(|stop| *stop) {
+                match context.portable_stop(stop.clone(), None) {
+                    Ok(record) => TransitionSystem {
+                        initial: StateId(0),
+                        final_states: Vec::new(),
+                        transitions: Vec::new(),
+                        assumptions: Vec::new(),
+                        unsupported: Vec::new(),
+                        incomplete: None,
+                        stopped: Some(Stopped { stop, record }),
+                    },
+                    Err(not_stop) => TransitionSystem {
+                        initial: StateId(0),
+                        final_states: Vec::new(),
+                        transitions: Vec::new(),
+                        assumptions: Vec::new(),
+                        unsupported: Vec::new(),
+                        incomplete: Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
+                        stopped: None,
+                    },
+                }
+            } else {
+                TransitionSystem {
+                    initial: StateId(0),
+                    final_states: Vec::new(),
+                    transitions: Vec::new(),
+                    assumptions: Vec::new(),
+                    unsupported: Vec::new(),
+                    incomplete: Some(expansion.cause.to_string()),
+                    stopped: None,
+                }
+            }
+        }
         Err(refusal) => TransitionSystem {
             initial: StateId(0),
             final_states: Vec::new(),
@@ -280,6 +377,7 @@ pub fn step_system(
             assumptions: Vec::new(),
             unsupported: Vec::new(),
             incomplete: Some(refusal.to_string()),
+            stopped: None,
         },
     }
 }
@@ -418,6 +516,10 @@ pub struct Refinement {
     /// The FR-302 trace-position witness of a refuted claim, FSL's own
     /// record; `None` for any other verdict.
     pub witness: Option<RefinementWitness>,
+    /// Retained owner charge for the explored graph frontier and findings.
+    _storage: Option<StorageLease>,
+    /// Retained owner charge for the request and stronger-assumption copies.
+    _request_storage: StorageLease,
 }
 
 /// What a decided refinement is. The precedence is `Unsupported`, then
@@ -503,6 +605,7 @@ impl Refinement {
     fn derive_witness(
         &self,
         root: &AssessedRoot,
+        context: &EvalContext<'_>,
     ) -> Result<Option<RefinementWitness>, RefinementWitnessError> {
         if self.verdict() != Verdict::Refuted {
             return Ok(None);
@@ -525,7 +628,14 @@ impl Refinement {
                 None => return Ok(None),
             },
         };
-        RefinementWitness::new(root, deciding, position).map(Some)
+        RefinementWitness::new(
+            root,
+            deciding,
+            position,
+            context.bounds(),
+            context.builder(),
+        )
+        .map(Some)
     }
 }
 
@@ -535,6 +645,13 @@ impl Refinement {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum RefinementOutcome {
+    /// Bounded execution stopped before a refinement verdict.
+    Stopped {
+        /// The exact stop returned by the owner.
+        stop: Stop,
+        /// The portable record produced from that same owner and context.
+        record: Box<StopRecord>,
+    },
     /// The procedure decided the claim.
     Decided(Refinement),
     /// The claim is refused under FR-030; it holds no success.
@@ -545,50 +662,109 @@ pub enum RefinementOutcome {
 /// go on forever.
 struct Graph {
     initial: StateId,
+    state_capacity: usize,
     finals: BTreeSet<StateId>,
     succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>>,
     divergent: BTreeSet<StateId>,
+    _storage: StorageLease,
 }
 
 impl Graph {
-    fn new(system: &TransitionSystem) -> Self {
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn bounded(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
+        Self::build(system, context)
+    }
+
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2", "NFR-002-AC-3")]
+    fn build(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
+        let state_capacity = system
+            .transitions
+            .len()
+            .checked_mul(2)
+            .and_then(|states| states.checked_add(system.final_states.len()))
+            .and_then(|states| states.checked_add(1))
+            .ok_or_else(refinement_capacity_stop)?;
+        let transition_bytes = system.transitions.iter().try_fold(0usize, |total, step| {
+            context.bounds().poll()?;
+            let label_bytes = match &step.label {
+                Label::Internal => std::mem::size_of::<Label>(),
+                Label::Observable(action) => checked_node_clone_bytes(&action.channel)
+                    .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Action>()))
+                    .ok_or_else(refinement_capacity_stop)?,
+            };
+            total
+                .checked_add(std::mem::size_of::<(StateId, Label, StateId)>() + 96)
+                .and_then(|bytes| bytes.checked_add(label_bytes))
+                .ok_or_else(refinement_capacity_stop)
+        })?;
+        let estimate = Some(transition_bytes)
+            .and_then(|bytes| {
+                system
+                    .final_states
+                    .len()
+                    .checked_mul(std::mem::size_of::<StateId>() + 32)
+                    .and_then(|finals| bytes.checked_add(finals))
+            })
+            .and_then(|bytes| {
+                state_capacity
+                    .checked_mul((std::mem::size_of::<StateId>() + 32) * 3)
+                    .and_then(|temporary| bytes.checked_add(temporary))
+            })
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(refinement_capacity_stop)?;
+        context.bounds().poll()?;
+        let storage = context.builder().reserve(estimate)?;
         let mut succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>> = BTreeMap::new();
         for step in &system.transitions {
+            context.bounds().poll()?;
             succ.entry(step.from)
                 .or_default()
                 .insert((step.label.clone(), step.to));
         }
-        let internal = |state: &StateId, among: &BTreeSet<StateId>| {
-            succ.get(state).is_some_and(|steps| {
-                steps
-                    .iter()
-                    .any(|(label, to)| *label == Label::Internal && among.contains(to))
-            })
-        };
         // The greatest set in which every state has an internal step into it.
         let sources: BTreeSet<StateId> = succ.keys().copied().collect();
-        let mut divergent: BTreeSet<StateId> = sources
-            .iter()
-            .copied()
-            .filter(|state| internal(state, &sources))
-            .collect();
+        let mut divergent = BTreeSet::new();
+        for state in &sources {
+            context.bounds().poll()?;
+            if let Some(steps) = succ.get(state) {
+                for (label, to) in steps {
+                    context.bounds().poll()?;
+                    if *label == Label::Internal && sources.contains(to) {
+                        divergent.insert(*state);
+                        break;
+                    }
+                }
+            }
+        }
         loop {
-            let keep: BTreeSet<StateId> = divergent
-                .iter()
-                .copied()
-                .filter(|state| internal(state, &divergent))
-                .collect();
+            context.bounds().poll()?;
+            let mut keep = BTreeSet::new();
+            for state in &divergent {
+                context.bounds().poll()?;
+                if let Some(steps) = succ.get(state) {
+                    for (label, to) in steps {
+                        context.bounds().poll()?;
+                        if *label == Label::Internal && divergent.contains(to) {
+                            keep.insert(*state);
+                            break;
+                        }
+                    }
+                }
+            }
             if keep.len() == divergent.len() {
                 break;
             }
             divergent = keep;
         }
-        Self {
+        context.bounds().poll()?;
+        Ok(Self {
             initial: system.initial,
+            state_capacity,
             finals: system.final_states.iter().copied().collect(),
             succ,
             divergent,
-        }
+            _storage: storage,
+        })
     }
 
     fn steps(&self, state: StateId) -> impl Iterator<Item = &(Label, StateId)> {
@@ -602,55 +778,314 @@ impl Graph {
     }
 
     /// `set` with every state reachable from it by internal steps.
-    fn closure(&self, set: &BTreeSet<StateId>) -> BTreeSet<StateId> {
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn closure(
+        &self,
+        set: &BTreeSet<StateId>,
+        context: &EvalContext<'_>,
+    ) -> Result<BTreeSet<StateId>, Stop> {
+        context.bounds().poll()?;
+        let capacity = self.state_capacity.max(set.len());
+        let bytes = capacity
+            .checked_mul((std::mem::size_of::<StateId>() + 32) * 2)
+            .ok_or_else(refinement_capacity_stop)?;
+        let _scratch = context
+            .builder()
+            .reserve(u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?)?;
         let mut seen = set.clone();
-        let mut stack: Vec<StateId> = set.iter().copied().collect();
+        let mut stack = Vec::new();
+        stack
+            .try_reserve(capacity)
+            .map_err(|_| refinement_capacity_stop())?;
+        stack.extend(set.iter().copied());
         while let Some(state) = stack.pop() {
+            context.bounds().poll()?;
             for (label, to) in self.steps(state) {
+                context.bounds().poll()?;
                 if *label == Label::Internal && seen.insert(*to) {
                     stack.push(*to);
                 }
             }
         }
-        seen
+        Ok(seen)
     }
 
     /// The closure of the states `set` reaches by the observable `action`.
-    fn after(&self, set: &BTreeSet<StateId>, action: &Action) -> BTreeSet<StateId> {
-        let reached = set
-            .iter()
-            .flat_map(|state| self.steps(*state))
-            .filter(|(label, _)| matches!(label, Label::Observable(node) if node == action))
-            .map(|(_, to)| *to)
-            .collect();
-        self.closure(&reached)
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn after(
+        &self,
+        set: &BTreeSet<StateId>,
+        action: &Action,
+        context: &EvalContext<'_>,
+    ) -> Result<BTreeSet<StateId>, Stop> {
+        context.bounds().poll()?;
+        let capacity = self.state_capacity.max(set.len());
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<StateId>() + 32)
+            .ok_or_else(refinement_capacity_stop)?;
+        let _scratch = context
+            .builder()
+            .reserve(u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?)?;
+        let mut reached = BTreeSet::new();
+        for state in set {
+            context.bounds().poll()?;
+            for (label, to) in self.steps(*state) {
+                context.bounds().poll()?;
+                if matches!(label, Label::Observable(node) if node == action) {
+                    reached.insert(*to);
+                }
+            }
+        }
+        self.closure(&reached, context)
     }
 
     /// Whether the specification, in any of `set`, can continue, and none of
     /// them is itself a non-final state with no step: an implementation that
     /// follows a specification branch which stops there refines it (FR-301),
     /// as one that follows a branch which diverges does.
-    fn can_outlast_a_stop(&self, set: &BTreeSet<StateId>) -> bool {
+    fn can_outlast_a_stop(
+        &self,
+        set: &BTreeSet<StateId>,
+        context: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
         let stops = |state: &StateId| self.steps(*state).next().is_none();
-        set.iter().any(|state| !stops(state))
-            && !set
-                .iter()
-                .any(|state| stops(state) && !self.finals.contains(state))
+        let mut can_continue = false;
+        let mut nonfinal_stop = false;
+        for state in set {
+            context.bounds().poll()?;
+            can_continue |= !stops(state);
+            nonfinal_stop |= stops(state) && !self.finals.contains(state);
+        }
+        Ok(can_continue && !nonfinal_stop)
     }
 
-    fn start(&self) -> BTreeSet<StateId> {
-        self.closure(&BTreeSet::from([self.initial]))
+    fn start(&self, context: &EvalContext<'_>) -> Result<BTreeSet<StateId>, Stop> {
+        self.closure(&BTreeSet::from([self.initial]), context)
     }
 }
 
+fn checked_node_clone_bytes(node: &CheckedNodeId) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<CheckedNodeId>()
+        .checked_add(node.package.len())?
+        .checked_add(
+            node.path
+                .len()
+                .checked_mul(std::mem::size_of::<CheckedNodePathSegment>())?,
+        )?;
+    for segment in &node.path {
+        let extra = match segment {
+            CheckedNodePathSegment::Name(name) => name.len(),
+            CheckedNodePathSegment::Dependency { package, .. } => package.len(),
+            CheckedNodePathSegment::Node(_) => 0,
+            CheckedNodePathSegment::Index(_) | CheckedNodePathSegment::Operand(_) => 0,
+        };
+        bytes = bytes.checked_add(extra)?;
+    }
+    Some(bytes)
+}
+
+fn checked_node_identity_bytes(node: &CheckedNodeId) -> Option<usize> {
+    checked_node_clone_bytes(node)?.checked_sub(std::mem::size_of::<CheckedNodeId>())
+}
+
+fn checked_action_clone_bytes(action: &Action) -> Option<usize> {
+    std::mem::size_of::<Action>().checked_add(checked_node_clone_bytes(&action.channel)?)
+}
+
+fn checked_transition_clone_bytes(step: &Transition) -> Option<usize> {
+    checked_transition_clone_bytes_for(&step.label)
+}
+
+fn checked_transition_clone_bytes_for(label: &Label) -> Option<usize> {
+    let label = match label {
+        Label::Internal => 0,
+        Label::Observable(action) => checked_action_clone_bytes(action)?,
+    };
+    std::mem::size_of::<Transition>().checked_add(label)
+}
+
+fn checked_transition_vec_clone_bytes(steps: &[Transition]) -> Option<usize> {
+    steps.iter().try_fold(0usize, |bytes, step| {
+        bytes.checked_add(checked_transition_clone_bytes(step)?)
+    })
+}
+
+fn refinement_allocation_stop(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
+}
+
+#[derive(Default)]
+struct DebugSize(usize);
+
+impl std::fmt::Write for DebugSize {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.0 = self.0.checked_add(value.len()).ok_or(std::fmt::Error)?;
+        Ok(())
+    }
+}
+
+/// Conservative retained-byte estimate for the variable data copied into a
+/// decided refinement. `CheckedNodeId` owns its package and named path bytes;
+/// the other vectors contribute their element storage. Object references clone
+/// their admitted storage handles, so their bytes remain owned by that store.
+fn request_copy_bytes(
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> Result<usize, Stop> {
+    fn add(total: &mut usize, bytes: usize) -> Result<(), Stop> {
+        *total = total
+            .checked_add(bytes)
+            .ok_or_else(refinement_capacity_stop)?;
+        Ok(())
+    }
+    fn add_node(
+        total: &mut usize,
+        node: &CheckedNodeId,
+        context: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        context.bounds().poll()?;
+        let mut bytes = std::mem::size_of::<CheckedNodeId>()
+            .checked_add(node.package.len())
+            .and_then(|total| {
+                node.path
+                    .len()
+                    .checked_mul(std::mem::size_of::<CheckedNodePathSegment>())
+                    .and_then(|path| total.checked_add(path))
+            })
+            .ok_or_else(refinement_capacity_stop)?;
+        for segment in &node.path {
+            context.bounds().poll()?;
+            let extra = match segment {
+                CheckedNodePathSegment::Name(name) => name.len(),
+                CheckedNodePathSegment::Dependency { package, .. } => package.len(),
+                CheckedNodePathSegment::Node(_)
+                | CheckedNodePathSegment::Index(_)
+                | CheckedNodePathSegment::Operand(_) => 0,
+            };
+            bytes = bytes
+                .checked_add(extra)
+                .ok_or_else(refinement_capacity_stop)?;
+        }
+        add(total, bytes)
+    }
+
+    let mut total = std::mem::size_of::<RefinementRequest>();
+    add(&mut total, std::mem::size_of::<Fragment>())?;
+    add(
+        &mut total,
+        request
+            .fragment
+            .channels
+            .len()
+            .checked_mul(std::mem::size_of::<CheckedNodeId>())
+            .ok_or_else(refinement_capacity_stop)?,
+    )?;
+    for node in &request.fragment.channels {
+        add_node(&mut total, node, context)?;
+    }
+    add(
+        &mut total,
+        request
+            .fragment
+            .roles
+            .len()
+            .checked_mul(std::mem::size_of::<CheckedNodeId>())
+            .ok_or_else(refinement_capacity_stop)?,
+    )?;
+    for node in &request.fragment.roles {
+        add_node(&mut total, node, context)?;
+    }
+    for node in &request.sources {
+        add_node(&mut total, node, context)?;
+    }
+    for node in &request.assumptions {
+        add_node(&mut total, node, context)?;
+    }
+    for side in [&request.implementation, &request.specification] {
+        context.bounds().poll()?;
+        add(&mut total, std::mem::size_of::<Side>())?;
+        add_node(&mut total, &side.node, context)?;
+        add(&mut total, std::mem::size_of::<TransitionSystem>())?;
+        add(
+            &mut total,
+            side.system
+                .final_states
+                .len()
+                .checked_mul(std::mem::size_of::<StateId>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        add(
+            &mut total,
+            side.system
+                .transitions
+                .len()
+                .checked_mul(std::mem::size_of::<Transition>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        for transition in &side.system.transitions {
+            context.bounds().poll()?;
+            if let Label::Observable(action) = &transition.label {
+                add_node(&mut total, &action.channel, context)?;
+            }
+        }
+        for node in &side.system.assumptions {
+            add_node(&mut total, node, context)?;
+        }
+        add(
+            &mut total,
+            side.system
+                .unsupported
+                .len()
+                .checked_mul(std::mem::size_of::<UnsteppedConstruct>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        for construct in &side.system.unsupported {
+            context.bounds().poll()?;
+            match construct {
+                UnsteppedConstruct::ActivationOnEach(node)
+                | UnsteppedConstruct::ReplicatedRole(node) => add_node(&mut total, node, context)?,
+                UnsteppedConstruct::Construct(_) | UnsteppedConstruct::Refused(_) => {
+                    let mut debug_size = DebugSize::default();
+                    std::fmt::Write::write_fmt(&mut debug_size, format_args!("{construct:?}"))
+                        .map_err(|_| refinement_capacity_stop())?;
+                    add(&mut total, debug_size.0)?;
+                }
+            }
+        }
+        if let Some(incomplete) = &side.system.incomplete {
+            add(&mut total, incomplete.len())?;
+        }
+    }
+    if let Some(observation) = &request.assessed_root.observation {
+        add(&mut total, observation.authority.len())?;
+        add(&mut total, observation.identity.len())?;
+    }
+    add(&mut total, std::mem::size_of::<Option<ObjectReference>>())?;
+    Ok(total)
+}
+
 /// The observable actions along `run`, in order.
-fn visible(run: &[Transition]) -> Vec<Action> {
-    run.iter()
-        .filter_map(|step| match &step.label {
-            Label::Observable(action) => Some(action.clone()),
-            Label::Internal => None,
-        })
-        .collect()
+fn visible_bounded(
+    run: &[Transition],
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Action>, Stop> {
+    let mut actions = Vec::new();
+    for step in run {
+        context.bounds().poll()?;
+        if let Label::Observable(action) = &step.label {
+            reserve_refinement_bytes(
+                storage,
+                checked_action_clone_bytes(action).ok_or_else(refinement_capacity_stop)?,
+                context,
+            )?;
+            actions
+                .try_reserve(1)
+                .map_err(|_| refinement_capacity_stop())?;
+            actions.push(action.clone());
+        }
+    }
+    Ok(actions)
 }
 
 /// A product state: an implementation state and the specification states
@@ -662,29 +1097,90 @@ struct Explored {
     findings: BTreeSet<Counterexample>,
     states: usize,
     complete: bool,
+    storage: Option<StorageLease>,
+}
+
+fn refinement_capacity_stop() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
+}
+
+fn refinement_storage_bytes(states: usize, set_width: usize) -> Result<u64, Stop> {
+    let per_state = std::mem::size_of::<Node>()
+        .checked_add(std::mem::size_of::<Transition>() * 2)
+        .and_then(|bytes| {
+            set_width
+                .checked_mul(std::mem::size_of::<StateId>() + 32)
+                .and_then(|set| bytes.checked_add(set))
+        })
+        .and_then(|bytes| bytes.checked_add(160))
+        .ok_or_else(refinement_capacity_stop)?;
+    states
+        .checked_mul(per_state)
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(refinement_capacity_stop)
+}
+
+fn reserve_refinement_bytes(
+    storage: &mut StorageLease,
+    bytes: usize,
+    context: &EvalContext<'_>,
+) -> Result<(), Stop> {
+    context.bounds().poll()?;
+    let bytes = u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?;
+    let total = storage
+        .bytes()
+        .checked_add(bytes)
+        .ok_or_else(refinement_capacity_stop)?;
+    storage.resize(total)
 }
 
 /// The implementation run that first reached `node`.
-fn run_to(parents: &BTreeMap<Node, Option<(Node, Transition)>>, node: &Node) -> Vec<Transition> {
+fn run_to(
+    parents: &BTreeMap<Node, Option<(Node, Transition)>>,
+    node: &Node,
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Transition>, Stop> {
     let mut run = Vec::new();
     let mut at = node;
     while let Some(Some((before, step))) = parents.get(at) {
+        reserve_refinement_bytes(
+            storage,
+            checked_transition_clone_bytes(step).ok_or_else(refinement_capacity_stop)?,
+            context,
+        )?;
+        run.try_reserve(1).map_err(|_| refinement_capacity_stop())?;
         run.push(step.clone());
         at = before;
     }
     run.reverse();
-    run
+    Ok(run)
 }
 
 /// The internal steps from `state`, within `divergent`, until a state repeats.
-fn lasso(graph: &Graph, state: StateId) -> Vec<Transition> {
+fn lasso(
+    graph: &Graph,
+    state: StateId,
+    retained: &mut StorageLease,
+    scratch: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Transition>, Stop> {
     let mut steps = Vec::new();
-    let mut seen = BTreeSet::from([state]);
+    reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
+    let mut seen = BTreeSet::new();
+    seen.insert(state);
     let mut at = state;
     while let Some((_, to)) = graph
         .steps(at)
         .find(|(label, to)| *label == Label::Internal && graph.divergent.contains(to))
     {
+        reserve_refinement_bytes(retained, std::mem::size_of::<Transition>(), context)?;
+        reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
+        steps
+            .try_reserve(1)
+            .map_err(|_| refinement_capacity_stop())?;
         steps.push(Transition {
             from: at,
             label: Label::Internal,
@@ -695,42 +1191,90 @@ fn lasso(graph: &Graph, state: StateId) -> Vec<Transition> {
         }
         at = *to;
     }
-    steps
+    Ok(steps)
+}
+
+fn make_counterexample(
+    fault: Fault,
+    implementation: Vec<Transition>,
+    trace_run: &[Transition],
+    reached: &BTreeSet<StateId>,
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Counterexample, Stop> {
+    let reached_bytes = reached
+        .len()
+        .checked_mul(std::mem::size_of::<StateId>() + 32)
+        .ok_or_else(refinement_capacity_stop)?;
+    reserve_refinement_bytes(storage, reached_bytes, context)?;
+    let trace = visible_bounded(trace_run, storage, context)?;
+    context.bounds().poll()?;
+    Ok(Counterexample {
+        fault,
+        implementation,
+        specification: SpecSide {
+            trace,
+            reached: reached.clone(),
+        },
+    })
 }
 
 /// Breadth-first exploration of the product, shortest runs first.
-fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> Explored {
-    let start: Node = (implementation.initial, specification.start());
+#[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2", "NFR-002-AC-3")]
+fn explore(
+    implementation: &Graph,
+    specification: &Graph,
+    max_states: usize,
+    context: &EvalContext<'_>,
+) -> Result<Explored, Stop> {
+    context.bounds().poll()?;
+    let mut storage = context.builder().reserve(0)?;
+    let set_width = specification.state_capacity;
     let mut findings = BTreeSet::new();
     let mut parents: BTreeMap<Node, Option<(Node, Transition)>> = BTreeMap::new();
     let mut complete = true;
     if max_states == 0 {
-        return Explored {
+        return Ok(Explored {
             findings,
             states: 0,
             complete: false,
-        };
+            storage: Some(storage),
+        });
     }
+    let mut frontier_bytes = refinement_storage_bytes(1, set_width)?;
+    let mut transition_identity_bytes = 0usize;
+    storage.resize(frontier_bytes)?;
+    context.bounds().poll()?;
+    let start: Node = (implementation.initial, specification.start(context)?);
+    let mut queue = VecDeque::new();
+    queue
+        .try_reserve(1)
+        .map_err(|_| refinement_capacity_stop())?;
     parents.insert(start.clone(), None);
-    let mut queue = VecDeque::from([start]);
+    queue.push_back(start);
     while let Some(node) = queue.pop_front() {
+        context.bounds().poll()?;
         let (state, spec_set) = &node;
-        let counterexample =
-            |fault, run: Vec<Transition>, trace_run: &[Transition]| Counterexample {
-                fault,
-                implementation: run,
-                specification: SpecSide {
-                    trace: visible(trace_run),
-                    reached: spec_set.clone(),
-                },
-            };
-        let run = run_to(&parents, &node);
+        let mut scratch = context.builder().reserve(0)?;
+        let run = run_to(&parents, &node, &mut scratch, context)?;
         let stuck = implementation.steps(*state).next().is_none();
         if stuck
             && !implementation.finals.contains(state)
-            && specification.can_outlast_a_stop(spec_set)
+            && specification.can_outlast_a_stop(spec_set, context)?
         {
-            findings.insert(counterexample(Fault::Deadlock, run.clone(), &run));
+            let clone_bytes =
+                checked_transition_vec_clone_bytes(&run).ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+            let copy = run.clone();
+            let finding = make_counterexample(
+                Fault::Deadlock,
+                copy,
+                &run,
+                &spec_set,
+                &mut storage,
+                context,
+            )?;
+            findings.insert(finding);
         }
         // Reported where the divergence starts, not at every state along it.
         let diverges = |at: &Node| {
@@ -740,33 +1284,82 @@ fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> 
         let starts_here = diverges(&node)
             && !matches!(parents.get(&node), Some(Some((before, _))) if diverges(before));
         if starts_here {
-            let lasso = lasso(implementation, *state);
-            findings.insert(counterexample(
+            let lasso = lasso(implementation, *state, &mut storage, &mut scratch, context)?;
+            let clone_bytes =
+                checked_transition_vec_clone_bytes(&run).ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+            let copy = run.clone();
+            let finding = make_counterexample(
                 Fault::Divergence { lasso },
-                run.clone(),
+                copy,
                 &run,
-            ));
+                spec_set,
+                &mut storage,
+                context,
+            )?;
+            findings.insert(finding);
         }
         for (label, to) in implementation.steps(*state) {
+            context.bounds().poll()?;
+            // This edge's temporary transition and specification subset die
+            // before the next edge. Their lease must die with them instead of
+            // accumulating as an implicit edge-count ceiling.
+            let mut edge_scratch = context.builder().reserve(0)?;
+            let transition_bytes =
+                checked_transition_clone_bytes_for(label).ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut edge_scratch, transition_bytes, context)?;
             let step = Transition {
                 from: *state,
                 label: label.clone(),
                 to: *to,
             };
             let next_set = match label {
-                Label::Internal => spec_set.clone(),
+                Label::Internal => {
+                    let bytes = spec_set
+                        .len()
+                        .checked_mul(std::mem::size_of::<StateId>() + 32)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    reserve_refinement_bytes(&mut edge_scratch, bytes, context)?;
+                    spec_set.clone()
+                }
                 Label::Observable(action) => {
-                    let after = specification.after(spec_set, action);
+                    let bytes = set_width
+                        .checked_mul(std::mem::size_of::<StateId>() + 32)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    reserve_refinement_bytes(&mut edge_scratch, bytes, context)?;
+                    let after = specification.after(spec_set, action, context)?;
                     if after.is_empty() {
+                        let clone_bytes = checked_transition_vec_clone_bytes(&run)
+                            .ok_or_else(refinement_capacity_stop)?;
+                        reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+                        reserve_refinement_bytes(
+                            &mut storage,
+                            checked_action_clone_bytes(action)
+                                .ok_or_else(refinement_capacity_stop)?,
+                            context,
+                        )?;
+                        reserve_refinement_bytes(
+                            &mut storage,
+                            checked_transition_clone_bytes(&step)
+                                .ok_or_else(refinement_capacity_stop)?,
+                            context,
+                        )?;
                         let mut offending = run.clone();
+                        offending
+                            .try_reserve(1)
+                            .map_err(|_| refinement_capacity_stop())?;
                         offending.push(step);
-                        findings.insert(counterexample(
+                        let finding = make_counterexample(
                             Fault::ExtraTrace {
                                 action: action.clone(),
                             },
                             offending,
                             &run,
-                        ));
+                            spec_set,
+                            &mut storage,
+                            context,
+                        )?;
+                        findings.insert(finding);
                         continue;
                     }
                     after
@@ -780,15 +1373,59 @@ fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> 
                 complete = false;
                 continue;
             }
+            let next_transition_identity_bytes = transition_identity_bytes
+                .checked_add(match &step.label {
+                    Label::Internal => 0,
+                    Label::Observable(action) => checked_node_identity_bytes(&action.channel)
+                        .ok_or_else(refinement_capacity_stop)?,
+                })
+                .ok_or_else(refinement_capacity_stop)?;
+            let next_count = parents
+                .len()
+                .checked_add(1)
+                .ok_or_else(refinement_capacity_stop)?;
+            let next_frontier = refinement_storage_bytes(next_count, set_width)?
+                .checked_add(
+                    u64::try_from(next_transition_identity_bytes)
+                        .map_err(|_| refinement_capacity_stop())?,
+                )
+                .ok_or_else(refinement_capacity_stop)?;
+            if next_frontier > frontier_bytes {
+                reserve_refinement_bytes(
+                    &mut storage,
+                    usize::try_from(next_frontier - frontier_bytes)
+                        .map_err(|_| refinement_capacity_stop())?,
+                    context,
+                )?;
+                frontier_bytes = next_frontier;
+                transition_identity_bytes = next_transition_identity_bytes;
+            }
+            context.bounds().poll()?;
+            queue
+                .try_reserve(1)
+                .map_err(|_| refinement_capacity_stop())?;
             parents.insert(next.clone(), Some((node.clone(), step)));
             queue.push_back(next);
         }
     }
-    Explored {
+    Ok(Explored {
         findings,
         states: parents.len(),
         complete,
-    }
+        storage: Some(storage),
+    })
+}
+
+fn explore_systems(
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> Result<Explored, Stop> {
+    context.bounds().poll()?;
+    let implementation = Graph::bounded(&request.implementation.system, context)?;
+    context.bounds().poll()?;
+    let specification = Graph::bounded(&request.specification.system, context)?;
+    context.bounds().poll()?;
+    explore(&implementation, &specification, request.max_states, context)
 }
 
 impl Counterexample {
@@ -796,47 +1433,72 @@ impl Counterexample {
     /// starts at its initial state and every step is one of its transitions;
     /// the specification side is exactly what the specification reaches on
     /// the run's observable trace; and the fault holds there.
+    ///
+    /// # Errors
+    ///
+    /// Returns the request owner's typed Stop if either graph or any replay
+    /// scan cannot continue under its bounds or storage budget.
     #[must_use]
-    pub fn replay(&self, request: &RefinementRequest) -> bool {
-        let implementation = Graph::new(&request.implementation.system);
-        let specification = Graph::new(&request.specification.system);
-        let Some(end) = walk(
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    pub fn replay(
+        &self,
+        request: &RefinementRequest,
+        context: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let implementation = Graph::bounded(&request.implementation.system, context)?;
+        let specification = Graph::bounded(&request.specification.system, context)?;
+        let mut retained = context.builder().reserve(0)?;
+        let retained_bytes = refinement_storage_bytes(
+            1,
+            specification
+                .succ
+                .len()
+                .saturating_add(specification.finals.len())
+                .saturating_add(1),
+        )?;
+        reserve_refinement_bytes(
+            &mut retained,
+            usize::try_from(retained_bytes).map_err(|_| refinement_capacity_stop())?,
+            context,
+        )?;
+        let Some(end) = walk_bounded(
             &implementation,
             implementation.initial,
             &self.implementation,
-        ) else {
-            return false;
+            context,
+        )?
+        else {
+            return Ok(false);
         };
-        let reached = self
-            .specification
-            .trace
-            .iter()
-            .fold(specification.start(), |set, action| {
-                specification.after(&set, action)
-            });
-        if reached.is_empty() || reached != self.specification.reached {
-            return false;
+        let mut reached = specification.start(context)?;
+        for action in &self.specification.trace {
+            reached = specification.after(&reached, action, context)?;
         }
-        let shown = visible(&self.implementation);
-        match &self.fault {
+        if reached.is_empty() || reached != self.specification.reached {
+            return Ok(false);
+        }
+        let mut scratch = context.builder().reserve(0)?;
+        let shown = visible_bounded(&self.implementation, &mut scratch, context)?;
+        Ok(match &self.fault {
             Fault::ExtraTrace { action } => {
-                let mut expected = self.specification.trace.clone();
-                expected.push(action.clone());
+                let trace = &self.specification.trace;
                 self.implementation
                     .last()
                     .is_some_and(|last| last.label == Label::Observable(action.clone()))
-                    && shown == expected
-                    && specification.after(&reached, action).is_empty()
+                    && shown.len() == trace.len().saturating_add(1)
+                    && shown.get(..trace.len()) == Some(trace.as_slice())
+                    && shown.last() == Some(action)
+                    && specification.after(&reached, action, context)?.is_empty()
             }
             Fault::Deadlock => {
                 shown == self.specification.trace
                     && implementation.steps(end).next().is_none()
                     && !implementation.finals.contains(&end)
-                    && specification.can_outlast_a_stop(&reached)
+                    && specification.can_outlast_a_stop(&reached, context)?
             }
             Fault::Divergence { lasso } => {
-                let Some(back) = walk(&implementation, end, lasso) else {
-                    return false;
+                let Some(back) = walk_bounded(&implementation, end, lasso, context)? else {
+                    return Ok(false);
                 };
                 // The last step returns to a state the lasso already left.
                 let left: BTreeSet<StateId> = std::iter::once(end)
@@ -848,16 +1510,27 @@ impl Counterexample {
                     && left.contains(&back)
                     && reached.iter().all(|q| !specification.divergent.contains(q))
             }
-        }
+        })
     }
 }
 
 /// The state `steps` leads to from `from`, when each is a transition of
 /// `graph` that starts where the previous one ended.
-fn walk(graph: &Graph, from: StateId, steps: &[Transition]) -> Option<StateId> {
-    steps.iter().try_fold(from, |at, step| {
-        (step.from == at && graph.has(step)).then_some(step.to)
-    })
+fn walk_bounded(
+    graph: &Graph,
+    from: StateId,
+    steps: &[Transition],
+    context: &EvalContext<'_>,
+) -> Result<Option<StateId>, Stop> {
+    let mut at = from;
+    for step in steps {
+        context.bounds().poll()?;
+        if step.from != at || !graph.has(step) {
+            return Ok(None);
+        }
+        at = step.to;
+    }
+    Ok(Some(at))
 }
 
 impl StrongerAssumption {
@@ -943,8 +1616,8 @@ fn undecidable(components: &[&Declarations], request: &RefinementRequest) -> Vec
     let mut found = Vec::new();
     for node in &request.fragment.roles {
         let replicated = owner(components, node)
-            .and_then(|declarations| declarations.role(node))
-            .is_some_and(|role| !matches!(role.replication, RoleReplication::Static));
+            .and_then(|declarations| declarations.role_replication(node))
+            .is_some_and(|replication| !matches!(replication, RoleReplication::Static));
         if replicated {
             found.push(Undecidable::DynamicRole(node.clone()));
         }
@@ -980,20 +1653,71 @@ fn undecidable(components: &[&Declarations], request: &RefinementRequest) -> Vec
 }
 
 /// The assumptions in `rested` that `offered` does not hold, each once.
-fn unoffered<'a, T: Ord>(rested: &'a [T], offered: &[T]) -> BTreeSet<&'a T> {
-    let offered: BTreeSet<&T> = offered.iter().collect();
+fn for_each_unoffered<T: Ord>(
+    rested: &[T],
+    offered: &[T],
+    context: &EvalContext<'_>,
+    mut visit: impl FnMut(&T) -> Result<(), Stop>,
+) -> Result<(), Stop> {
+    for assumption in rested {
+        context.bounds().poll()?;
+        let mut is_offered = false;
+        for offered_assumption in offered {
+            context.bounds().poll()?;
+            if offered_assumption == assumption {
+                is_offered = true;
+                break;
+            }
+        }
+        if !is_offered {
+            visit(assumption)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn unoffered<'a, T: Ord>(rested: &'a [T], offered: &'a [T]) -> impl Iterator<Item = &'a T> + 'a {
     rested
         .iter()
         .filter(|assumption| !offered.contains(assumption))
-        .collect()
 }
 
 /// Decide one `refinement` claim (FR-301): bind it, then run the procedure.
 /// A `refines` or `refuted` verdict needs a source identity to be attributed
 /// to (FR-030).
-pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> RefinementOutcome {
+#[implements(
+    "FR-301-AC-4",
+    "FR-302-AC-1",
+    "FR-204-AC-1",
+    "NFR-002-AC-1",
+    "NFR-002-AC-2"
+)]
+pub fn decide(
+    components: &[&Declarations],
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> RefinementOutcome {
+    if let Err(stop) = context.bounds().poll() {
+        return match context.portable_stop(stop.clone(), None) {
+            Ok(record) => RefinementOutcome::Stopped { stop, record },
+            Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+        };
+    }
     if let Err(refusal) = bind(components, request) {
         return RefinementOutcome::Refused(refusal);
+    }
+    if let Some(stopped) = [
+        &request.implementation.system,
+        &request.specification.system,
+    ]
+    .into_iter()
+    .find_map(|system| system.stopped.as_ref())
+    {
+        return RefinementOutcome::Stopped {
+            stop: stopped.stop.clone(),
+            record: stopped.record.clone(),
+        };
     }
     let sides = [
         &request.implementation.system,
@@ -1005,43 +1729,128 @@ pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> Refi
         .iter()
         .all(|system| system.unsupported.is_empty() && system.incomplete.is_none());
     let explored = if steppable {
-        explore(
-            &Graph::new(&request.implementation.system),
-            &Graph::new(&request.specification.system),
-            request.max_states,
-        )
+        match explore_systems(request, context) {
+            Ok(explored) => explored,
+            Err(stop) => {
+                return match context.portable_stop(stop.clone(), None) {
+                    Ok(record) => RefinementOutcome::Stopped { stop, record },
+                    Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+                };
+            }
+        }
     } else {
         Explored {
             findings: BTreeSet::new(),
             states: 0,
             complete: sides.iter().all(|system| system.incomplete.is_none()),
+            storage: None,
         }
     };
-    let stronger_assumptions: BTreeSet<StrongerAssumption> = [
-        (Party::Implementation, &request.implementation),
-        (Party::Specification, &request.specification),
-    ]
-    .into_iter()
-    .flat_map(|(party, side)| {
-        unoffered(&side.system.assumptions, &request.assumptions)
-            .into_iter()
-            .map(move |assumption| StrongerAssumption {
-                party,
-                assumption: assumption.clone(),
-                offered: request.assumptions.clone(),
-            })
-    })
-    .collect();
+    let output = (|| -> Result<(Vec<StrongerAssumption>, StorageLease), Stop> {
+        let request_copy_bytes = request_copy_bytes(request, context)?;
+        let stronger = [
+            (Party::Implementation, &request.implementation),
+            (Party::Specification, &request.specification),
+        ];
+        let mut stronger_count = 0usize;
+        let mut stronger_bytes = 0usize;
+        let mut offered_bytes = 0usize;
+        for node in &request.assumptions {
+            context.bounds().poll()?;
+            offered_bytes = offered_bytes
+                .checked_add(checked_node_clone_bytes(node).ok_or_else(refinement_capacity_stop)?)
+                .ok_or_else(refinement_capacity_stop)?;
+        }
+        for (_, side) in stronger {
+            for_each_unoffered(
+                &side.system.assumptions,
+                &request.assumptions,
+                context,
+                |assumption| {
+                    stronger_count = stronger_count
+                        .checked_add(1)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    stronger_bytes = stronger_bytes
+                        .checked_add(std::mem::size_of::<StrongerAssumption>())
+                        .and_then(|bytes| {
+                            checked_node_clone_bytes(assumption)
+                                .and_then(|node_bytes| bytes.checked_add(node_bytes))
+                        })
+                        .and_then(|bytes| bytes.checked_add(offered_bytes))
+                        .ok_or_else(refinement_capacity_stop)?;
+                    Ok(())
+                },
+            )?;
+        }
+        let output_bytes = request_copy_bytes
+            .checked_add(stronger_bytes)
+            .ok_or_else(refinement_capacity_stop)?;
+        context.bounds().poll()?;
+        let request_storage = context
+            .builder()
+            .reserve(u64::try_from(output_bytes).map_err(|_| refinement_capacity_stop())?)?;
+        let mut stronger_assumptions = Vec::new();
+        stronger_assumptions
+            .try_reserve_exact(stronger_count)
+            .map_err(|_| {
+                let bytes = stronger_count
+                    .checked_mul(std::mem::size_of::<StrongerAssumption>())
+                    .unwrap_or(usize::MAX);
+                refinement_allocation_stop(bytes)
+            })?;
+        for (party, side) in stronger {
+            for_each_unoffered(
+                &side.system.assumptions,
+                &request.assumptions,
+                context,
+                |assumption| {
+                    let mut offered = Vec::new();
+                    offered
+                        .try_reserve_exact(request.assumptions.len())
+                        .map_err(|_| refinement_allocation_stop(offered_bytes))?;
+                    offered.extend(request.assumptions.iter().cloned());
+                    stronger_assumptions.push(StrongerAssumption {
+                        party,
+                        assumption: assumption.clone(),
+                        offered,
+                    });
+                    Ok(())
+                },
+            )?;
+        }
+        stronger_assumptions.sort();
+        stronger_assumptions.dedup();
+        Ok((stronger_assumptions, request_storage))
+    })();
+    let (stronger_assumptions, request_storage) = match output {
+        Ok(output) => output,
+        Err(stop) => {
+            return match context.portable_stop(stop.clone(), None) {
+                Ok(record) => RefinementOutcome::Stopped { stop, record },
+                Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+            };
+        }
+    };
     let mut refinement = Refinement {
         request: request.clone(),
         undecidable: undecidable(components, request),
         counterexamples: explored.findings.into_iter().collect(),
-        stronger_assumptions: stronger_assumptions.into_iter().collect(),
+        stronger_assumptions,
         explored: explored.states,
         complete: explored.complete,
         witness: None,
+        _storage: explored.storage,
+        _request_storage: request_storage,
     };
-    refinement.witness = refinement.carried_witness();
+    refinement.witness = match refinement.carried_witness(context) {
+        Ok(witness) => witness,
+        Err(stop) => {
+            return match context.portable_stop(stop.clone(), None) {
+                Ok(record) => RefinementOutcome::Stopped { stop, record },
+                Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+            };
+        }
+    };
     match carry_refusal(&refinement) {
         Some(refusal) => RefinementOutcome::Refused(refusal),
         None => RefinementOutcome::Decided(refinement),
@@ -1051,14 +1860,28 @@ pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> Refi
 impl Refinement {
     /// The witness built under the request's assessed root, when the claim is
     /// refuted and the root is whole and FSL writes the record.
-    fn carried_witness(&self) -> Option<RefinementWitness> {
+    #[implements("FR-302-AC-1", "NFR-002-AC-2")]
+    fn carried_witness(
+        &self,
+        context: &EvalContext<'_>,
+    ) -> Result<Option<RefinementWitness>, Stop> {
         let subject = &self.request.assessed_root;
-        let root = AssessedRoot::new(Some(AssessedRootDraft {
+        let Ok(root) = AssessedRoot::new(Some(AssessedRootDraft {
             observation: subject.observation.clone(),
             object: subject.object.clone(),
-        }))
-        .ok()?;
-        self.derive_witness(&root).ok().flatten()
+        })) else {
+            return Ok(None);
+        };
+        match self.derive_witness(&root, context) {
+            Ok(witness) => Ok(witness),
+            Err(RefinementWitnessError::Shape(CauseCodecError::ValueWire(
+                ValueWireError::Stopped(stop),
+            ))) => Err(stop),
+            Err(RefinementWitnessError::Shape(
+                CauseCodecError::Stopped(stop) | CauseCodecError::IdentityComparison(stop),
+            )) => Err(stop),
+            Err(_) => Ok(None),
+        }
     }
 }
 
@@ -1086,9 +1909,17 @@ fn carry_refusal(refinement: &Refinement) -> Option<DispositionRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+    use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
-    use super::unoffered;
+    use super::{
+        checked_node_clone_bytes, checked_transition_clone_bytes, unoffered, Action, CheckedNodeId,
+        CheckedNodePathSegment, Graph, Label, StateId, StepKind, Transition, TransitionSystem,
+    };
 
     // The pure set difference that compares the assumptions a system rests on
     // with the offered ones, over plain values. The same criteria over real
@@ -1098,22 +1929,144 @@ mod tests {
     #[test]
     #[trace("TC-204", "FR-204-AC-1")]
     fn systems_resting_on_exactly_the_offered_assumptions_have_no_stronger_one() {
-        assert!(unoffered(&["head", "tail"], &["head", "tail"]).is_empty());
-        assert!(unoffered(&["head"], &["head", "tail"]).is_empty());
+        assert_eq!(unoffered(&["head", "tail"], &["head", "tail"]).count(), 0);
+        assert_eq!(unoffered(&["head"], &["head", "tail"]).count(), 0);
     }
 
     #[test]
     #[trace("TC-204", "FR-204-AC-2")]
     fn an_assumption_not_offered_is_named_once_in_order() {
         let rested = ["new", "head", "block", "new"];
-        let found: Vec<_> = unoffered(&rested, &["head"]).into_iter().collect();
+        let mut found: Vec<_> = unoffered(&rested, &["head"]).collect();
+        found.sort();
+        found.dedup();
         assert_eq!(found, [&"block", &"new"]);
     }
 
     #[test]
     #[trace("TC-204", "FR-204-AC-3")]
     fn offered_assumptions_nothing_rests_on_change_nothing() {
-        assert!(unoffered::<&str>(&[], &["head", "tail"]).is_empty());
-        assert!(unoffered::<&str>(&[], &[]).is_empty());
+        assert_eq!(unoffered::<&str>(&[], &["head", "tail"]).count(), 0);
+        assert_eq!(unoffered::<&str>(&[], &[]).count(), 0);
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-2")]
+    fn graph_admission_preserves_the_request_cancellation_cause() {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            cancel.clone(),
+        );
+        let context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        cancel.cancel(CancelCause::Requested);
+        let system = TransitionSystem {
+            initial: StateId(0),
+            final_states: Vec::new(),
+            transitions: vec![Transition {
+                from: StateId(0),
+                label: Label::Internal,
+                to: StateId(1),
+            }],
+            assumptions: Vec::new(),
+            unsupported: Vec::new(),
+            incomplete: None,
+            stopped: None,
+        };
+        assert!(matches!(
+            Graph::bounded(&system, &context),
+            Err(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ));
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn closure_admits_a_source_with_many_terminal_targets() {
+        let target_count = 64u32;
+        let system = TransitionSystem {
+            initial: StateId(0),
+            final_states: Vec::new(),
+            transitions: (1..=target_count)
+                .map(|target| Transition {
+                    from: StateId(0),
+                    label: Label::Internal,
+                    to: StateId(target),
+                })
+                .collect(),
+            assumptions: Vec::new(),
+            unsupported: Vec::new(),
+            incomplete: None,
+            stopped: None,
+        };
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            Cancel::new(),
+        );
+        let context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let graph = Graph::bounded(&system, &context).expect("graph is admitted");
+        assert!(graph.state_capacity >= target_count as usize + 1);
+        let closure = graph
+            .closure(&BTreeSet::from([StateId(0)]), &context)
+            .expect("closure has room for every terminal target");
+        assert_eq!(closure.len(), target_count as usize + 1);
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-1")]
+    fn transition_copy_admission_includes_the_full_channel_identity() {
+        let channel = CheckedNodeId {
+            package: "package".to_owned().into(),
+            path: vec![CheckedNodePathSegment::Name("channel".repeat(8_192).into())],
+            ordinal: 7,
+        };
+        let step = Transition {
+            from: StateId(0),
+            label: Label::Observable(Action {
+                channel: channel.clone(),
+                kind: StepKind::Send,
+            }),
+            to: StateId(1),
+        };
+        let charged = checked_transition_clone_bytes(&step).expect("representable size");
+        let channel_bytes = checked_node_clone_bytes(&channel).expect("representable identity");
+        assert_eq!(
+            charged,
+            std::mem::size_of::<Transition>() + std::mem::size_of::<Action>() + channel_bytes
+        );
+        assert!(charged > std::mem::size_of::<Transition>() + 30_000);
     }
 }

@@ -214,47 +214,9 @@
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
-
-use crate::bounds::inventory::{
-    BudgetDimension, ChargeError, OperationOutcome, ResourceAccountant, SourceSite,
-};
-use crate::bounds::{SiteId, SiteKind, UnitLabel};
-
-pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/retain"),
-    "ids::*::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/allocate"),
-    "ids::*::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
-
-/// Charge the exact retained identity storage before constructing its buffers.
-///
-/// This is shared by the public bounded constructors and by bounded owner
-/// operations that construct identities internally. Keeping the charge here
-/// prevents those paths from independently reimplementing what one identity
-/// allocation means.
-pub(crate) fn charge_storage(
-    identity: &[u8],
-    display: &str,
-    resources: &mut ResourceAccountant<'_>,
-) -> Result<(), ChargeError> {
-    let retained =
-        identity
-            .len()
-            .checked_add(display.len())
-            .ok_or(ChargeError::CounterOverflow {
-                site: INPUT_SOURCE.id(),
-                consumed: identity.len(),
-                requested: display.len(),
-            })?;
-    resources.charge_all(&[(INPUT_SOURCE.id(), retained), (ALLOCATION_SOURCE.id(), 1)])
-}
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
+use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
 
 /// Faithful `Debug` rendering of identity bytes that are not required to be
 /// UTF-8. Debug output is for humans and takes no part in identity.
@@ -268,6 +230,12 @@ impl fmt::Debug for Escaped<'_> {
         }
         formatter.write_str("\"")
     }
+}
+
+struct RetainedIdentity {
+    identity: Vec<u8>,
+    display: String,
+    _storage: StorageLease,
 }
 
 macro_rules! identities {
@@ -303,50 +271,71 @@ macro_rules! identities {
             /// expected.
             #[derive(Clone)]
             pub struct $name {
-                identity: Vec<u8>,
-                display: String,
+                retained: StorageBox<RetainedIdentity>,
             }
 
             impl $name {
-                /// Retain a producer identity exactly as offered.
+                #[implements("NFR-002-AC-1", "NFR-002-AC-2")]
+                /// Retain a producer identity exactly as offered under the request owner.
                 ///
                 /// `identity` is copied byte for byte: it is not trimmed,
                 /// case-folded, Unicode-normalised or required to be UTF-8.
                 /// `display` is human-readable text only and has no authority
                 /// to select, repair or establish this identity.
-                pub fn new(identity: &[u8], display: &str) -> Self {
-                    Self { identity: identity.to_vec(), display: display.to_owned() }
-                }
-
-                /// Retain this identity under the shared QProtocol caller budget.
-                ///
-                /// Exact producer and display bytes, plus the single abstract
-                /// identity-storage allocation, are charged transactionally
-                /// before either owned buffer is constructed.
-                pub fn new_bounded(
+                pub fn new(
                     identity: &[u8],
                     display: &str,
-                    resources: &mut ResourceAccountant<'_>,
-                ) -> OperationOutcome<Self, core::convert::Infallible> {
-                    resources.run_unit(
-                        UnitLabel::new(concat!("ids::", stringify!($name), "::new_bounded")),
-                        |resources| {
-                            if let Err(error) = charge_storage(identity, display, resources) {
-                                return OperationOutcome::from_charge(error);
-                            }
-                            OperationOutcome::Completed(Self::new(identity, display))
+                    context: &EvalContext<'_>,
+                ) -> Result<Self, Stop> {
+                    let bytes = identity.len().checked_add(display.len()).ok_or(
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        }),
+                    )?;
+                    let bytes = u64::try_from(bytes).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        })
+                    })?;
+                    context.bounds().poll()?;
+                    let storage = context.builder().reserve(bytes)?;
+                    let mut identity_copy = Vec::new();
+                    identity_copy.try_reserve_exact(identity.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: identity.len(),
+                        })
+                    })?;
+                    identity_copy.extend_from_slice(identity);
+                    context.bounds().poll()?;
+                    let mut display_copy = String::new();
+                    display_copy.try_reserve_exact(display.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: display.len(),
+                        })
+                    })?;
+                    display_copy.push_str(display);
+                    let retained = StorageBox::admitted(
+                        RetainedIdentity {
+                            identity: identity_copy,
+                            display: display_copy,
+                            _storage: storage,
                         },
-                    )
+                        context.bounds(),
+                        context.builder(),
+                    )?;
+                    Ok(Self {
+                        retained,
+                    })
                 }
 
                 /// The producer's exact identity bytes.
                 pub fn identity_bytes(&self) -> &[u8] {
-                    &self.identity
+                    &self.retained.identity
                 }
 
                 /// The producer's display text. Never an identity.
                 pub fn display_text(&self) -> &str {
-                    &self.display
+                    &self.retained.display
                 }
 
                 /// The kind this identity belongs to.
@@ -360,7 +349,7 @@ macro_rules! identities {
             // of identity and of every map lookup.
             impl PartialEq for $name {
                 fn eq(&self, other: &Self) -> bool {
-                    self.identity == other.identity
+                    self.retained.identity == other.retained.identity
                 }
             }
 
@@ -374,13 +363,13 @@ macro_rules! identities {
 
             impl Ord for $name {
                 fn cmp(&self, other: &Self) -> Ordering {
-                    self.identity.cmp(&other.identity)
+                    self.retained.identity.cmp(&other.retained.identity)
                 }
             }
 
             impl Hash for $name {
                 fn hash<H: Hasher>(&self, state: &mut H) {
-                    self.identity.hash(state);
+                    self.retained.identity.hash(state);
                 }
             }
 
@@ -388,7 +377,7 @@ macro_rules! identities {
             /// and nothing reads it back.
             impl fmt::Display for $name {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str(&self.display)
+                    formatter.write_str(&self.retained.display)
                 }
             }
 
@@ -396,8 +385,8 @@ macro_rules! identities {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                     formatter
                         .debug_struct(stringify!($name))
-                        .field("identity", &Escaped(&self.identity))
-                        .field("display", &self.display)
+                        .field("identity", &Escaped(&self.retained.identity))
+                        .field("display", &self.retained.display)
                         .finish()
                 }
             }

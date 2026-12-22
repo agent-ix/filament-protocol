@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Source-bound caller-budget accounting and monotonic request deadlines.
+//! Source-bound size/search limits and resolution deadlines.
 //!
-//! [`crate::bounds::inventory::ResourceAccountant`] is the sole supported request accountant.
-//! Static work is charged at reconciled source sites before it begins; elapsed
-//! time is observed with a monotonic clock around each declared indivisible unit.
-//! Owner-specific accounting remains with the owner crate and is never mirrored
-//! into this caller-facing budget vocabulary.
+//! Generic work accounting and elapsed-work deadlines are not termination
+//! conditions. This module retains only named size/search bounds and the
+//! resolution-specific monotonic deadline.
 
 /// Resource-site inventory and mutant-kill assignment. Owner chunk: **C-30**.
 ///
@@ -103,13 +101,6 @@ pub enum Phase {
     /// ran to completion, so its overshoot is reported as measured.
     AfterUnit,
 }
-
-pub(crate) const REQUEST_DEADLINE_SOURCE: inventory::SourceSite = inventory::SourceSite::new(
-    SiteId::new("request/unit/deadline"),
-    "bounds::inventory::ResourceAccountant::run_unit",
-    inventory::BudgetDimension::ElapsedTime,
-    SiteKind::Iteration,
-);
 
 /// A monotonic deadline observation refused the run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
