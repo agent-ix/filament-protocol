@@ -161,6 +161,14 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
     let inventory = production_inventory().expect("the production inventory reconciles");
     assert_eq!(inventory.entries(), production_entries());
 
+    let owner_helpers = include_str!("support/limits.rs");
+    assert!(owner_helpers.contains("pub struct Owner"));
+    assert!(owner_helpers.contains("bounds: Bounds"));
+    assert!(owner_helpers.contains("storage: StorageBudget"));
+    assert!(owner_helpers.contains("pub fn context(&self) -> EvalContext<'_>"));
+    assert!(owner_helpers.contains("context_for(&self.bounds)"));
+    assert!(owner_helpers.contains("pub fn storage(&self) -> &StorageBudget"));
+
     let bounded_owner_sites: BTreeSet<_> =
         filament_protocol::bounds::inventory::bounded_owner_sites()
             .iter()
