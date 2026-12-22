@@ -6,6 +6,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
 }
 
@@ -52,7 +53,7 @@ fn truths(
 fn admissions() -> [OutputAdmission; 3] {
     std::array::from_fn(|_| {
         OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         })
     })
 }
@@ -123,7 +124,7 @@ fn a_projection_claim_leaves_a_global_conformance_result_untouched() {
             ClaimRequest::GlobalConformance("conformant"),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),

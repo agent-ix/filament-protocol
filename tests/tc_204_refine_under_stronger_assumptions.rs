@@ -210,7 +210,7 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
     let settle = |requests: Vec<Claims>| -> Vec<Settled> {
         let mut admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             },
         );
         let cancel = fsl_replay::Cancel::new();

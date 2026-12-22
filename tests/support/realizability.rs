@@ -737,7 +737,7 @@ pub fn refuted_record() -> (
 
     let fixture = Realizability::worked(super::projection::PICK, "");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let result = realize(
         fixture.package(),

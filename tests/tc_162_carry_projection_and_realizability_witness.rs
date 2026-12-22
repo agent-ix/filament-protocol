@@ -118,7 +118,7 @@ fn a_decisive_witness_is_carried_with_the_retained_source_identities() {
         ProtocolClaimKind::LocalProjection,
         result,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -137,7 +137,7 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
             SettlementBasis::DecisiveCounterexample,
         ),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -172,7 +172,7 @@ fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -224,7 +224,7 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
             ClaimRequest::<&'static str, _, _>::Protocol(bound.clone()),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -235,7 +235,7 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
         &[],
         &[ClaimRequest::Protocol(bound)],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -267,7 +267,7 @@ fn a_projected_local_artifact_is_carried_unchanged() {
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -315,7 +315,7 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
             declarations,
             &request(&dynamic, KIND, &["Head"]),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
@@ -341,7 +341,7 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
         declarations,
         &request(&dynamic, ProtocolClaimKind::LocalProjection, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),

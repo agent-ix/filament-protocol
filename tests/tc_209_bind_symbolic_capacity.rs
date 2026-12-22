@@ -227,7 +227,7 @@ fn an_unbound_symbolic_capacity_is_requires_bound_with_fsls_list_carried_unchang
     };
     assert_eq!(direct, unbound_bound());
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let outcome = conformance(
         &fixture,
@@ -261,7 +261,7 @@ fn beside_an_unbounded_root_fsls_requires_bound_names_the_capacity_with_the_doma
     assert!(!direct.capacities.is_empty());
     assert!(direct.domains.iter().next().is_some());
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let outcome = conformance(
         &fixture,
@@ -307,7 +307,7 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
         );
     }
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = conformance(
         &symbolic().bound(&[("Bound", 2)]),
@@ -323,7 +323,7 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
     let direct_item = item(&bound);
     let limits = direct_item.request.limits;
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
     let outcome = check_protocol(direct_item.request, &cancel).expect("checks");
@@ -354,7 +354,7 @@ fn a_refused_capacity_binding_is_fsls_invalid_runtime_input_carried_unchanged() 
         };
         assert_eq!(refusal.cause(), cause);
         let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         });
         let outcome = conformance(
             &fixture,
@@ -405,7 +405,7 @@ fn assert_unsupported_symbolic_queue_capacity(
 #[trace("TC-209", "FR-150-AC-21")]
 fn realizability_over_an_unbound_symbolic_capacity_is_fsls_unsupported_cause_unchanged() {
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     assert_unsupported_symbolic_queue_capacity(&symbolic(), &mut output_admission, &Cancel::new());
 }
@@ -414,7 +414,7 @@ fn realizability_over_an_unbound_symbolic_capacity_is_fsls_unsupported_cause_unc
 #[trace("TC-209", "FR-150-AC-21")]
 fn realizability_over_a_bound_symbolic_capacity_is_still_fsls_unsupported_cause_unchanged() {
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     assert_unsupported_symbolic_queue_capacity(
         &symbolic().bound(&[("Bound", 2)]),
@@ -428,7 +428,7 @@ fn realizability_over_a_bound_symbolic_capacity_is_still_fsls_unsupported_cause_
 fn realizability_over_a_refused_capacity_binding_carries_fsls_refusal() {
     let fixture = symbolic().bound(&[("Nope", 3)]);
     let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let outcome = realizability(
         &fixture,

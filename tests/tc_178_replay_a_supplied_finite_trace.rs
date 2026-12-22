@@ -203,7 +203,7 @@ fn a_trace_the_protocol_replays_is_proved_and_fsls_record_carried_unchanged() {
         &fixture,
         &steps,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     ) else {
@@ -240,7 +240,7 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
         &fixture,
         &steps[1..2],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -255,7 +255,7 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
         &fixture,
         &steps[1..2],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     ));
@@ -271,7 +271,7 @@ fn a_trace_with_a_step_not_enabled_at_the_replayed_state_is_refused_with_fsls_co
         trace,
         |_| {},
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -294,7 +294,7 @@ fn a_send_step_without_its_send_record_is_refused_before_any_step_replays() {
         &fixture,
         &steps,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -336,7 +336,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
         fixture.linked().declarations(),
         &replay_claim(&fixture),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -365,7 +365,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
         fixture.linked().declarations(),
         &claim,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -382,7 +382,7 @@ fn an_empty_registry_settles_a_finite_replay_claim_unsupported() {
         &mut boundary,
         fixture.linked().declarations(),
         &replay_claim(&fixture),
-        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -417,7 +417,7 @@ fn an_item_stated_unsupported_settles_the_typed_unsupported_path_not_a_failure()
             request.disposition = fsl_route::routing::RouteDisposition::Unsupported;
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -463,7 +463,7 @@ fn a_replay_request_for_another_protocols_clause_is_not_run() {
         trace,
         |_| {},
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -490,7 +490,7 @@ fn fsls_refusal_to_admit_the_request_is_carried_as_its_display_text() {
             request.provision = fsl_analyze::analyze::SourceProvision::default();
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     );
@@ -548,7 +548,7 @@ fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::stand
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::FiniteReplay, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     )

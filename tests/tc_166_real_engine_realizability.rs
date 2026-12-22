@@ -41,7 +41,7 @@ fn a_realizable_protocol_is_proved_by_the_real_engine_and_carried_satisfied() {
     let result = settle(
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -61,7 +61,7 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
     let result = settle(
         &Realizability::worked(PICK, ""),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -97,7 +97,7 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
     let result = settle(
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -153,7 +153,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 });
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(refused))) =
         dispatch(
             &mut boundary,

@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
 }
@@ -170,7 +171,7 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -203,7 +204,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -214,7 +215,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -240,7 +241,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
         &["bounded-static", "unbounded"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -264,7 +265,7 @@ fn two_claims_of_one_kind_and_axes_are_told_apart_by_position() {
         &["bounded-static", "bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -292,7 +293,7 @@ fn a_refused_claim_keeps_its_kind() {
             request.fragment.roles.push(node("NoSuchRole"));
         },
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -328,7 +329,7 @@ fn a_refused_claim_keeps_its_kind() {
         dynamic.linked().declarations(),
         &[dynamic.linked().declarations()],
         std::slice::from_ref(&composition),
-        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -458,7 +459,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let requested_result = conformance_result(
         &sound,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     )
@@ -466,7 +467,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let disposition_result = conformance_result(
         &sound,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     )
@@ -489,7 +490,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let requested_result = conformance_result(
         &deadlocked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     )
@@ -497,7 +498,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
     let disposition_result = conformance_result(
         &deadlocked,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         &Cancel::new(),
     )
@@ -519,7 +520,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &[],
         std::slice::from_ref(&request),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -546,7 +547,7 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
             &["bounded-static"],
             untampered,
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
@@ -601,7 +602,7 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
         &["bounded-static"],
         untampered,
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),

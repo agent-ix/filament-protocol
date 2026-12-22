@@ -202,12 +202,14 @@ pub fn settle(
     cancel: &fsl_replay::Cancel,
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let mut boundary = boundary(dynamic, role, profile);
+    let bounds = super::limits::bounds_with_cancel(cancel.clone());
+    let mut context = super::limits::context_for(&bounds);
     dispatch(
         &mut boundary,
         dynamic.linked().declarations(),
         &claim(dynamic),
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }

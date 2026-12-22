@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
 }
@@ -26,7 +27,7 @@ fn a_handoff_only_subject_proves_a_protocol_every_role_can_tell_apart() {
     let result = settle(
         &Realizability::worked(PICK, CANCELLED),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -47,7 +48,7 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     let result = settle(
         &Realizability::worked_with(&extra, ship, cancel),
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -82,7 +83,7 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     assert!(carried.operands.is_none());
     assert!(separating_witness.operands.is_none());
     let mut path_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     assert_eq!(
         runtime_value_path_json(&carried.value_path, Some(&mut path_admission))

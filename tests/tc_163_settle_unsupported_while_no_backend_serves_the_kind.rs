@@ -46,7 +46,7 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
     let declarations = dynamic.linked().declarations();
     let global = || ClaimRequest::GlobalConformance("conformant");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
@@ -63,7 +63,7 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
         &cancel,
     );
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let alone = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
@@ -101,7 +101,7 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -118,7 +118,7 @@ fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
@@ -173,7 +173,7 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             &mut boundary,
             declarations,
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -191,7 +191,7 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             &mut boundary,
             declarations,
             &named,
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -226,7 +226,7 @@ fn a_backend_serving_only_refinement_is_sent_neither_claim() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -250,7 +250,7 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         )
@@ -270,7 +270,7 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         )
@@ -327,7 +327,7 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
