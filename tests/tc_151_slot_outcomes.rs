@@ -550,8 +550,8 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     assert_eq!(format!("{family:?}"), "Unsupported");
 }
 
-/// FR-045: a pre-requested cancellation reaches the public slot outcome with
-/// the original cause intact.
+/// FR-045: a cancellation requested after slot setup reaches the public slot
+/// outcome with the original cause intact.
 #[test]
 #[trace("FR-045-AC-1", "TC-151")]
 fn evaluation_propagates_requested_cancellation_as_stop() {
@@ -559,8 +559,7 @@ fn evaluation_propagates_requested_cancellation_as_stop() {
 
     let admitted = handoff();
     let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
-    let bare = bare_with_cancel(&admitted, cancel);
+    let bare = bare_with_cancel(&admitted, cancel.clone());
     let node = compensation_key(&admitted, &bare, "Full");
     let (slot, supply) = call(
         &bare,
@@ -568,6 +567,7 @@ fn evaluation_propagates_requested_cancellation_as_stop() {
         "trigger.guard",
         vec![("triggerFull", Some(notice(&bare, &node, "Full", false)))],
     );
+    cancel.cancel(CancelCause::Requested);
     let mut execution = bare.owner.context();
 
     let stopped = evaluate(&bare, &slot, &supply, &mut execution).expect("stop is an outcome");
