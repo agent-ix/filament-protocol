@@ -288,12 +288,9 @@ fn tc_003_activation_refuses_each_identity_substitution() {
         let mut offered = selected.clone();
         match axis {
             IdentityAxis::Workflow => {
-                offered.workflow = WorkflowInstanceId::new(
-                    b"workflow:other",
-                    "other",
-                    &limits::context(),
-                )
-                .expect("workflow identity fits")
+                offered.workflow =
+                    WorkflowInstanceId::new(b"workflow:other", "other", &limits::context())
+                        .expect("workflow identity fits")
             }
             IdentityAxis::Role => {
                 offered.role = RoleInstanceId::new(b"role:other", "other", &limits::context())
@@ -845,8 +842,12 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     assert!(ordering.violations().is_empty());
 
     let attempt = AttemptFact {
-        attempt: AttemptId::new(b"attempt:aggregate", "aggregate attempt", &limits::context())
-            .expect("attempt identity fits"),
+        attempt: AttemptId::new(
+            b"attempt:aggregate",
+            "aggregate attempt",
+            &limits::context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: Some(compensation.clone()),
         outcome: Some(AttemptOutcome::Successful),
@@ -1020,14 +1021,20 @@ fn tc_003_purity_boundary_rejects_every_capability_before_assessment() {
 #[trace("TC-003", "FR-003-AC-4", "FR-023-AC-3")]
 #[test]
 fn tc_003_registration_identity_is_not_an_attempt_or_effect_identity() {
-    let registration =
-        RegistrationId::new(b"registration:one", "registration", &limits::context())
-            .expect("registration identity fits");
-    let attempt =
-        AttemptId::new(b"registration:one", "same display bytes", &limits::context())
-            .expect("attempt identity fits");
-    let effect = EffectId::new(b"registration:one", "same display bytes", &limits::context())
-        .expect("effect identity fits");
+    let registration = RegistrationId::new(b"registration:one", "registration", &limits::context())
+        .expect("registration identity fits");
+    let attempt = AttemptId::new(
+        b"registration:one",
+        "same display bytes",
+        &limits::context(),
+    )
+    .expect("attempt identity fits");
+    let effect = EffectId::new(
+        b"registration:one",
+        "same display bytes",
+        &limits::context(),
+    )
+    .expect("effect identity fits");
     assert_eq!(registration.identity_bytes(), attempt.identity_bytes());
     assert_eq!(attempt.identity_bytes(), effect.identity_bytes());
 }

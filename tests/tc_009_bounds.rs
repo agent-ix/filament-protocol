@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-009: production caller-budget boundaries, monotonic deadlines, and the
-//! bidirectionally reconciled source-site inventory.
+//! TC-009: caller-budget boundaries and the bidirectionally reconciled
+//! source-site inventory.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
 
 use filament_protocol::bounds::inventory::{
-    production_entries, production_inventory, production_sources, AccountingFault, BoundaryCase,
+    production_entries, production_inventory, production_sources, BoundaryCase,
     Budget, BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory, InventoryEntry,
-    InventoryError, LimitAuthority, OperationOutcome, ResourceAccountant, SourceSite, Termination,
+    InventoryError, LimitAuthority, ResourceAccountant, SourceSite, Termination,
 };
-use filament_protocol::bounds::{Clock, Phase, SiteId, SiteKind};
-use filament_protocol::repro::ToolchainIdentity;
+use filament_protocol::bounds::{SiteId, SiteKind};
+use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
+
+#[path = "support/limits.rs"]
+mod limits;
 
 // ---------------------------------------------------------------------------
 // NFR-002-AC-3 / FR-016 — QProtocol caller-budget vocabulary and inventory
@@ -45,31 +46,6 @@ fn caller_entry() -> InventoryEntry {
 fn caller_inventory() -> Inventory {
     Inventory::reconcile(&[caller_source()], &[caller_entry()])
         .expect("one exact source and inventory entry reconcile")
-}
-
-struct ScriptedClock {
-    monotonic: Vec<Instant>,
-    index: Cell<usize>,
-}
-
-impl ScriptedClock {
-    fn new(origin: Instant, monotonic_offsets: &[Duration]) -> Self {
-        Self {
-            monotonic: monotonic_offsets
-                .iter()
-                .map(|offset| origin + *offset)
-                .collect(),
-            index: Cell::new(0),
-        }
-    }
-}
-
-impl Clock for ScriptedClock {
-    fn monotonic(&self) -> Instant {
-        let index = self.index.get();
-        self.index.set(index + 1);
-        self.monotonic[index.min(self.monotonic.len() - 1)]
-    }
 }
 
 #[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-1")]
@@ -510,178 +486,21 @@ fn tc_009_production_inventory_mutants_fail_bidirectional_reconciliation() {
     );
 }
 
-/// A clock that runs backwards *within* a unit is a fault, not an expiry.
-///
-/// The intra-unit regression branch was dead to this suite: every regression
-/// test drove the clock back past `start`, so only the `checked_duration_since`
-/// path ran, and deleting the branch left all tests green. A reading that moves
-/// backwards but stays after `start` reaches it — and with the branch gone it
-/// returned `Ok`, silently walking the guard's own monotonicity floor backwards
-/// and masking a later expiry.
-#[trace("TC-009", "NFR-002-AC-2")]
-#[test]
-fn tc_009_a_reading_that_regresses_within_the_budget_is_a_fault() {
-    let origin = Instant::now();
-    let clock = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(50),
-        ],
-    );
-    let inventory = production_inventory().expect("production inventory");
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::ElapsedTime, 100_000_000)
-        .expect("100ms deadline");
-    let mut resources = ResourceAccountant::with_clock(budget, &inventory, clock);
-
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut resources),
-        OperationOutcome::AccountingFault(AccountingFault::ClockRegressed {
-            phase: Phase::AfterUnit,
-            previous,
-            ..
-        }) if previous == Duration::from_millis(90)
-    ));
-}
-
+/// A frontend deadline is carried by the request owner's cancellation handle
+/// and reaches a real bounded protocol value allocation as a stop.
 #[trace("TC-009", "NFR-002-AC-2", "FR-016-AC-6")]
 #[test]
-fn tc_009_production_bounded_unit_reports_measured_deadline_overshoot() {
-    let origin = Instant::now();
-    let clock = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(110),
-        ],
-    );
-    let inventory = production_inventory().expect("production inventory");
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::ElapsedTime, 100_000_000)
-        .expect("100ms deadline");
-    let mut resources = ResourceAccountant::with_clock(budget, &inventory, clock);
+fn tc_009_deadline_cancellation_stops_request_owned_retention() {
+    let cancel = Cancel::new();
+    let bounds = limits::bounds_with_cancel(cancel.clone());
+    let context = limits::context_for(&bounds);
+    cancel.cancel(CancelCause::Deadline);
 
-    let OperationOutcome::ResourceIncomplete(incomplete) =
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut resources)
-    else {
-        panic!("the real bounded identity unit must surface deadline expiry");
-    };
-    let observation = incomplete
-        .deadline()
-        .expect("elapsed-time exhaustion carries its observation");
-
-    assert_eq!(incomplete.dimension(), BudgetDimension::ElapsedTime);
-    assert_eq!(observation.phase(), Phase::AfterUnit);
-    assert_eq!(observation.observed(), Duration::from_millis(110));
-    assert_eq!(observation.overshoot(), Duration::from_millis(10));
-    assert_eq!(
-        resources.usage().consumed(BudgetDimension::ElapsedTime),
-        110_000_000
+    let stopped = filament_protocol::repro::ToolchainIdentity::new(
+        b"toolchain",
+        "toolchain",
+        &context,
     );
-}
-
-#[trace("TC-009", "NFR-002-AC-2")]
-#[test]
-fn tc_009_production_deadline_stops_before_work_and_clock_regression_is_a_fault() {
-    let origin = Instant::now();
-    let inventory = production_inventory().expect("production inventory");
-    let make_budget = || {
-        Budget::nothing_granted()
-            .grant(BudgetDimension::ElapsedTime, 100_000_000)
-            .expect("100ms deadline")
-    };
-
-    let expired = ScriptedClock::new(origin, &[Duration::ZERO, Duration::from_millis(101)]);
-    let mut expired_resources = ResourceAccountant::with_clock(make_budget(), &inventory, expired);
-    let OperationOutcome::ResourceIncomplete(incomplete) =
-        ToolchainIdentity::new_bounded(b"not-retained", "not retained", &mut expired_resources)
-    else {
-        panic!("an expired before-unit observation must stop the operation");
-    };
-    assert_eq!(
-        incomplete.deadline().expect("deadline detail").phase(),
-        Phase::BeforeUnit
-    );
-    assert_eq!(
-        expired_resources
-            .usage()
-            .consumed(BudgetDimension::InputByte),
-        0,
-        "no identity bytes were retained after before-unit expiry"
-    );
-    assert_eq!(
-        expired_resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        0,
-        "no identity allocation was charged after before-unit expiry"
-    );
-
-    let regressed = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(50),
-        ],
-    );
-    let mut regressed_resources =
-        ResourceAccountant::with_clock(make_budget(), &inventory, regressed);
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut regressed_resources),
-        OperationOutcome::AccountingFault(AccountingFault::ClockRegressed {
-            phase: Phase::AfterUnit,
-            previous,
-            ..
-        }) if previous == Duration::from_millis(90)
-    ));
-}
-
-#[trace("TC-009", "NFR-002-AC-2", "NFR-002-AC-3")]
-#[test]
-fn tc_009_production_deadline_requires_its_exact_reconciled_site() {
-    let origin = Instant::now();
-    let make_clock =
-        || ScriptedClock::new(origin, &[Duration::ZERO, Duration::ZERO, Duration::ZERO]);
-    let make_budget = || {
-        Budget::nothing_granted()
-            .grant(BudgetDimension::ElapsedTime, 1)
-            .expect("one nanosecond deadline")
-    };
-
-    let caller_only = caller_inventory();
-    let mut missing = ResourceAccountant::with_clock(make_budget(), &caller_only, make_clock());
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut missing),
-        OperationOutcome::AccountingFault(AccountingFault::UnregisteredSite { site })
-            if site == SiteId::new("request/unit/deadline")
-    ));
-
-    let wrong_source = SourceSite::new(
-        SiteId::new("request/unit/deadline"),
-        "fixture::wrong_deadline",
-        BudgetDimension::Operation,
-        SiteKind::Iteration,
-    );
-    let wrong_entry = InventoryEntry::new(
-        wrong_source,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-        IncompleteCode::BudgetExceeded,
-        CALLER_BOUNDARY,
-    );
-    let wrong_inventory =
-        Inventory::reconcile(&[wrong_source], &[wrong_entry]).expect("fixture reconciles itself");
-    let mut wrong = ResourceAccountant::with_clock(make_budget(), &wrong_inventory, make_clock());
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut wrong),
-        OperationOutcome::AccountingFault(AccountingFault::SiteDimensionMismatch {
-            site,
-            declared: BudgetDimension::Operation,
-            required: BudgetDimension::ElapsedTime,
-        }) if site == SiteId::new("request/unit/deadline")
-    ));
+    assert!(stopped.is_err(), "the request deadline stops retention");
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }

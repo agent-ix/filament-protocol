@@ -75,6 +75,7 @@ fn side(of: &Realizability, fragment: &Fragment, max_states: usize) -> Side {
             &of.subject(),
             fragment,
             max_states,
+            &mut support::limits::context(),
         ),
     }
 }
@@ -119,7 +120,11 @@ fn outcome(
     specification: &Realizability,
     request: &RefinementRequest,
 ) -> RefinementOutcome {
-    decide(&components(implementation, specification), request)
+    decide(
+        &components(implementation, specification),
+        request,
+        &support::limits::context(),
+    )
 }
 
 fn decided(
@@ -142,7 +147,6 @@ fn settle(
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 100_000,
     });
-    let cancel = Cancel::new();
     dispatch_claims(
         &mut Boundary::new(),
         implementation.linked().declarations(),
@@ -150,7 +154,7 @@ fn settle(
         &requests,
         &mut admission,
         CertificationPolicy::AdmitAny,
-        &cancel,
+        &mut support::limits::context(),
     )
 }
 
@@ -519,6 +523,7 @@ fn only_sends_and_receives_on_the_fragments_channels_are_observable() {
         &fixture.subject(),
         &narrowed,
         4096,
+        &mut support::limits::context(),
     );
     let labels = |system: &filament_protocol::refinement::TransitionSystem| {
         system
@@ -556,6 +561,7 @@ fn a_send_and_a_receive_on_one_channel_are_different_actions() {
         &fixture.subject(),
         &order,
         4096,
+        &mut support::limits::context(),
     );
     let kinds: std::collections::BTreeSet<_> = system
         .transitions()
@@ -760,6 +766,7 @@ fn the_precedence_does_not_depend_on_the_order_of_the_findings() {
             narrow_spec.linked().declarations(),
         ],
         &request,
+        &support::limits::context(),
     ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
@@ -877,14 +884,17 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 100_000,
     });
+    let bounds = support::limits::bounds_with_cancel(Cancel::new());
+    let storage = support::limits::storage();
     assert!(witness
-        .is(&record, &mut admission)
+        .is(&record, &mut admission, &bounds, &storage)
         .expect("the witness comparison is admitted"));
     assert_eq!(witness.deciding_node().as_ref(), Some(&action.channel));
     assert_eq!(witness.trace_position(), Some(position as u64));
     // The bytes are FSL's canonical record, read back strictly.
     let bytes = witness.to_bytes().expect("canonical bytes");
-    let round_trip = fsl_replay::RefinementWitness::from_bytes(&bytes).expect("strict read");
+    let round_trip = fsl_replay::RefinementWitness::from_bytes(&bytes, &bounds, &storage)
+        .expect("strict read");
     assert_eq!(round_trip.to_bytes().expect("round-trip bytes"), bytes);
     // The dispatcher carries it unchanged.
     let settled = settle(&wide, &narrow, vec![Claims::Refinement(request)]);

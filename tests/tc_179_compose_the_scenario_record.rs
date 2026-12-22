@@ -84,7 +84,7 @@ fn dispatch_projections(
     tamper: impl Fn(usize, &mut filament_protocol::dispatch::ProtocolRequest<()>),
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> (Vec<Request>, Vec<Disposition>) {
     let call = Cell::new(0usize);
     let mut boundary = ProviderBoundary::<Binding<()>, EngineResult>::new();
@@ -123,7 +123,7 @@ fn dispatch_projections(
         &requests,
         output_admission,
         certification,
-        &mut support::limits::context(),
+        context,
     );
     (requests, dispositions)
 }
@@ -425,7 +425,7 @@ fn conformance_claim(fixture: &Realizability) -> filament_protocol::dispatch::Pr
 fn conformance_result(
     fixture: &Realizability,
     output_admission: &mut OutputAdmission,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Option<ConformanceResult> {
     match dispatch(
         &mut checked(fixture),
@@ -433,7 +433,7 @@ fn conformance_result(
         &conformance_claim(fixture),
         output_admission,
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        context,
     ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) => Some(result),
         _ => None,

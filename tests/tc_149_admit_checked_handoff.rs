@@ -203,7 +203,12 @@ fn a_changed_selection_identity_over_unchanged_bytes_is_refused() {
     let bytes = &handoff.files["checked-package.json"];
     let mut files = files_of(&handoff, bytes);
     files.selection = &changed;
-    let refusal = match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
+    let refusal = match admit(
+        &files,
+        &handoff.evidence,
+        bounded(),
+        &support::limits::context(),
+    ) {
         Err(Refusal::Selection(refusal)) => refusal,
         other => panic!("expected a selection refusal, got {other:?}"),
     };
@@ -447,7 +452,12 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     let other = serde_json::to_vec(&identities).expect("encode");
     let mut files = files_of(&handoff, bytes);
     files.identities = &other;
-    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
+    match admit(
+        &files,
+        &handoff.evidence,
+        bounded(),
+        &support::limits::context(),
+    ) {
         Err(Refusal::Identities(IdentityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.identities/2");
         }
@@ -479,7 +489,12 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     identities["declarations"][0]["structural_node"]["package"] = Value::from("elsewhere");
     let unjoined = serde_json::to_vec(&identities).expect("encode");
     files.identities = &unjoined;
-    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
+    match admit(
+        &files,
+        &handoff.evidence,
+        bounded(),
+        &support::limits::context(),
+    ) {
         Err(Refusal::Identities(IdentityFileRefusal::Unjoined { index: 0, .. })) => {}
         other => panic!("expected an unjoined identity row, got {other:?}"),
     }
@@ -490,7 +505,12 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     let other = serde_json::to_vec(&equality).expect("encode");
     let mut files = files_of(&handoff, bytes);
     files.equality = &other;
-    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
+    match admit(
+        &files,
+        &handoff.evidence,
+        bounded(),
+        &support::limits::context(),
+    ) {
         Err(Refusal::Equality(EqualityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.equality/2");
         }

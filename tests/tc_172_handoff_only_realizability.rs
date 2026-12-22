@@ -62,7 +62,7 @@ fn a_handoff_only_subject_refutes_an_incompatible_merge_with_the_witness_unchang
     let AnalysisOutcome::Refuted(RealizabilityCounterexample::IndistinguishableHistories {
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };
