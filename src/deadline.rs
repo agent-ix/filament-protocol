@@ -346,8 +346,8 @@ pub enum Constraint {
     Holds,
     /// The constraint evaluated to false.
     DoesNotHold,
-    /// The constraint has no value (unavailable, undefined, refused,
-    /// incomplete, unsupported or not Boolean); it is never read as a Boolean.
+    /// The constraint has no value (unavailable, undefined, refused, stopped,
+    /// unsupported or not Boolean); it is never read as a Boolean.
     Unestablished,
 }
 
@@ -362,7 +362,7 @@ impl Constraint {
             | SlotOutcome::Unavailable { .. }
             | SlotOutcome::Undefined(_)
             | SlotOutcome::Refused(_)
-            | SlotOutcome::Incomplete(_)
+            | SlotOutcome::Stopped(_)
             | SlotOutcome::Family(_) => Self::Unestablished,
         }
     }

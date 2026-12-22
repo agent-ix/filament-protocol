@@ -154,7 +154,7 @@ fn completed(outcome: SlotOutcome) -> Result<Value, Box<SlotOutcome>> {
         other @ (SlotOutcome::Unavailable { .. }
         | SlotOutcome::Undefined(_)
         | SlotOutcome::Refused(_)
-        | SlotOutcome::Incomplete(_)
+        | SlotOutcome::Stopped(_)
         | SlotOutcome::Family(_)) => Err(Box::new(other)),
     }
 }
