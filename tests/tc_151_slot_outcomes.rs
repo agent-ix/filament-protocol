@@ -271,7 +271,7 @@ fn retry(
 /// A `Total` of `amount` for the retry relation of the compensation `name`.
 fn total(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amount: i64) -> Value {
     let unit = unit_of(bare, node, "retry.relation", &format!("target{name}"));
-    quantity(&unit, amount)
+    quantity(&bare.owner, &unit, amount)
 }
 
 fn holds(evaluation: &SlotEvaluation) -> bool {
@@ -998,9 +998,15 @@ fn unit_of(
     unit.clone()
 }
 
-fn quantity(unit: &filament_exact::UnitId, amount: i64) -> Value {
+fn quantity(owner: &Owner, unit: &filament_exact::UnitId, amount: i64) -> Value {
     Value::Quantity(Quantity::new(
-        Rational::new(Integer::from(amount), Integer::from(1_i64)).expect("nonzero denominator"),
+        Rational::from_parts(
+            &Integer::from(amount),
+            &Integer::from(1_i64),
+            owner.bounds(),
+            owner.storage(),
+        )
+        .expect("quantity fits the request owner"),
         unit.clone(),
     ))
 }
@@ -1018,7 +1024,7 @@ fn recovery(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amounts: &[i64]) -
         ),
         amounts
             .iter()
-            .map(|amount| quantity(&unit, *amount))
+            .map(|amount| quantity(&bare.owner, &unit, *amount))
             .collect(),
         bare.owner.bounds(),
         bare.owner.storage(),
@@ -1052,7 +1058,7 @@ fn recovers(
     let values = [
         (
             format!("target{name}"),
-            target.map(|amount| quantity(&unit, amount)),
+            target.map(|amount| quantity(&bare.owner, &unit, amount)),
         ),
         (format!("activated{name}"), activated.map(Value::Boolean)),
         (
