@@ -185,7 +185,7 @@ fn wait_in(
     declaration: &AwaitDeclaration,
     clock: &str,
 ) -> OwnedWait {
-    let mut owner = Owner::new(Cancel::new());
+    let owner = Owner::new(Cancel::new());
     let key = key(who, &owner);
     let wait =
         Wait::new(pure(), key, declaration, &link(who), clock, family).expect("a declared await");
@@ -526,7 +526,7 @@ fn a_late_admitted_response_supersedes_without_altering_the_timeout() {
 
     let mut wait = anchored_wait();
     assert!(wait.admit(closed.clone()).expect("admits").is_none());
-    let timeout_id = wait.current().expect("timeout").id().clone();
+    let timeout_position = wait.current().expect("timeout").id().produced_at().position;
     assert_eq!(
         wait.current().expect("timeout").settlement().branch(),
         Some(&Branch::Timeout)
@@ -536,7 +536,10 @@ fn a_late_admitted_response_supersedes_without_altering_the_timeout() {
         .expect("admits")
         .expect("superseded")
         .clone();
-    assert_eq!(supersession.earlier(), &timeout_id);
+    assert_eq!(
+        supersession.earlier().produced_at().position,
+        timeout_position
+    );
     assert_eq!(supersession.contradicted_premise(), &at(1));
     assert_eq!(supersession.corrected_input(), &at(2));
     assert_eq!(supersession.contradiction(), Contradiction::Observation);
@@ -546,8 +549,8 @@ fn a_late_admitted_response_supersedes_without_altering_the_timeout() {
     );
     let incremental = wait.finish();
     assert_eq!(
-        incremental.results()[0].id(),
-        &timeout_id,
+        incremental.results()[0].id().produced_at().position,
+        timeout_position,
         "the earlier result is unaltered"
     );
     assert_eq!(incremental.results().len(), 2);
@@ -644,13 +647,16 @@ fn a_late_false_or_valueless_observation_supersedes_the_timeout() {
     ] {
         let mut wait = anchored_wait();
         wait.admit(closed.clone()).expect("admits");
-        let timeout_id = wait.current().expect("timeout").id().clone();
+        let timeout_position = wait.current().expect("timeout").id().produced_at().position;
         let supersession = wait
             .admit(WaitFact::observation(at(2), 29, constraint))
             .expect("admits")
             .expect("superseded")
             .clone();
-        assert_eq!(supersession.earlier(), &timeout_id);
+        assert_eq!(
+            supersession.earlier().produced_at().position,
+            timeout_position
+        );
         assert_eq!(supersession.contradicted_premise(), &at(1));
         assert_eq!(supersession.corrected_input(), &at(2));
         assert_eq!(
@@ -658,7 +664,10 @@ fn a_late_false_or_valueless_observation_supersedes_the_timeout() {
             &Verdict::NotSelected(truth)
         );
         let incremental = wait.finish();
-        assert_eq!(incremental.results()[0].id(), &timeout_id);
+        assert_eq!(
+            incremental.results()[0].id().produced_at().position,
+            timeout_position
+        );
         let batch = settle(
             TAG,
             &[WaitFact::observation(at(2), 29, constraint), closed.clone()],
@@ -695,19 +704,25 @@ fn a_regressed_premise_supersedes_the_timeout_without_aborting_the_batch() {
         let regressed = authority(&views, 2, progress, completeness);
         let mut wait = anchored_wait();
         wait.admit(closed.clone()).expect("admits");
-        let timeout_id = wait.current().expect("timeout").id().clone();
+        let timeout_position = wait.current().expect("timeout").id().produced_at().position;
         let supersession = wait
             .admit(regressed.clone())
             .expect("admits")
             .expect("superseded")
             .clone();
-        assert_eq!(supersession.earlier(), &timeout_id);
+        assert_eq!(
+            supersession.earlier().produced_at().position,
+            timeout_position
+        );
         assert_eq!(supersession.contradicted_premise(), &at(1));
         assert_eq!(supersession.corrected_input(), &at(2));
         assert_eq!(supersession.contradiction(), Contradiction::Authority);
         assert_eq!(supersession.superseding().settlement().truth(), Some(truth));
         let incremental = wait.finish();
-        assert_eq!(incremental.results()[0].id(), &timeout_id);
+        assert_eq!(
+            incremental.results()[0].id().produced_at().position,
+            timeout_position
+        );
         // The batch does not abort, and agrees with the incremental run.
         let batch = settle(TAG, &[regressed, closed.clone()]);
         assert_eq!(batch, incremental);
@@ -932,7 +947,7 @@ fn a_late_after_observation_supersedes_the_result_that_lacked_it() {
     let mut wait = wait_on(TAG, declaration(), &clock());
     wait.admit(response(1, 29)).expect("admits");
     wait.admit(closed.clone()).expect("admits");
-    let earlier_id = wait.current().expect("unavailable").id().clone();
+    let earlier_position = wait.current().expect("unavailable").id().produced_at().position;
     assert_eq!(
         wait.current().expect("unavailable").settlement().truth(),
         Some(TruthDisposition::Unavailable)
@@ -942,7 +957,10 @@ fn a_late_after_observation_supersedes_the_result_that_lacked_it() {
         .expect("anchors")
         .expect("superseded")
         .clone();
-    assert_eq!(supersession.earlier(), &earlier_id);
+    assert_eq!(
+        supersession.earlier().produced_at().position,
+        earlier_position
+    );
     assert_eq!(supersession.corrected_input(), &at(3));
     assert_eq!(
         supersession.contradiction(),
@@ -950,8 +968,8 @@ fn a_late_after_observation_supersedes_the_result_that_lacked_it() {
     );
     let incremental = wait.finish();
     assert_eq!(
-        incremental.results()[1].id(),
-        &earlier_id,
+        incremental.results()[1].id().produced_at().position,
+        earlier_position,
         "the earlier result is unaltered"
     );
     assert_eq!(
@@ -1507,15 +1525,15 @@ fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
         owner.bounds(),
         owner.storage(),
     )
-        .expect("wire ids")
-        .key(&compensation.node_id, owner.bounds(), owner.storage())
-        .expect("key");
+    .expect("wire ids")
+    .key(&compensation.node_id, owner.bounds(), owner.storage())
+    .expect("key");
     let selected = bare
-        .select_protocol_slot(&ProtocolSlotDescriptor::new(
-            key.clone(),
-            "trigger.guard",
-            None,
-        ), owner.bounds(), owner.storage())
+        .select_protocol_slot(
+            &ProtocolSlotDescriptor::new(key.clone(), "trigger.guard", None),
+            owner.bounds(),
+            owner.storage(),
+        )
         .expect("slot selects");
     let source = selected
         .sources()
@@ -1568,7 +1586,8 @@ fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
 
 fn admitted() -> AdmittedHandoff {
     let written = written("event_position", Corpus::None);
-    let mut owner = Owner::new(Cancel::new());
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     let files = HandoffFiles {
         checked_package: &written.files["checked-package.json"],
         selection: &written.files["selection.json"],
@@ -1579,7 +1598,7 @@ fn admitted() -> AdmittedHandoff {
         &files,
         &written.evidence,
         CheckedPackageReadLimits::bounded(),
-        owner.storage_mut(),
+        &context,
     )
     .expect("R admits")
 }
@@ -1795,10 +1814,7 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
     let mut ledger =
         AttemptLedger::new(registration.clone(), AlgebraLimits::owner_max()).expect("ledger");
     assert!(matches!(
-        ledger.admit(
-            pure(),
-            attempt("attempt:1", AttemptOutcome::Failed, None),
-        ),
+        ledger.admit(pure(), attempt("attempt:1", AttemptOutcome::Failed, None),),
         AttemptAdmission::Admitted { position: 1, .. }
     ));
     assert!(matches!(
