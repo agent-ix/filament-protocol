@@ -7,6 +7,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
     pub mod standin;
@@ -207,7 +208,10 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     position.trace_position = Some(fsl_replay::TracePosition::new("99".to_owned()));
     changed.push(position);
     let mut element = held.clone();
-    element.deciding_element = DecidingElement::Value(Value::Integer(Integer::from(1_i64)));
+    element.deciding_element = format!(
+        "{:?}",
+        DecidingElement::Value(Value::Integer(Integer::from(1_i64)))
+    );
     changed.push(element);
     let mut display = held.clone();
     display.index = Some(0);

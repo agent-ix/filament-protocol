@@ -4,6 +4,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use filament_checked::model::protocol::CheckedOutstanding;

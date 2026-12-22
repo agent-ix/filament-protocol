@@ -7,6 +7,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod standin;
 }
@@ -108,7 +109,7 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     let received = calls.all();
     let [call] = received.as_slice() else {

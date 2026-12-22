@@ -3,6 +3,7 @@
 
 mod support {
     pub mod handoff;
+    pub mod limits;
 }
 
 use std::path::{Path, PathBuf};
@@ -10,14 +11,14 @@ use std::path::{Path, PathBuf};
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageLimit, CheckedPackageReadLimits, CheckedPackageRefusal,
-    CheckedPackageRefusalCode, ExactTypeProjectionErrorCode,
+    CheckedPackageRefusalCode,
 };
 use filament_protocol::checked_package::{admit, HandoffFiles, Refusal};
 use fsl_command::checked_handoff::{Corpus, SelectionAxis};
-use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, NativeJoinLimits, IDENTITIES_FORMAT};
+use fsl_package::{EqualityFileRefusal, IdentityFileRefusal, IDENTITIES_FORMAT};
 use ix_trace_rs::trace;
 use serde_json::Value;
-use support::handoff::{join_budget, written, Handoff};
+use support::handoff::{written, Handoff};
 
 fn files_of<'a>(handoff: &'a Handoff, package: &'a [u8]) -> HandoffFiles<'a> {
     HandoffFiles {
@@ -72,7 +73,7 @@ fn the_three_packages_of_recipe_r_are_admitted_unchanged() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             bounded(),
-            &mut join_budget(),
+            &support::limits::context(),
         )
         .unwrap_or_else(|refusal| panic!("{kind}: {refusal}"));
         let CheckedPackageDispatchResult::AdmittedV2(read) =
@@ -128,7 +129,7 @@ fn the_standard_corpus_gets_each_cases_declared_refusal() {
                 &files_of(&handoff, bytes),
                 &handoff.evidence,
                 bounded(),
-                &mut join_budget(),
+                &support::limits::context(),
             );
             match case["stage"].as_str().expect("stage") {
                 "reader" => {
@@ -202,7 +203,7 @@ fn a_changed_selection_identity_over_unchanged_bytes_is_refused() {
     let bytes = &handoff.files["checked-package.json"];
     let mut files = files_of(&handoff, bytes);
     files.selection = &changed;
-    let refusal = match admit(&files, &handoff.evidence, bounded(), &mut join_budget()) {
+    let refusal = match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
         Err(Refusal::Selection(refusal)) => refusal,
         other => panic!("expected a selection refusal, got {other:?}"),
     };
@@ -274,7 +275,7 @@ fn retired_format_bytes_are_refused_and_never_upgraded() {
             &files_of(&handoff, &bytes),
             &handoff.evidence,
             bounded(),
-            &mut join_budget(),
+            &support::limits::context(),
         ));
         assert_eq!(
             refusal.code,
@@ -309,7 +310,7 @@ fn numeric_defects_are_the_readers_refusals() {
             &files_of(&handoff, &bytes),
             &handoff.evidence,
             bounded(),
-            &mut join_budget(),
+            &support::limits::context(),
         ));
         assert_eq!(
             refusal.code,
@@ -335,7 +336,7 @@ fn numeric_defects_are_the_readers_refusals() {
         &files_of(&fixed, &bytes),
         &fixed.evidence,
         bounded(),
-        &mut join_budget(),
+        &support::limits::context(),
     ));
     assert_eq!(refusal.code, CheckedPackageRefusalCode::MalformedWire);
     let CheckedPackageDispatchResult::Refused(owner) = direct(&bytes, bounded(), &fixed.evidence)
@@ -353,7 +354,6 @@ fn with_limit(limit: CheckedPackageLimit, value: u64) -> CheckedPackageReadLimit
         CheckedPackageLimit::Edges => limits.edges = value,
         CheckedPackageLimit::Occurrences => limits.occurrences = value,
         CheckedPackageLimit::Diagnostics => limits.diagnostics = value,
-        CheckedPackageLimit::Work => limits.work = value,
     }
     limits
 }
@@ -365,7 +365,6 @@ fn ceiling(limit: CheckedPackageLimit) -> u64 {
         CheckedPackageLimit::Edges => bounded().edges,
         CheckedPackageLimit::Occurrences => bounded().occurrences,
         CheckedPackageLimit::Diagnostics => bounded().diagnostics,
-        CheckedPackageLimit::Work => bounded().work,
     }
 }
 
@@ -384,7 +383,6 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
         CheckedPackageLimit::Edges,
         CheckedPackageLimit::Occurrences,
         CheckedPackageLimit::Diagnostics,
-        CheckedPackageLimit::Work,
     ] {
         // The measured usage is the smallest limit that still admits.
         let (mut low, mut high) = (0, ceiling(limit));
@@ -394,7 +392,7 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
                 &files_of(&handoff, bytes),
                 &handoff.evidence,
                 with_limit(limit, middle),
-                &mut join_budget(),
+                &support::limits::context(),
             )
             .is_ok()
             {
@@ -412,7 +410,7 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             with_limit(limit, usage - 1),
-            &mut join_budget(),
+            &support::limits::context(),
         ) {
             Err(Refusal::Incomplete(incomplete)) => {
                 assert_eq!(incomplete.limit_kind, limit);
@@ -424,13 +422,13 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             with_limit(limit, usage),
-            &mut join_budget(),
+            &support::limits::context(),
         )
         .is_ok());
     }
     assert!(
         nonzero >= 4,
-        "bytes, nodes, edges and work are measured: {nonzero}"
+        "bytes, nodes, edges and occurrences are measured: {nonzero}"
     );
 }
 
@@ -449,7 +447,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     let other = serde_json::to_vec(&identities).expect("encode");
     let mut files = files_of(&handoff, bytes);
     files.identities = &other;
-    match admit(&files, &handoff.evidence, bounded(), &mut join_budget()) {
+    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
         Err(Refusal::Identities(IdentityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.identities/2");
         }
@@ -468,7 +466,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
             &retired_files,
             &handoff.evidence,
             bounded(),
-            &mut join_budget(),
+            &support::limits::context(),
         ) {
             Err(Refusal::Identities(IdentityFileRefusal::Format(format))) => {
                 assert_eq!(format, retired);
@@ -481,7 +479,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     identities["declarations"][0]["structural_node"]["package"] = Value::from("elsewhere");
     let unjoined = serde_json::to_vec(&identities).expect("encode");
     files.identities = &unjoined;
-    match admit(&files, &handoff.evidence, bounded(), &mut join_budget()) {
+    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
         Err(Refusal::Identities(IdentityFileRefusal::Unjoined { index: 0, .. })) => {}
         other => panic!("expected an unjoined identity row, got {other:?}"),
     }
@@ -492,31 +490,10 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
     let other = serde_json::to_vec(&equality).expect("encode");
     let mut files = files_of(&handoff, bytes);
     files.equality = &other;
-    match admit(&files, &handoff.evidence, bounded(), &mut join_budget()) {
+    match admit(&files, &handoff.evidence, bounded(), &support::limits::context()) {
         Err(Refusal::Equality(EqualityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.equality/2");
         }
         other => panic!("expected the equality file's format refusal, got {other:?}"),
-    }
-}
-
-/// FR-043-AC-8: the identity-row join charges the caller's budget, and a
-/// budget it exhausts is FSL's own refusal, carried unchanged.
-#[test]
-#[trace("FR-043-AC-8", "TC-149")]
-fn an_exhausted_native_join_budget_is_fsls_identity_refusal_unchanged() {
-    let handoff = written("event_position", Corpus::None);
-    let bytes = &handoff.files["checked-package.json"];
-    let mut empty = NativeJoinLimits::new(0, 0).budget();
-    match admit(
-        &files_of(&handoff, bytes),
-        &handoff.evidence,
-        bounded(),
-        &mut empty,
-    ) {
-        Err(Refusal::Identities(IdentityFileRefusal::Native(error))) => {
-            assert_eq!(error.code, ExactTypeProjectionErrorCode::ExhaustedWork);
-        }
-        other => panic!("expected the identity file's native budget refusal, got {other:?}"),
     }
 }

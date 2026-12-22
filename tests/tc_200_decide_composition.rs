@@ -6,6 +6,7 @@ mod support {
     pub mod assume_guarantee;
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use filament_contract_model::CheckedNodeId;

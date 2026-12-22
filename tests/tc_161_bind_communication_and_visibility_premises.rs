@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod standin;
 }
 
@@ -57,7 +58,7 @@ fn the_backend_receives_and_the_disposition_retains_the_premises_as_authored() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     let received = calls.all();
     let [call] = received.as_slice() else {
@@ -96,7 +97,7 @@ fn requests_differing_in_one_premise_component_differ_in_identity_and_provenance
         &base,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { premises, .. }) => premises,
         other => panic!("{other:?}"),
@@ -116,7 +117,7 @@ fn requests_differing_in_one_premise_component_differ_in_identity_and_provenance
             &other,
             &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::context(),
         );
         let ProtocolOutcome::Settled(ClaimSettlement::Result { premises, .. }) = settled else {
             panic!("{settled:?}");
@@ -155,7 +156,7 @@ fn an_omitted_premise_refuses_only_that_disposition_and_calls_no_backend() {
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     assert!(matches!(
         &settled[1],
@@ -193,7 +194,7 @@ fn an_external_role_reaches_the_backend_as_external_and_nothing_more() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     let received = calls.all();
     let [call] = received.as_slice() else {
@@ -231,7 +232,7 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
             &asked,
             &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::context(),
         );
         assert_eq!(outcome.truth(), expected);
         let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
@@ -277,7 +278,7 @@ fn inconclusive_and_requires_bound_are_carried_and_hold_no_decided_truth() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     assert!(!matches!(
         outcome.truth(),
@@ -306,7 +307,7 @@ fn a_refused_disposition_holds_no_decided_truth_and_the_restored_premise_is_sent
         &omitted,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     assert!(matches!(refused, ProtocolOutcome::Refused(_)));
     assert!(!matches!(
@@ -333,7 +334,7 @@ fn a_refused_disposition_holds_no_decided_truth_and_the_restored_premise_is_sent
         &restored,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     let received = calls.all();
     let [call] = received.as_slice() else {
@@ -384,7 +385,7 @@ fn a_requester_premise_that_disagrees_with_the_package_is_refused_alone() {
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     for refused in &settled[..2] {
         assert!(matches!(
@@ -423,7 +424,7 @@ fn each_role_internality_is_the_bindings_own_and_an_omitted_one_is_refused() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     let received = calls.all();
     let [call] = received.as_slice() else {
@@ -445,7 +446,7 @@ fn each_role_internality_is_the_bindings_own_and_an_omitted_one_is_refused() {
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     assert!(matches!(
         &outcome,

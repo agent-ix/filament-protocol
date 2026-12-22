@@ -410,7 +410,9 @@ impl Realizability {
             .expect("one protocol clause")
             .node_id
             .clone();
-        let linked = link(compiled.admitted(), &clause).expect("the protocol links");
+        let bounds = super::limits::bounds_with_cancel(Cancel::new());
+        let context = super::limits::context_for(&bounds);
+        let linked = link(compiled.admitted(), &clause, &context).expect("the protocol links");
         let occurrence = {
             let graph = compiled.checked().checker_record();
             let node = graph
@@ -418,8 +420,10 @@ impl Realizability {
                 .protocol_node_keys(protocol)
                 .and_then(|keys| keys.clause().cloned())
                 .expect("the protocol has a clause");
+            let storage = super::limits::storage();
             let (node_key, origin, _) = graph
-                .occurrences()
+                .occurrences(&bounds, &storage)
+                .expect("the occurrence view is bounded")
                 .find(|(candidate, _, _)| *candidate == node)
                 .expect("the clause occurs");
             OccurrenceKey::new(node_key, origin)
@@ -600,22 +604,28 @@ impl Realizability {
     pub fn trace_steps(&self, count: usize) -> Vec<Json> {
         use base64::Engine as _;
         let subject = self.subject();
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-        let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
+        let bounds = super::limits::bounds_with_cancel(Cancel::new());
+        let mut context = super::limits::context_for(&bounds);
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut context)
+            .expect("the subject admits");
+        let system = ProtocolSystem::new(model, &subject, Sc, &mut context)
+            .expect("the protocol system builds");
         let mut state = system
-            .try_initial()
+            .try_initial(&mut context)
             .expect("initial state builds")
             .remove(0);
         let mut steps = Vec::new();
         for _ in 0..count {
             let (transition, post): (ProtocolTransition, _) = system
-                .successors(&state)
+                .successors(&state, &mut context)
                 .expect("the state expands")
                 .successors
                 .into_iter()
                 .next()
                 .expect("the run has a next step");
-            let key = system.canonical_state_key(&post).expect("the key encodes");
+            let key = system
+                .canonical_state_key(&post, &context)
+                .expect("the key encodes");
             let mut step = json!({
                 "transition": transition_json(&transition).expect("the identity is spelled"),
                 "post_state": {"key": base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -682,6 +692,7 @@ impl Realizability {
                 packages: self.compiled.packages(),
                 snapshots,
                 initial: self.initial.clone(),
+                universe_selectors: self.initial.clone(),
                 universes: ["workflows", "workers", "depots"]
                     .into_iter()
                     .map(|name| PopulationUniverse {
@@ -732,26 +743,30 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
-    use fsl_analyze::protocol_analysis::{realize, ProtocolAnalysisArtifact};
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 100_000,
     });
-    let result = realize(
-        fixture.package(),
-        fixture.request(),
-        &Cancel::new(),
+    let result = settle(
+        &fixture,
         &mut admission,
-    )
-    .expect("the request is admitted");
-    let AnalysisOutcome::Refuted(counterexample) = &result.outcome else {
-        panic!("a refutation: {:?}", result.outcome);
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &Cancel::new(),
+    );
+    let artifact = result.artifact().expect("the analysis artifact");
+    let outcome = artifact
+        .realizability_outcome()
+        .expect("the realizability outcome");
+    let AnalysisOutcome::Refuted(counterexample) = outcome else {
+        panic!("a refutation: {outcome:?}");
     };
     let witness = counterexample.separating_witness().clone();
-    let record = ProtocolAnalysisArtifact::Realizability(Box::new(result))
-        .record()
+    let bounds = super::limits::bounds_with_cancel(Cancel::new());
+    let storage = super::limits::storage();
+    let record = artifact
+        .record(&bounds, &storage)
         .expect("FSL writes the record");
     (record, witness)
 }
@@ -792,13 +807,15 @@ pub fn settle(
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
+    let bounds = super::limits::bounds_with_cancel(cancel.clone());
+    let mut context = super::limits::context_for(&bounds);
     match dispatch(
         &mut boundary,
         fixture.linked().declarations(),
         &asked,
         output_admission,
         certification,
-        cancel,
+        &mut context,
     ) {
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
             assert_eq!(
