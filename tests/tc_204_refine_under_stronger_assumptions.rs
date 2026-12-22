@@ -44,10 +44,21 @@ fn narrow() -> Realizability {
     Realizability::worked("", CANCELLED)
 }
 
-fn side(of: &Realizability, fragment: &Fragment) -> Side {
+fn side(
+    of: &Realizability,
+    fragment: &Fragment,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> Side {
     Side {
         node: of.clause().clone(),
-        system: step_system(of.package(), of.clause(), &of.subject(), fragment, 4096),
+        system: step_system(
+            of.package(),
+            of.clause(),
+            &of.subject(),
+            fragment,
+            4096,
+            context,
+        ),
     }
 }
 
@@ -64,9 +75,10 @@ fn asked(
         roles: Vec::new(),
     };
     let draft = assessed_root();
+    let mut context = support::limits::context();
     RefinementRequest {
-        implementation: side(implementation, &fragment),
-        specification: side(specification, &fragment),
+        implementation: side(implementation, &fragment, &mut context),
+        specification: side(specification, &fragment, &mut context),
         fragment,
         assumptions,
         sources: vec![implementation.clause().clone()],
@@ -83,7 +95,7 @@ fn decided_over(components: &[&Realizability], request: &RefinementRequest) -> R
         .iter()
         .map(|component| component.linked().declarations())
         .collect();
-    match decide(&declarations, request) {
+    match decide(&declarations, request, &support::limits::context()) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }
@@ -215,6 +227,8 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
             },
         );
         let cancel = fsl_replay::Cancel::new();
+        let bounds = support::limits::bounds_with_cancel(cancel);
+        let mut context = support::limits::context_for(&bounds);
         filament_protocol::dispatch::dispatch_claims(
             &mut Boundary::new(),
             rests.linked().declarations(),
@@ -222,7 +236,7 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
             &requests,
             &mut admission,
             fsl_replay::CertificationPolicy::AdmitAny,
-            &cancel,
+            &mut context,
         )
     };
     let without = settle(vec![

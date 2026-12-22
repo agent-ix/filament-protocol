@@ -62,7 +62,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         memory: certificate_subject.memory,
     };
     ProtocolItem {
-        clocks: Default::default(),
+        clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             subject,
             workers: 1,
@@ -89,7 +89,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         },
         replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
-        value: filament_exact::ValueLimits::default(),
+        value: *support::limits::bounds().limits(),
     }
 }
 
@@ -232,7 +232,8 @@ fn assert_same_record(
     carried: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
     direct: &ModelCheckRecord<ProtocolTransition, ProtocolDiagnosticSource>,
 ) {
-    let (carried_basis, carried_certification, carried_cause) = match carried.value().native_value() {
+    let (carried_basis, carried_certification, carried_cause) = match carried.value().native_value()
+    {
         TerminalValue::Proved {
             basis,
             certification,
