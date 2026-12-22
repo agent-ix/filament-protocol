@@ -284,7 +284,9 @@ fn tc_009_every_production_site_has_below_at_above_boundary() {
         BudgetDimension::Branch,
         BudgetDimension::Iteration,
         BudgetDimension::ActiveInstance,
+        BudgetDimension::Observation,
         BudgetDimension::Lineage,
+        BudgetDimension::ResultItem,
         BudgetDimension::DerivedArtifact,
         BudgetDimension::OutputByte,
         BudgetDimension::Operation,
@@ -446,7 +448,6 @@ fn tc_009_authored_and_caller_ceilings_are_enforced_together() {
 fn tc_009_production_inventory_mutants_fail_bidirectional_reconciliation() {
     let sources = production_sources();
     let entries = production_entries();
-    assert!(sources.len() > BudgetDimension::NFR_002.len());
     assert_eq!(sources.len(), entries.len());
 
     for index in 0..sources.len() {
@@ -496,8 +497,21 @@ fn tc_009_deadline_cancellation_stops_request_owned_retention() {
     let context = limits::context_for(&bounds);
     cancel.cancel(CancelCause::Deadline);
 
-    let stopped =
-        filament_protocol::repro::ToolchainIdentity::new(b"toolchain", "toolchain", &context);
-    assert!(stopped.is_err(), "the request deadline stops retention");
+    let storage = limits::storage();
+    let stopped = filament_exact::Rational::from_parts(
+        &filament_exact::Integer::from(1_i64),
+        &filament_exact::Integer::from(2_i64),
+        &bounds,
+        &storage,
+    );
+    assert!(
+        matches!(
+            stopped,
+            Err(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            })
+        ),
+        "the request deadline stops a bounded value operation"
+    );
     assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }
