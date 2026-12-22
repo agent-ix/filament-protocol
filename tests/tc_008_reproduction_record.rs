@@ -200,8 +200,12 @@ fn tc_008_empty_toolchain_identity_refuses_distinctly_from_absent() {
     let refusal = ReproductionInputs::nothing_offered()
         .with_seed(Seed::new(7))
         .with_toolchain(
-            ToolchainIdentity::new(b"", "rustc (unknown)", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
-                .expect("empty identity is still constructible"),
+            ToolchainIdentity::new(
+                b"",
+                "rustc (unknown)",
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("empty identity is still constructible"),
         )
         .with_corpus(corpus())
         .record()
@@ -227,8 +231,12 @@ fn tc_008_empty_corpus_identity_refuses_distinctly_from_absent() {
         .with_seed(Seed::new(7))
         .with_toolchain(toolchain())
         .with_corpus(
-            CorpusIdentity::new(b"", "corpus (unknown)", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
-                .expect("empty identity is still constructible"),
+            CorpusIdentity::new(
+                b"",
+                "corpus (unknown)",
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("empty identity is still constructible"),
         )
         .record()
         .expect_err("a present-but-vacuous corpus identity is not an identity");
@@ -358,9 +366,12 @@ fn tc_008_two_different_identities_never_compare_equal() {
 #[trace("TC-008", "FR-011-AC-2")]
 fn tc_008_display_text_is_not_identity() {
     // Equal bytes, different display text: the same toolchain.
-    let rendered_one =
-        ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
-            .expect("rendered toolchain");
+    let rendered_one = ToolchainIdentity::new(
+        TOOLCHAIN_BYTES,
+        "rustc 1.98.0",
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("rendered toolchain");
     let rendered_two = ToolchainIdentity::new(
         TOOLCHAIN_BYTES,
         "Rust 1.98 (release build)",

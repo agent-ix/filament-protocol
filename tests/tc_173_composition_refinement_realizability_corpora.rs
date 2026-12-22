@@ -265,7 +265,11 @@ fn decided(
 ) -> Refinement {
     let owner = support::limits::Owner::new(Cancel::new());
     let context = owner.context();
-    match decide(&components(implementation, specification), request, &context) {
+    match decide(
+        &components(implementation, specification),
+        request,
+        &context,
+    ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }

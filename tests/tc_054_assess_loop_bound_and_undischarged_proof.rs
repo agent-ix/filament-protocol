@@ -280,8 +280,12 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         let fact = LoopFact {
             at: at(1),
             control: dynamic.named("control", "Free"),
-            workflow: WorkflowInstanceId::new(identity, "w", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
-                .expect("workflow identity fits"),
+            workflow: WorkflowInstanceId::new(
+                identity,
+                "w",
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("workflow identity fits"),
             repeat_ordinals: Vec::new(),
             event: LoopEvent::Iteration,
         };

@@ -31,6 +31,11 @@ impl Owner {
         &self.storage
     }
 
+    /// Borrow the mutable retained storage budget for an operation that admits input.
+    pub fn storage_mut(&mut self) -> &mut StorageBudget {
+        &mut self.storage
+    }
+
     /// Create an evaluator context over this request's owner.
     pub fn context(&self) -> EvalContext<'_> {
         context_for(&self.bounds)

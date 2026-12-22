@@ -91,12 +91,7 @@ fn the_authored_bound_is_carried_exactly() {
 fn linking_twice_is_equal_and_mints_no_instance() {
     let dynamic = Dynamic::with("workflow", 3);
     let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
-    let again = link(
-        dynamic.package(),
-        dynamic.clause(),
-        &owner.context(),
-    )
-    .expect("links again");
+    let again = link(dynamic.package(), dynamic.clause(), &owner.context()).expect("links again");
     assert_eq!(dynamic.linked().declarations(), again.declarations());
     // A role declaration holds the checked node and the authored group only:
     // one entry per authored role, none per instance.

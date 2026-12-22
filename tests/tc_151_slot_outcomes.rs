@@ -186,7 +186,13 @@ fn guard(admitted: &AdmittedHandoff, name: &str, ready: bool) -> SlotEvaluation 
         "trigger.guard",
         vec![(&format!("trigger{name}"), Some(value))],
     );
-    evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("guard evaluates")
+    evaluate(
+        &bare,
+        &slot,
+        &supply,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("guard evaluates")
 }
 
 fn retry(
@@ -217,7 +223,13 @@ fn retry(
         .map(|(n, v)| (n.as_str(), v.clone()))
         .collect();
     let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("retry evaluates")
+    evaluate(
+        &bare,
+        &slot,
+        &supply,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("retry evaluates")
 }
 
 /// A `Total` of `amount` for the retry relation of the compensation `name`.
@@ -268,7 +280,13 @@ fn every_outcome_row_has_its_successor_outcome() {
         let notice = notice(&bare, &node, "Full", false);
         let _ = notice;
         let (slot, supply) = call(&bare, &node, "trigger.guard", vec![("triggerFull", None)]);
-        evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("call")
+        evaluate(
+            &bare,
+            &slot,
+            &supply,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("call")
     };
     let SlotOutcome::Unavailable { binder, cause } = &unavailable.outcome else {
         panic!("expected Unavailable, got {:?}", unavailable.outcome);
@@ -326,7 +344,13 @@ fn an_unavailable_binder_is_never_a_true_result() {
         .map(|(name, value)| (name, (name != missing).then_some(value)))
         .collect();
         let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        let result = evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("call");
+        let result = evaluate(
+            &bare,
+            &slot,
+            &supply,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("call");
         assert!(
             matches!(result.outcome, SlotOutcome::Unavailable { .. }),
             "{missing}: {:?}",
@@ -691,7 +715,13 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
             ),
         ];
         let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("evaluates")
+        evaluate(
+            &bare,
+            &slot,
+            &supply,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("evaluates")
     };
 
     let forward = Definition {
@@ -1014,7 +1044,13 @@ fn recovers(
         .map(|(n, v)| (n.as_str(), v.clone()))
         .collect();
     let (slot, supply) = call(&bare, &node, "recovery.predicate", values);
-    evaluate(&bare, &slot, &supply, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("recovery evaluates")
+    evaluate(
+        &bare,
+        &slot,
+        &supply,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("recovery evaluates")
 }
 
 /// FR-045-AC-1, the recovery-predicate rows: `Full` holds for receipts that sum

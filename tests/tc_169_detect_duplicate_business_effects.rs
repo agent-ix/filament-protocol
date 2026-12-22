@@ -4,13 +4,13 @@
 
 use std::num::NonZeroU32;
 
+use filament_exact::Cancel;
 use filament_protocol::compensation::algebra::{
     AttemptFact, AttemptLedger, AttemptOutcome, Definition, EffectDisposition, ForwardFact, Limits,
     Registry,
 };
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId};
-use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]

@@ -84,7 +84,7 @@ fn an_unrealizable_protocol_carries_the_engines_record_and_witness_unchanged() {
     let AnalysisOutcome::Refuted(RealizabilityCounterexample::IndistinguishableHistories {
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };
@@ -123,7 +123,7 @@ fn an_incompatible_merge_is_refuted_by_the_real_engine_and_its_witness_carried_u
         action_b,
         separating_witness,
         ..
-    }) = &found.outcome
+    }) = found
     else {
         panic!("indistinguishable histories");
     };

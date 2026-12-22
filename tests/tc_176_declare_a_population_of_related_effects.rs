@@ -4,6 +4,7 @@
 
 use std::num::NonZeroU32;
 
+use filament_exact::Cancel;
 use filament_protocol::compensation::algebra::{
     AttemptFact, AttemptLedger, AttemptOutcome, Definition, EffectDisposition, ForwardFact, Limits,
     Registry,
@@ -13,7 +14,6 @@ use filament_protocol::compensation::recovery::{
     InvalidInput, Limits as RecoveryLimits, PopulationRequirement, Refusal, RelationSelection,
 };
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId, RecoveryId};
-use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]
@@ -91,7 +91,7 @@ fn ledger(effects: &[Option<&str>], members: &[&str]) -> AttemptLedger {
                 attempt: AttemptId::new(
                     format!("attempt:{number}").as_bytes(),
                     "attempt",
-                &context,
+                    &context,
                 )
                 .expect("attempt identity fits"),
                 registration: registration.identity.clone(),

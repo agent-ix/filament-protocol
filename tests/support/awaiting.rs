@@ -70,8 +70,7 @@ impl Awaiting {
             .expect("a protocol clause")
             .node_id
             .clone();
-        let linked = link(&package, &clause, &context)
-            .expect("the protocol links");
+        let linked = link(&package, &clause, &context).expect("the protocol links");
         Self { clause, linked }
     }
 

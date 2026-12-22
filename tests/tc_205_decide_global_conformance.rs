@@ -386,9 +386,10 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     };
     // FSL's typed requires-bound outcome names the unbounded integer roots;
     // no bound is chosen here.
-    let Err(ModelCheckRefusal::RequiresBound(direct)) =
-        check_protocol(item(&fixture).request, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context())
-    else {
+    let Err(ModelCheckRefusal::RequiresBound(direct)) = check_protocol(
+        item(&fixture).request,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    ) else {
         panic!("the checker reports the unbounded roots");
     };
     assert_eq!(found.outcome.as_ref(), Some(&direct));

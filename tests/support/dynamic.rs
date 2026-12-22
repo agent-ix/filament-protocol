@@ -282,16 +282,30 @@ pub fn at(position: u64) -> ObservationRef {
 
 /// The role instance the observation names `name`.
 pub fn instance(name: &str) -> RoleInstanceId {
-    RoleInstanceId::new(name.as_bytes(), name, &super::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("role identity")
+    RoleInstanceId::new(
+        name.as_bytes(),
+        name,
+        &super::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("role identity")
 }
 
 /// The message named `name`.
 pub fn message(name: &str) -> MessageId {
-    MessageId::new(name.as_bytes(), name, &super::limits::Owner::new(filament_exact::Cancel::new()).context()).expect("message identity")
+    MessageId::new(
+        name.as_bytes(),
+        name,
+        &super::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("message identity")
 }
 
 /// The workflow instance named `name`.
 pub fn workflow(name: &str) -> WorkflowInstanceId {
-    WorkflowInstanceId::new(name.as_bytes(), name, &super::limits::Owner::new(filament_exact::Cancel::new()).context())
-        .expect("workflow identity")
+    WorkflowInstanceId::new(
+        name.as_bytes(),
+        name,
+        &super::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("workflow identity")
 }

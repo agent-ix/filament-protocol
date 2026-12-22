@@ -96,7 +96,11 @@ fn decided_over(components: &[&Realizability], request: &RefinementRequest) -> R
         .iter()
         .map(|component| component.linked().declarations())
         .collect();
-    match decide(&declarations, request, &support::limits::Owner::new(filament_exact::Cancel::new()).context()) {
+    match decide(
+        &declarations,
+        request,
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }
