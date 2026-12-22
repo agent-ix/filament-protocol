@@ -829,7 +829,11 @@ impl<'a> Wait<'a> {
                 });
             }
         }
-        let retained = retained_fact_bytes(&fact)
+        let previous_result_identity = self
+            .results
+            .last()
+            .map_or(0, |result| result.id.produced_at.identity.len());
+        let retained = retained_fact_bytes(&fact, previous_result_identity)
             .ok_or_else(capacity_stop)
             .map_err(WaitRefusal::Stopped)?;
         let lease = storage.reserve(retained).map_err(WaitRefusal::Stopped)?;
@@ -1144,7 +1148,7 @@ pub fn assess<'a>(
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         let _clone_storage = storage
             .reserve(
-                retained_fact_bytes(fact)
+                retained_fact_bytes(fact, 0)
                     .ok_or_else(capacity_stop)
                     .map_err(WaitRefusal::Stopped)?,
             )
@@ -1155,11 +1159,19 @@ pub fn assess<'a>(
     Ok(wait.finish())
 }
 
-fn retained_fact_bytes(fact: &WaitFact) -> Option<u64> {
+fn retained_fact_bytes(fact: &WaitFact, previous_result_identity: usize) -> Option<u64> {
+    // One admitted observation identity may be retained by `seen` or
+    // `anchored_by`, `last`, a result id and a supersession's corrected input
+    // and result. Reserve for all of those copies before `admit` clones it.
+    let identity_copies = fact.at.identity.len().checked_mul(6)?;
     let mut bytes = std::mem::size_of::<WaitFact>()
         .checked_add(std::mem::size_of::<Seen>())?
         .checked_add(std::mem::size_of::<SettledResult<'static>>())?
-        .checked_add(std::mem::size_of::<Supersession<'static>>())?;
+        .checked_add(std::mem::size_of::<Supersession<'static>>())?
+        .checked_add(identity_copies)?
+        // `admit` compares the candidate settlement with a cloned earlier
+        // result before it commits the candidate.
+        .checked_add(previous_result_identity)?;
     match &fact.event {
         WaitEvent::Observation { .. } => {}
         WaitEvent::After { anchor, .. } => {

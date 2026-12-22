@@ -36,7 +36,8 @@ use fsl_package::wire_id::{WireGraph, WireIdError};
 use fsl_package::CheckedPackage;
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
-    CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
+    CauseCodecError, CertificationPolicy, IncompleteCause, InconclusiveCause,
+    SeparatingWitnessRecord, SettlementBasis,
     TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::routing::RouteDisposition;
@@ -123,16 +124,29 @@ struct Analysis {
 }
 
 impl EngineResult {
-    fn of(record: AnalyzeRecord, context: &EvalContext<'_>) -> Result<Self, FailureCause> {
+    #[implements("FR-150-AC-20", "NFR-002-AC-2")]
+    fn of(record: AnalyzeRecord, context: &EvalContext<'_>) -> Result<Self, EngineResultError> {
         let artifact = record
             .protocol_analysis
             .as_deref()
-            .ok_or(FailureCause::NoArtifact)?;
+            .ok_or(EngineResultError::Failure(FailureCause::NoArtifact))?;
         // FSL writes the record for every result it settles; an engine that
         // cannot write it has failed, which is not an absent record.
-        let run_record = artifact
-            .record(context.bounds(), context.builder())
-            .map_err(|error| FailureCause::RunRecordRefused(error.to_string()))?;
+        let run_record = artifact.record(context.bounds(), context.builder()).map_err(|error| {
+            match error {
+                fsl_replay::spine::ProtocolRecordError::Witness(
+                    CauseCodecError::Stopped(stop)
+                    | CauseCodecError::IdentityComparison(stop)
+                    | CauseCodecError::ProofBasisIdentityCopy(stop),
+                )
+                | fsl_replay::spine::ProtocolRecordError::Witness(
+                    CauseCodecError::ValueWire(fsl_foundation::value_wire::ValueWireError::Stopped(stop)),
+                ) => EngineResultError::Stop(stop),
+                other => EngineResultError::Failure(FailureCause::RunRecordRefused(
+                    other.to_string(),
+                )),
+            }
+        })?;
         Ok(Self {
             body: Body::Analysis(Box::new(Analysis { record, run_record })),
         })
@@ -174,6 +188,31 @@ impl EngineResult {
             Body::Replay(record) => Some(record),
             Body::Analysis(_) => None,
         }
+    }
+}
+
+enum EngineResultError {
+    Stop(Stop),
+    Failure(FailureCause),
+}
+
+fn stopped_report<R>(context: &EvalContext<'_>, stop: Stop) -> FslReport<R> {
+    match context.portable_stop(stop.clone(), None) {
+        Ok(record) => FslReport::Stopped { stop, record },
+        Err(not_stop) => FslReport::Failed(FailureCause::NotAStop(not_stop.0)),
+    }
+}
+
+fn terminal_failure<R>(
+    value: TerminalValue,
+    code: Option<CatalogCode>,
+    context: &EvalContext<'_>,
+) -> FslReport<R> {
+    match value {
+        TerminalValue::Inconclusive(IncompleteCause::KernelStopped(stop)) => {
+            stopped_report(context, stop)
+        }
+        other => FslReport::Failed(settled_failure(other, code)),
     }
 }
 
@@ -273,7 +312,7 @@ fn settled_failure(value: TerminalValue, code: Option<CatalogCode>) -> FailureCa
 
 /// A report FSL gives no result for, with FSL's own diagnostic carried.
 #[implements("FR-058-AC-4")]
-pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
+pub(crate) fn without_result<R>(record: AnalyzeRecord, context: &EvalContext<'_>) -> FslReport<R> {
     match record.settlement {
         // FSL carries the unbound symbolic capacities unchanged (FSpec FR-785).
         AnalysisSettlement::Disposed(Disposed {
@@ -339,12 +378,9 @@ pub(crate) fn without_result<R>(record: AnalyzeRecord) -> FslReport<R> {
         AnalysisSettlement::Terminal(terminal) => {
             let code = terminal.diagnostic();
             if matches!(terminal.value(), TerminalValue::Declined { .. }) {
-                code.map_or_else(
-                    || FslReport::Failed(settled_failure(terminal.into_value(), None)),
-                    FslReport::Refusal,
-                )
+                code.map_or_else(|| terminal_failure(terminal.into_value(), None, context), FslReport::Refusal)
             } else {
-                FslReport::Failed(settled_failure(terminal.into_value(), code))
+                terminal_failure(terminal.into_value(), code, context)
             }
         }
     }
@@ -503,7 +539,7 @@ impl<S> FslEngine<'_, S> {
             },
             _ => {
                 let code = record.diagnostic();
-                FslReport::Failed(settled_failure(record.into_value(), code))
+                terminal_failure(record.into_value(), code, context)
             }
         }
     }
@@ -557,18 +593,62 @@ where
             return FslReport::Failed(FailureCause::NoRecord);
         };
         if record.protocol_analysis.is_none() {
-            return without_result(record);
+            return without_result(record, context);
         }
-        EngineResult::of(record, context).map_or_else(FslReport::Failed, FslReport::Result)
+        match EngineResult::of(record, context) {
+            Ok(result) => FslReport::Result(result),
+            Err(EngineResultError::Stop(stop)) => stopped_report(context, stop),
+            Err(EngineResultError::Failure(cause)) => FslReport::Failed(cause),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+    use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
     const CODE: CatalogCode = CatalogCode::new("invalid_runtime_input", "invalid-value");
+
+    #[trace("TC-178", "FR-150-AC-20", "NFR-002-AC-2")]
+    #[test]
+    fn kernel_stopped_terminal_keeps_the_typed_stop_ahead_of_diagnostic() {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            cancel.clone(),
+        );
+        let context = EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        cancel.cancel(CancelCause::Deadline);
+        let stop = bounds.poll().expect_err("the owner records the deadline");
+        assert!(matches!(
+            terminal_failure::<()>(
+                TerminalValue::Inconclusive(IncompleteCause::KernelStopped(stop.clone())),
+                Some(CODE),
+                &context,
+            ),
+            FslReport::Stopped { stop: returned, .. } if returned == stop
+        ));
+    }
 
     #[trace("TC-164", "FR-150-AC-20")]
     #[test]

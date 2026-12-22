@@ -31,6 +31,7 @@ use fsl_analyze::protocol_analysis::{
 };
 use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ExpansionLimits, PackageModelInput, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
@@ -412,8 +413,9 @@ impl Realizability {
             .expect("one protocol clause")
             .node_id
             .clone();
-        let bounds = super::limits::bounds_with_cancel(Cancel::new());
-        let context = super::limits::context_for(&bounds);
+        let owner = Owner::new(Cancel::new());
+        let bounds = owner.bounds();
+        let context = owner.context();
         let linked = link(compiled.admitted(), &clause, &context).expect("the protocol links");
         let occurrence = {
             let graph = compiled.checked().checker_record();
@@ -422,7 +424,7 @@ impl Realizability {
                 .protocol_node_keys(protocol)
                 .and_then(|keys| keys.clause().cloned())
                 .expect("the protocol has a clause");
-            let storage = super::limits::storage();
+            let storage = context.builder().clone();
             let (node_key, origin, _) = graph
                 .occurrences(&bounds, &storage)
                 .expect("the occurrence view is bounded")
@@ -600,7 +602,7 @@ impl Realizability {
     /// admitted package passed to the protocol engine.
     pub fn with_package_request<T>(
         &self,
-        owner: &Owner,
+        context: &EvalContext<'_>,
         run: impl FnOnce(&CheckedPackageV2, RealizabilityRequest<'_>) -> T,
     ) -> T {
         let files = HandoffFiles {
@@ -609,7 +611,6 @@ impl Realizability {
             identities: &self.handoff.files["identities.json"],
             equality: &self.handoff.files["equality.json"],
         };
-        let context = owner.context();
         let admitted = admit(
             &files,
             &self.handoff.evidence,
@@ -624,8 +625,8 @@ impl Realizability {
                     identities: admitted.identities(),
                     equality: Some(admitted.equality()),
                 },
-                owner.bounds(),
-                owner.storage(),
+                context.bounds(),
+                context.builder(),
             )
             .expect("the package identity supply joins");
         let package_model = PackageModelInput::of_item_inputs_cancellable(
@@ -634,8 +635,8 @@ impl Realizability {
             &[],
             self.compiled.packages(),
             ModelNormalizationLimits::default(),
-            owner.bounds(),
-            owner.storage(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("the admitted package model input builds");
         let mut request = self.request();
@@ -797,6 +798,7 @@ pub fn refuted_record() -> (
 
     let fixture = Realizability::worked(super::projection::PICK, "");
     let owner = Owner::new(Cancel::new());
+    let mut context = owner.context();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 100_000,
     });
@@ -804,7 +806,7 @@ pub fn refuted_record() -> (
         &fixture,
         &mut admission,
         fsl_replay::CertificationPolicy::AdmitAny,
-        &owner,
+        &mut context,
     );
     let artifact = result.artifact().expect("the analysis artifact");
     let outcome = artifact
@@ -820,8 +822,8 @@ pub fn refuted_record() -> (
         artifact.key().clone(),
         artifact.settlement(),
         Some(witness_ref),
-        owner.bounds(),
-        owner.storage(),
+        context.bounds(),
+        context.builder(),
     )
     .expect("FSL writes the fixture witness under the same settlement");
     let mut witness =
@@ -847,14 +849,15 @@ pub fn settle(
     cancel: &fsl_replay::Cancel,
 ) -> filament_protocol::engine::EngineResult {
     let owner = Owner::new(cancel.clone());
-    settle_with_owner(fixture, output_admission, certification, &owner)
+    let mut context = owner.context();
+    settle_with_owner(fixture, output_admission, certification, &mut context)
 }
 
 fn settle_with_owner(
     fixture: &Realizability,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     certification: fsl_replay::CertificationPolicy,
-    owner: &Owner,
+    context: &mut EvalContext<'_>,
 ) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
         dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
@@ -866,8 +869,7 @@ fn settle_with_owner(
 
     use super::projection::{claim_of, Asked};
 
-    let mut context = owner.context();
-    fixture.with_package_request(&owner, |package, request| {
+    fixture.with_package_request(context, |package, request| {
         let mut request = Some(request);
         let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
             ProviderBoundary::new();
@@ -895,7 +897,7 @@ fn settle_with_owner(
             &asked,
             output_admission,
             certification,
-            &mut context,
+                context,
         ) {
             ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
                 assert_eq!(

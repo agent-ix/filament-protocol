@@ -600,9 +600,14 @@ impl DeliveryIndex {
         contents: DeliveryIndexContents,
     ) -> Result<Self, DeliveryIndexError> {
         validate_key(&key)?;
-        let mut input_roles = BTreeSet::new();
-        for input in &contents.inputs {
-            if !input_roles.insert(input.role.clone()) {
+        // Avoid allocating a temporary set before `new_bounded` has charged
+        // the retained input bytes. Input length is already a finite named
+        // size bound; pairwise comparison uses no unadmitted scratch storage.
+        for (index, input) in contents.inputs.iter().enumerate() {
+            if contents.inputs[..index]
+                .iter()
+                .any(|prior| prior.role == input.role)
+            {
                 return Err(DeliveryIndexError::RepeatedInputRole(input.role.clone()));
             }
         }

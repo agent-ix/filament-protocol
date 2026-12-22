@@ -284,6 +284,78 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
             "inventory site {site} must name a Rust function in its recorded source file"
         );
     }
+
+    // A name in the inventory is not evidence by itself. Bind representative
+    // allocation, polling and replay entries to the guard in that exact Rust
+    // function body, so deleting the checked guard breaks this case.
+    for (module, function, guard) in [
+        ("deadline", "pub fn admit(", "retained_fact_bytes"),
+        ("deadline", "pub fn admit(", "bounds.poll()"),
+        ("refinement", "fn build(", "context.builder().reserve(estimate)"),
+        ("refinement", "fn closure(", "context.bounds().poll()"),
+        ("refinement", "fn after(", "context.builder().reserve("),
+        ("refinement", "pub fn replay(", "Graph::bounded("),
+        ("engine", "fn of(", "artifact.record(context.bounds(), context.builder())"),
+    ] {
+        let body = source_body(source(module), function)
+            .unwrap_or_else(|| panic!("{module} has function {function}"));
+        assert!(
+            body.contains(guard),
+            "{module}::{function} must retain its request-owner guard {guard}"
+        );
+    }
+}
+
+fn source_body<'a>(source: &'a str, declaration: &str) -> Option<&'a str> {
+    let start = source.find(declaration)?;
+    let body_open = source[start..].find('{')? + start;
+    let mut depth = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    let mut line_comment = false;
+    let mut block_comment = 0usize;
+    for (offset, byte) in source.as_bytes()[body_open..].iter().copied().enumerate() {
+        let next = source.as_bytes().get(body_open + offset + 1).copied();
+        if line_comment {
+            if byte == b'\n' {
+                line_comment = false;
+            }
+            continue;
+        }
+        if block_comment > 0 {
+            if byte == b'/' && next == Some(b'*') {
+                block_comment += 1;
+            } else if byte == b'*' && next == Some(b'/') {
+                block_comment -= 1;
+            }
+            continue;
+        }
+        if string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                string = false;
+            }
+            continue;
+        }
+        if byte == b'/' && next == Some(b'/') {
+            line_comment = true;
+        } else if byte == b'/' && next == Some(b'*') {
+            block_comment = 1;
+        } else if byte == b'"' {
+            string = true;
+        } else if byte == b'{' {
+            depth += 1;
+        } else if byte == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return source.get(body_open..=body_open + offset);
+            }
+        }
+    }
+    None
 }
 
 #[trace("TC-009", "NFR-002-AC-3")]

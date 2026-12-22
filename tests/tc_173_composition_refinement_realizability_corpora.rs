@@ -36,6 +36,7 @@ use fsl_replay::Cancel;
 use fsl_replay::{ItemLabel, SettlementBasis, Truth, UnsteppedConstruct};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
+use support::limits;
 use support::projection::{assessed_root, CANCELLED, PICK};
 use support::realizability::{channel, settle as realize, Realizability};
 
@@ -398,13 +399,13 @@ fn the_extra_trace_case_carries_a_replayable_pair_of_runs() {
     let found = decided(&implementation, &specification, &request);
     assert!(has_fault(&found, |f| matches!(f, Fault::ExtraTrace { .. })));
     for counter in &found.counterexamples {
-        assert!(counter.replay(&request), "{counter:?}");
+        assert!(limits::replay_counterexample(counter, &request), "{counter:?}");
     }
     // The same counterexample does not replay against the narrow claim's
     // reverse: the specification is the wide protocol there and accepts it.
     let reversed = asked_over(&specification, &implementation, &CHANNELS);
     for counter in &found.counterexamples {
-        assert!(!counter.replay(&reversed), "{counter:?}");
+        assert!(!limits::replay_counterexample(counter, &reversed), "{counter:?}");
     }
 }
 
@@ -421,7 +422,7 @@ fn the_deadlock_case_carries_a_replayable_pair_of_runs() {
         .iter()
         .filter(|c| c.fault == Fault::Deadlock)
     {
-        assert!(counter.replay(&request));
+        assert!(limits::replay_counterexample(counter, &request));
     }
 }
 
@@ -439,7 +440,7 @@ fn the_divergence_case_carries_a_replayable_lasso_of_hidden_steps() {
         panic!("a divergence: {counter:?}");
     };
     assert!(!lasso.is_empty());
-    assert!(counter.replay(&request));
+    assert!(limits::replay_counterexample(counter, &request));
 }
 
 #[test]

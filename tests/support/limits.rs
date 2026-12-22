@@ -39,6 +39,18 @@ impl Owner {
     }
 }
 
+/// Replay one counterexample under one finite request owner.
+pub fn replay_counterexample(
+    counterexample: &filament_protocol::refinement::Counterexample,
+    request: &filament_protocol::refinement::RefinementRequest,
+) -> bool {
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
+    counterexample
+        .replay(request, &context)
+        .expect("the replay request remains within its finite owner")
+}
+
 /// Create finite value bounds over the supplied cancellation handle.
 pub fn bounds_with_cancel(cancel: Cancel) -> Bounds {
     Bounds::new(value_limits(), cancel)

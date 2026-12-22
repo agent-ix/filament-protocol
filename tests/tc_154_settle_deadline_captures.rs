@@ -237,10 +237,19 @@ fn cancelled_or_storage_denied_admission_leaves_the_wait_unchanged() {
     let storage = storage_denied.storage.clone();
     let remaining = storage.bound().saturating_sub(storage.live());
     let fill = storage
-        .reserve(remaining)
+        // Leave room for the old fixed-size estimate while refusing the
+        // actual 6x retained identity copy now included in admission.
+        .reserve(remaining.saturating_sub(512))
         .expect("the same request owner can occupy its remaining live storage");
     assert!(matches!(
-        storage_denied.admit(after_fact(1, 0)),
+        storage_denied.admit(WaitFact::observation(
+            ObservationRef {
+                position: 1,
+                identity: vec![b'x'; 1024].into_boxed_slice(),
+            },
+            0,
+            Constraint::Holds,
+        )),
         Err(WaitRefusal::Stopped(_))
     ));
     assert_eq!(

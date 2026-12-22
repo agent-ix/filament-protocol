@@ -39,7 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageV2};
 use filament_exact::{Needed, ObjectReference, PhysicalStop, Stop, StorageLease};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::protocol_step_view;
@@ -663,20 +663,31 @@ struct Graph {
     finals: BTreeSet<StateId>,
     succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>>,
     divergent: BTreeSet<StateId>,
-    _storage: Option<StorageLease>,
+    _storage: StorageLease,
 }
 
 impl Graph {
     #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
     fn bounded(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
-        Self::build(system, Some(context))
+        Self::build(system, context)
     }
 
-    fn build(system: &TransitionSystem, context: Option<&EvalContext<'_>>) -> Result<Self, Stop> {
-        let estimate = system
-            .transitions
-            .len()
-            .checked_mul(std::mem::size_of::<(StateId, Label, StateId)>() + 96)
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2", "NFR-002-AC-3")]
+    fn build(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
+        let transition_bytes = system.transitions.iter().try_fold(0usize, |total, step| {
+            context.bounds().poll()?;
+            let label_bytes = match &step.label {
+                Label::Internal => std::mem::size_of::<Label>(),
+                Label::Observable(action) => checked_node_clone_bytes(&action.channel)
+                    .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Action>()))
+                    .ok_or_else(refinement_capacity_stop)?,
+            };
+            total
+                .checked_add(std::mem::size_of::<(StateId, Label, StateId)>() + 96)
+                .and_then(|bytes| bytes.checked_add(label_bytes))
+                .ok_or_else(refinement_capacity_stop)
+        })?;
+        let estimate = Some(transition_bytes)
             .and_then(|bytes| {
                 system
                     .final_states
@@ -697,59 +708,57 @@ impl Graph {
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or_else(refinement_capacity_stop)?;
-        let mut storage = match context {
-            Some(context) => {
-                context.bounds().poll()?;
-                Some(context.builder().reserve(estimate)?)
-            }
-            None => None,
-        };
+        context.bounds().poll()?;
+        let storage = context.builder().reserve(estimate)?;
         let mut succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>> = BTreeMap::new();
         for step in &system.transitions {
-            if let Some(context) = context {
-                context.bounds().poll()?;
-            }
+            context.bounds().poll()?;
             succ.entry(step.from)
                 .or_default()
                 .insert((step.label.clone(), step.to));
         }
-        let internal = |state: &StateId, among: &BTreeSet<StateId>| {
-            succ.get(state).is_some_and(|steps| {
-                steps
-                    .iter()
-                    .any(|(label, to)| *label == Label::Internal && among.contains(to))
-            })
-        };
         // The greatest set in which every state has an internal step into it.
         let sources: BTreeSet<StateId> = succ.keys().copied().collect();
-        let mut divergent: BTreeSet<StateId> = sources
-            .iter()
-            .copied()
-            .filter(|state| internal(state, &sources))
-            .collect();
-        loop {
-            if let Some(context) = context {
-                context.bounds().poll()?;
+        let mut divergent = BTreeSet::new();
+        for state in &sources {
+            context.bounds().poll()?;
+            if let Some(steps) = succ.get(state) {
+                for (label, to) in steps {
+                    context.bounds().poll()?;
+                    if *label == Label::Internal && sources.contains(to) {
+                        divergent.insert(*state);
+                        break;
+                    }
+                }
             }
-            let keep: BTreeSet<StateId> = divergent
-                .iter()
-                .copied()
-                .filter(|state| internal(state, &divergent))
-                .collect();
+        }
+        loop {
+            context.bounds().poll()?;
+            let mut keep = BTreeSet::new();
+            for state in &divergent {
+                context.bounds().poll()?;
+                if let Some(steps) = succ.get(state) {
+                    for (label, to) in steps {
+                        context.bounds().poll()?;
+                        if *label == Label::Internal && divergent.contains(to) {
+                            keep.insert(*state);
+                            break;
+                        }
+                    }
+                }
+            }
             if keep.len() == divergent.len() {
                 break;
             }
             divergent = keep;
         }
-        if let Some(context) = context {
-            context.bounds().poll()?;
-        }
+        context.bounds().poll()?;
         Ok(Self {
             initial: system.initial,
             finals: system.final_states.iter().copied().collect(),
             succ,
             divergent,
-            _storage: storage.take(),
+            _storage: storage,
         })
     }
 
@@ -764,45 +773,114 @@ impl Graph {
     }
 
     /// `set` with every state reachable from it by internal steps.
-    fn closure(&self, set: &BTreeSet<StateId>) -> BTreeSet<StateId> {
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn closure(
+        &self,
+        set: &BTreeSet<StateId>,
+        context: &EvalContext<'_>,
+    ) -> Result<BTreeSet<StateId>, Stop> {
+        context.bounds().poll()?;
+        let capacity = self
+            .succ
+            .len()
+            .checked_add(set.len())
+            .ok_or_else(refinement_capacity_stop)?;
+        let bytes = capacity
+            .checked_mul((std::mem::size_of::<StateId>() + 32) * 2)
+            .ok_or_else(refinement_capacity_stop)?;
+        let _scratch = context.builder().reserve(
+            u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?,
+        )?;
         let mut seen = set.clone();
-        let mut stack: Vec<StateId> = set.iter().copied().collect();
+        let mut stack = Vec::new();
+        stack
+            .try_reserve(capacity)
+            .map_err(|_| refinement_capacity_stop())?;
+        stack.extend(set.iter().copied());
         while let Some(state) = stack.pop() {
+            context.bounds().poll()?;
             for (label, to) in self.steps(state) {
+                context.bounds().poll()?;
                 if *label == Label::Internal && seen.insert(*to) {
                     stack.push(*to);
                 }
             }
         }
-        seen
+        Ok(seen)
     }
 
     /// The closure of the states `set` reaches by the observable `action`.
-    fn after(&self, set: &BTreeSet<StateId>, action: &Action) -> BTreeSet<StateId> {
-        let reached = set
-            .iter()
-            .flat_map(|state| self.steps(*state))
-            .filter(|(label, _)| matches!(label, Label::Observable(node) if node == action))
-            .map(|(_, to)| *to)
-            .collect();
-        self.closure(&reached)
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn after(
+        &self,
+        set: &BTreeSet<StateId>,
+        action: &Action,
+        context: &EvalContext<'_>,
+    ) -> Result<BTreeSet<StateId>, Stop> {
+        context.bounds().poll()?;
+        let capacity = self.succ.len().saturating_add(set.len());
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<StateId>() + 32)
+            .ok_or_else(refinement_capacity_stop)?;
+        let _scratch = context.builder().reserve(
+            u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?,
+        )?;
+        let mut reached = BTreeSet::new();
+        for state in set {
+            context.bounds().poll()?;
+            for (label, to) in self.steps(*state) {
+                context.bounds().poll()?;
+                if matches!(label, Label::Observable(node) if node == action) {
+                    reached.insert(*to);
+                }
+            }
+        }
+        self.closure(&reached, context)
     }
 
     /// Whether the specification, in any of `set`, can continue, and none of
     /// them is itself a non-final state with no step: an implementation that
     /// follows a specification branch which stops there refines it (FR-301),
     /// as one that follows a branch which diverges does.
-    fn can_outlast_a_stop(&self, set: &BTreeSet<StateId>) -> bool {
+    fn can_outlast_a_stop(
+        &self,
+        set: &BTreeSet<StateId>,
+        context: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
         let stops = |state: &StateId| self.steps(*state).next().is_none();
-        set.iter().any(|state| !stops(state))
-            && !set
-                .iter()
-                .any(|state| stops(state) && !self.finals.contains(state))
+        let mut can_continue = false;
+        let mut nonfinal_stop = false;
+        for state in set {
+            context.bounds().poll()?;
+            can_continue |= !stops(state);
+            nonfinal_stop |= stops(state) && !self.finals.contains(state);
+        }
+        Ok(can_continue && !nonfinal_stop)
     }
 
-    fn start(&self) -> BTreeSet<StateId> {
-        self.closure(&BTreeSet::from([self.initial]))
+    fn start(&self, context: &EvalContext<'_>) -> Result<BTreeSet<StateId>, Stop> {
+        self.closure(&BTreeSet::from([self.initial]), context)
     }
+}
+
+fn checked_node_clone_bytes(node: &CheckedNodeId) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<CheckedNodeId>()
+        .checked_add(node.package.len())?
+        .checked_add(
+            node.path
+                .len()
+                .checked_mul(std::mem::size_of::<CheckedNodePathSegment>())?,
+        )?;
+    for segment in &node.path {
+        let extra = match segment {
+            CheckedNodePathSegment::Name(name) => name.len(),
+            CheckedNodePathSegment::Dependency { package, .. } => package.len(),
+            CheckedNodePathSegment::Node(_) => 0,
+            CheckedNodePathSegment::Index(_) | CheckedNodePathSegment::Operand(_) => 0,
+        };
+        bytes = bytes.checked_add(extra)?;
+    }
+    Some(bytes)
 }
 
 /// The observable actions along `run`, in order.
@@ -823,15 +901,6 @@ fn visible_bounded(
         }
     }
     Ok(actions)
-}
-
-fn visible(run: &[Transition]) -> Vec<Action> {
-    run.iter()
-        .filter_map(|step| match &step.label {
-            Label::Observable(action) => Some(action.clone()),
-            Label::Internal => None,
-        })
-        .collect()
 }
 
 /// A product state: an implementation state and the specification states
@@ -994,7 +1063,7 @@ fn explore(
     let mut frontier_bytes = refinement_storage_bytes(1, set_width)?;
     storage.resize(frontier_bytes)?;
     context.bounds().poll()?;
-    let start: Node = (implementation.initial, specification.start());
+    let start: Node = (implementation.initial, specification.start(context)?);
     let mut queue = VecDeque::new();
     queue
         .try_reserve(1)
@@ -1009,7 +1078,7 @@ fn explore(
         let stuck = implementation.steps(*state).next().is_none();
         if stuck
             && !implementation.finals.contains(state)
-            && specification.can_outlast_a_stop(spec_set)
+            && specification.can_outlast_a_stop(spec_set, context)?
         {
             let clone_bytes = run
                 .len()
@@ -1054,8 +1123,12 @@ fn explore(
         }
         for (label, to) in implementation.steps(*state) {
             context.bounds().poll()?;
+            // This edge's temporary transition and specification subset die
+            // before the next edge. Their lease must die with them instead of
+            // accumulating as an implicit edge-count ceiling.
+            let mut edge_scratch = context.builder().reserve(0)?;
             reserve_refinement_bytes(
-                &mut scratch,
+                &mut edge_scratch,
                 std::mem::size_of::<Transition>() + 32,
                 context,
             )?;
@@ -1070,15 +1143,15 @@ fn explore(
                         .len()
                         .checked_mul(std::mem::size_of::<StateId>() + 32)
                         .ok_or_else(refinement_capacity_stop)?;
-                    reserve_refinement_bytes(&mut scratch, bytes, context)?;
+                    reserve_refinement_bytes(&mut edge_scratch, bytes, context)?;
                     spec_set.clone()
                 }
                 Label::Observable(action) => {
                     let bytes = set_width
                         .checked_mul(std::mem::size_of::<StateId>() + 32)
                         .ok_or_else(refinement_capacity_stop)?;
-                    reserve_refinement_bytes(&mut scratch, bytes, context)?;
-                    let after = specification.after(spec_set, action);
+                    reserve_refinement_bytes(&mut edge_scratch, bytes, context)?;
+                    let after = specification.after(spec_set, action, context)?;
                     if after.is_empty() {
                         let clone_bytes = run
                             .len()
@@ -1166,51 +1239,67 @@ impl Counterexample {
     /// starts at its initial state and every step is one of its transitions;
     /// the specification side is exactly what the specification reaches on
     /// the run's observable trace; and the fault holds there.
+    ///
+    /// # Errors
+    ///
+    /// Returns the request owner's typed Stop if either graph or any replay
+    /// scan cannot continue under its bounds or storage budget.
     #[must_use]
-    pub fn replay(&self, request: &RefinementRequest) -> bool {
-        let Ok(implementation) = Graph::build(&request.implementation.system, None) else {
-            return false;
-        };
-        let Ok(specification) = Graph::build(&request.specification.system, None) else {
-            return false;
-        };
-        let Some(end) = walk(
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    pub fn replay(&self, request: &RefinementRequest, context: &EvalContext<'_>) -> Result<bool, Stop> {
+        let implementation = Graph::bounded(&request.implementation.system, context)?;
+        let specification = Graph::bounded(&request.specification.system, context)?;
+        let mut retained = context.builder().reserve(0)?;
+        let retained_bytes = refinement_storage_bytes(
+            1,
+            specification
+                .succ
+                .len()
+                .saturating_add(specification.finals.len())
+                .saturating_add(1),
+        )?;
+        reserve_refinement_bytes(
+            &mut retained,
+            usize::try_from(retained_bytes).map_err(|_| refinement_capacity_stop())?,
+            context,
+        )?;
+        let Some(end) = walk_bounded(
             &implementation,
             implementation.initial,
             &self.implementation,
-        ) else {
-            return false;
+            context,
+        )? else {
+            return Ok(false);
         };
-        let reached = self
-            .specification
-            .trace
-            .iter()
-            .fold(specification.start(), |set, action| {
-                specification.after(&set, action)
-            });
-        if reached.is_empty() || reached != self.specification.reached {
-            return false;
+        let mut reached = specification.start(context)?;
+        for action in &self.specification.trace {
+            reached = specification.after(&reached, action, context)?;
         }
-        let shown = visible(&self.implementation);
-        match &self.fault {
+        if reached.is_empty() || reached != self.specification.reached {
+            return Ok(false);
+        }
+        let mut scratch = context.builder().reserve(0)?;
+        let shown = visible_bounded(&self.implementation, &mut scratch, context)?;
+        Ok(match &self.fault {
             Fault::ExtraTrace { action } => {
-                let mut expected = self.specification.trace.clone();
-                expected.push(action.clone());
+                let trace = &self.specification.trace;
                 self.implementation
                     .last()
                     .is_some_and(|last| last.label == Label::Observable(action.clone()))
-                    && shown == expected
-                    && specification.after(&reached, action).is_empty()
+                    && shown.len() == trace.len().saturating_add(1)
+                    && shown.get(..trace.len()) == Some(trace.as_slice())
+                    && shown.last() == Some(action)
+                    && specification.after(&reached, action, context)?.is_empty()
             }
             Fault::Deadlock => {
                 shown == self.specification.trace
                     && implementation.steps(end).next().is_none()
                     && !implementation.finals.contains(&end)
-                    && specification.can_outlast_a_stop(&reached)
+                    && specification.can_outlast_a_stop(&reached, context)?
             }
             Fault::Divergence { lasso } => {
-                let Some(back) = walk(&implementation, end, lasso) else {
-                    return false;
+                let Some(back) = walk_bounded(&implementation, end, lasso, context)? else {
+                    return Ok(false);
                 };
                 // The last step returns to a state the lasso already left.
                 let left: BTreeSet<StateId> = std::iter::once(end)
@@ -1222,16 +1311,27 @@ impl Counterexample {
                     && left.contains(&back)
                     && reached.iter().all(|q| !specification.divergent.contains(q))
             }
-        }
+        })
     }
 }
 
 /// The state `steps` leads to from `from`, when each is a transition of
 /// `graph` that starts where the previous one ended.
-fn walk(graph: &Graph, from: StateId, steps: &[Transition]) -> Option<StateId> {
-    steps.iter().try_fold(from, |at, step| {
-        (step.from == at && graph.has(step)).then_some(step.to)
-    })
+fn walk_bounded(
+    graph: &Graph,
+    from: StateId,
+    steps: &[Transition],
+    context: &EvalContext<'_>,
+) -> Result<Option<StateId>, Stop> {
+    let mut at = from;
+    for step in steps {
+        context.bounds().poll()?;
+        if step.from != at || !graph.has(step) {
+            return Ok(None);
+        }
+        at = step.to;
+    }
+    Ok(Some(at))
 }
 
 impl StrongerAssumption {
@@ -1510,9 +1610,12 @@ fn carry_refusal(refinement: &Refinement) -> Option<DispositionRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use filament_eval::StorageLimits;
+    use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+    use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
-    use super::unoffered;
+    use super::{unoffered, Graph, Label, StateId, Transition, TransitionSystem};
 
     // The pure set difference that compares the assumptions a system rests on
     // with the offered ones, over plain values. The same criteria over real
@@ -1539,5 +1642,52 @@ mod tests {
     fn offered_assumptions_nothing_rests_on_change_nothing() {
         assert!(unoffered::<&str>(&[], &["head", "tail"]).is_empty());
         assert!(unoffered::<&str>(&[], &[]).is_empty());
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-2")]
+    fn graph_admission_preserves_the_request_cancellation_cause() {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            cancel.clone(),
+        );
+        let context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        cancel.cancel(CancelCause::Requested);
+        let system = TransitionSystem {
+            initial: StateId(0),
+            final_states: Vec::new(),
+            transitions: vec![Transition {
+                from: StateId(0),
+                label: Label::Internal,
+                to: StateId(1),
+            }],
+            assumptions: Vec::new(),
+            unsupported: Vec::new(),
+            incomplete: None,
+            stopped: None,
+        };
+        assert!(matches!(
+            Graph::bounded(&system, &context),
+            Err(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ));
     }
 }

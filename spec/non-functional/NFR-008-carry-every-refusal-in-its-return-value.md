@@ -120,7 +120,7 @@ hundred per cent.
 | Refusal paths that panic, abort, unwrap or expect instead of returning a value | None | 0 sites; 0 non-doc sites in `src/` today | Inspection |
 | Envelope components an acceptance criterion relies on that are reachable only through a rendered form or a non-public path | None | 0 components | Inspection |
 | Absent components that compare equal to a present-but-empty component of the same kind | None | 0 of the location, stage, prerequisite and cause-chain kinds | Test (TC-011) |
-| Non-success values that differ between two runs on identical inputs | None | 0 differing values | Test (TC-008) |
+| Non-success values that differ between two runs on identical inputs, excluding diagnostic elapsed-time observations retained by the legacy resolution result | None | 0 differing semantic values | Test (TC-008) |
 
 ## Verification
 

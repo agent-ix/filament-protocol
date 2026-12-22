@@ -23,6 +23,7 @@ use filament_protocol::refinement::{
     decide, step_system, Action, AssessedSubject, Counterexample, Fault, Label, Party, Refinement,
     RefinementOutcome, RefinementRequest, Side, StateId, Transition, Undecidable, Verdict,
 };
+use support::limits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -682,7 +683,7 @@ fn an_extra_trace_yields_a_pair_of_runs() {
             last.label == Label::Observable(action(&wide, "Pick", StepKind::Send))
         }));
         assert!(!counter.specification.reached.is_empty());
-        assert!(counter.replay(&request));
+        assert!(limits::replay_counterexample(&counter, &request));
     }
 }
 
@@ -703,7 +704,7 @@ fn a_deadlock_where_the_specification_continues_yields_a_pair_of_runs() {
     assert!(!deadlocks.is_empty(), "{found:?}");
     for counter in deadlocks {
         assert!(!counter.specification.reached.is_empty());
-        assert!(counter.replay(&request));
+        assert!(limits::replay_counterexample(&counter, &request));
     }
 }
 
@@ -725,7 +726,7 @@ fn a_divergence_the_specification_lacks_yields_a_lasso() {
     };
     assert!(!lasso.is_empty());
     assert!(lasso.iter().all(|step| step.label == Label::Internal));
-    assert!(counter.replay(&request));
+    assert!(limits::replay_counterexample(&counter, &request));
 }
 
 #[test]
@@ -877,18 +878,18 @@ fn a_counterexample_replays_and_an_altered_one_does_not() {
     {
         let found = decided(&context, implementation, specification, &asked);
         let counter = found.counterexamples[0].clone();
-        assert!(counter.replay(&asked));
-        assert!(!counter.replay(&other));
+        assert!(limits::replay_counterexample(&counter, &asked));
+        assert!(!limits::replay_counterexample(&counter, &other));
         // The spec side is exactly what the trace reaches.
         let mut forged: Counterexample = counter.clone();
         forged.specification.reached.insert(StateId(99_999));
-        assert!(!forged.replay(&asked));
+        assert!(!limits::replay_counterexample(&forged, &asked));
         let mut forged = counter.clone();
         forged
             .specification
             .trace
             .push(action(&wide, "Cancelled", StepKind::Send));
-        assert!(!forged.replay(&asked));
+        assert!(!limits::replay_counterexample(&forged, &asked));
         // The implementation run must be a run.
         let mut forged = counter.clone();
         forged.implementation.push(Transition {
@@ -896,10 +897,10 @@ fn a_counterexample_replays_and_an_altered_one_does_not() {
             label: Label::Internal,
             to: StateId(99_999),
         });
-        assert!(!forged.replay(&asked));
+        assert!(!limits::replay_counterexample(&forged, &asked));
         let mut forged = counter.clone();
         forged.implementation.clear();
-        assert!(!forged.replay(&asked) || forged.implementation.is_empty());
+    assert!(!limits::replay_counterexample(&forged, &asked) || forged.implementation.is_empty());
     }
     // Fault-specific forgeries.
     let counter = decided(&context, &wide, &narrow, &extra).counterexamples[0].clone();
@@ -907,22 +908,22 @@ fn a_counterexample_replays_and_an_altered_one_does_not() {
     forged.fault = Fault::ExtraTrace {
         action: action(&wide, "Pick", StepKind::Receive),
     };
-    assert!(!forged.replay(&extra));
+    assert!(!limits::replay_counterexample(&forged, &extra));
     let mut forged = counter;
     forged.fault = Fault::Deadlock;
-    assert!(!forged.replay(&extra));
+    assert!(!limits::replay_counterexample(&forged, &extra));
     let counter = decided(&context, &spinning, &narrow, &divergence).counterexamples[0].clone();
     let Fault::Divergence { lasso } = counter.fault.clone() else {
         panic!("a divergence");
     };
     let mut forged = counter.clone();
     forged.fault = Fault::Divergence { lasso: Vec::new() };
-    assert!(!forged.replay(&divergence));
+    assert!(!limits::replay_counterexample(&forged, &divergence));
     let mut forged = counter;
     forged.fault = Fault::Divergence {
         lasso: lasso[..1].to_vec(),
     };
-    assert!(lasso.len() < 2 || !forged.replay(&divergence));
+    assert!(lasso.len() < 2 || !limits::replay_counterexample(&forged, &divergence));
 }
 
 // ----------------------------------------------------------------- TC-148
