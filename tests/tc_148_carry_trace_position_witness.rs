@@ -171,22 +171,21 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     position.trace_position = Some(fsl_replay::TracePosition::new("99".to_owned()));
     changed.push(position);
     let mut element = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
-    element.deciding_element = format!(
-        "{:?}",
-        DecidingElement::Value(Value::Integer(Integer::from(1_i64)))
-    );
+    element.deciding_element = DecidingElement::Value(Value::Integer(Integer::from(1_i64)));
     changed.push(element);
     let mut display = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
     display.index = Some(0);
     changed.push(display);
     let mut quantified = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
     let other = Dynamic::with("other", 3);
+    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
     quantified.quantifier = Some(
         filament_semantic_value::provenance::OccurrenceKey::generated(
             other.key(other.clause()),
-            &support::limits::Owner::new(filament_exact::Cancel::new()).bounds(),
-            &support::limits::storage(),
-        ),
+            owner.bounds(),
+            owner.storage(),
+        )
+        .expect("the foreign occurrence key fits"),
     );
     changed.push(quantified);
     for witness in changed {

@@ -141,7 +141,7 @@ fn assess(dynamic: &Dynamic, history: &Run) -> Verdict {
         |node| dynamic.construct(node),
         &context,
     )
-        .expect("declared join");
+    .expect("declared join");
     let [JoinOutcome::Assessed(join)] = joins.as_slice() else {
         panic!("one assessed join: {joins:?}");
     };

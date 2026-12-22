@@ -599,8 +599,8 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
                 let mut admission = OutputAdmission::new(OutputAdmissionLimits {
                     projected_nodes: 1_000_000,
                 });
+                let owner = support::limits::Owner::new(Cancel::new());
                 assert!(
-                    let owner = support::limits::Owner::new(Cancel::new());
                     result
                         .run_record()
                         .expect("the protocol record")

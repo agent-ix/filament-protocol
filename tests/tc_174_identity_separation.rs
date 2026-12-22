@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
+use filament_exact::Cancel;
 use filament_protocol::compensation::algebra::{
     AttemptFact, AttemptLedger, AttemptOutcome, Definition, ForwardFact, Limits, Registry,
 };
@@ -14,7 +15,6 @@ use filament_protocol::compensation::purity::{Capability, CapabilityInventory, P
 use filament_protocol::ids::{
     AttemptId, DefinitionId, DeliveryId, EffectId, IdentityKind, MessageId, ReceiveId, SendId,
 };
-use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 mod support {
