@@ -10,6 +10,7 @@ mod support {
     pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageRefusalCode};

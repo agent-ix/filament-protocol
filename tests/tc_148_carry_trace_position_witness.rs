@@ -177,7 +177,7 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     display.index = Some(0);
     changed.push(display);
     let mut quantified = support::standin::witness(&Dynamic::with("workflow", 3), Vec::new());
-    let other = Dynamic::with("other", 3);
+    let other = Dynamic::with("workflow", 2);
     let owner = support::limits::Owner::new(filament_exact::Cancel::new());
     quantified.quantifier = Some(
         filament_semantic_value::provenance::OccurrenceKey::generated(

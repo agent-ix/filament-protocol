@@ -228,7 +228,7 @@ fn rust_files(directory: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// FR-043-AC-4: the only call that reads checked-package bytes is
-/// `read_checked_package`, and no source declares a refusal code, axis or
+/// `read_checked_package_bounded`, and no source declares a refusal code, axis or
 /// format string of the checked package.
 #[test]
 #[trace("FR-043-AC-4", "TC-149")]
@@ -245,7 +245,7 @@ fn no_source_reads_declares_or_names_the_checked_package_format() {
             .expect("below src")
             .display()
             .to_string();
-        if text.contains("read_checked_package(") {
+        if text.contains("read_checked_package_bounded(") {
             readers.push(name.clone());
         }
         for forbidden in [

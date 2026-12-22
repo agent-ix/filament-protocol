@@ -12,6 +12,7 @@ mod support {
     pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseList, PremiseLists};

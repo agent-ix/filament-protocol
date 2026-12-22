@@ -21,9 +21,7 @@ use filament_protocol::conformance::ProtocolConformanceItem;
 use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use filament_semantic_value::value_path::{
-    InvocationDocumentRef, ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
-};
+use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::analyze::{
     AnalyzeLimits, DeadlineSupply, ProtocolItem, SourceProvision, SubjectBinding,
@@ -41,7 +39,6 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::protocol_analysis::{BoundsDraft, RunBudget};
-use fsl_replay::{DecidingElement, SeparatingWitnessRecord, TracePosition};
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::DerivedLimits;
 use fsl_route::routing::RouteDisposition;
@@ -53,7 +50,6 @@ use serde_json::{json, Value as Json};
 
 use filament_protocol::link::{link, LinkedProtocol};
 
-use super::dynamic::Dynamic;
 use super::handoff::{request, written_request, Handoff};
 use super::projection::{assessed_root, MEMBERS, RECORDS};
 
@@ -796,17 +792,19 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
+    use filament_protocol::dispatch::BackendResult;
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
+    let owner = Owner::new(Cancel::new());
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 100_000,
     });
-    let result = settle(
+    let result = settle_with_owner(
         &fixture,
         &mut admission,
         fsl_replay::CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &owner,
     );
     let artifact = result.artifact().expect("the analysis artifact");
     let outcome = artifact
@@ -815,45 +813,29 @@ pub fn refuted_record() -> (
     let AnalysisOutcome::Refuted(_counterexample) = outcome else {
         panic!("a refutation: {outcome:?}");
     };
-    let bounds = super::limits::bounds_with_cancel(Cancel::new());
-    let storage = super::limits::storage();
-    let dynamic = Dynamic::with("workflow", 3);
-    let witness = fixture_witness(&dynamic);
+    let witness_ref = result
+        .witness()
+        .expect("FSL's refutation carries its witness");
     let record = fsl_replay::spine::ProtocolAnalysisRecord::new(
         artifact.key().clone(),
         artifact.settlement(),
-        Some(&witness),
-        &bounds,
-        &storage,
+        Some(witness_ref),
+        owner.bounds(),
+        owner.storage(),
     )
     .expect("FSL writes the fixture witness under the same settlement");
+    let mut witness =
+        super::standin::witness(&super::dynamic::Dynamic::with("workflow", 3), Vec::new());
+    witness.deciding_element = match &witness_ref.deciding_element {
+        fsl_replay::DecidingElement::Protocol(value) => {
+            fsl_replay::DecidingElement::Protocol(value.clone())
+        }
+        fsl_replay::DecidingElement::Value(_) => {
+            panic!("the protocol analysis witness names a protocol element")
+        }
+    };
+    witness.trace_position = witness_ref.trace_position.clone();
     (record, witness)
-}
-
-fn fixture_witness(dynamic: &Dynamic) -> SeparatingWitnessRecord {
-    let bounds = super::limits::bounds_with_cancel(Cancel::new());
-    let storage = super::limits::storage();
-    let occurrence = OccurrenceKey::generated(dynamic.key(dynamic.clause()), &bounds, &storage)
-        .expect("fixture occurrence fits its request owner");
-    SeparatingWitnessRecord {
-        quantifier: Some(occurrence.clone()),
-        deciding_comparison: None,
-        operands: None,
-        decision_path: None,
-        deciding_element: DecidingElement::Value(filament_exact::Value::Integer(
-            filament_exact::Integer::from(600_i64),
-        )),
-        index: Some(2),
-        value_path: RuntimeValuePath {
-            observation: ObservationIdentity {
-                authority: "fixture".to_owned(),
-                identity: "o1".to_owned(),
-            },
-            subject: ValuePathSubject::Built(occurrence),
-            steps: Vec::<ValuePathStep>::new(),
-        },
-        trace_position: Some(TracePosition::new("frame-7".to_owned())),
-    }
 }
 
 /// Dispatch a `realizability` claim over `fixture` to FSL's registered engine
@@ -863,6 +845,16 @@ pub fn settle(
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
     certification: fsl_replay::CertificationPolicy,
     cancel: &fsl_replay::Cancel,
+) -> filament_protocol::engine::EngineResult {
+    let owner = Owner::new(cancel.clone());
+    settle_with_owner(fixture, output_admission, certification, &owner)
+}
+
+fn settle_with_owner(
+    fixture: &Realizability,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    certification: fsl_replay::CertificationPolicy,
+    owner: &Owner,
 ) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
         dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
@@ -874,7 +866,6 @@ pub fn settle(
 
     use super::projection::{claim_of, Asked};
 
-    let owner = Owner::new(cancel.clone());
     let mut context = owner.context();
     fixture.with_package_request(&owner, |package, request| {
         let mut request = Some(request);
