@@ -19,7 +19,7 @@ mod observation_owner;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_exact::{Cancel, FieldValue, Integer, NodeKey, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, NodeKey, StorageBudget, Value, ValueType};
 use filament_observation::authority::{observation, TemporalBoundary};
 use filament_observation::{
     Anchor, ClockRange, QualifiedSubject, Relationship, RelationshipIdentity, SubjectIdentity,
@@ -95,9 +95,10 @@ fn control() -> CheckedNodeId {
 
 /// The wait of the workflow instance the observations tagged `who` are of: the
 /// subject of those records is `order:{who}`.
-fn key(who: &str, owner: &Owner) -> WaitKey<'static> {
+fn key(who: &str, owner: &Owner) -> (WaitKey<'static>, StorageBudget) {
     let context = owner.context();
-    WaitKey::new(
+    let storage = context.builder().clone();
+    let key = WaitKey::new(
         awaiting().linked().declarations(),
         &control(),
         WorkflowInstanceId::new(format!("order:{who}").as_bytes(), who, &context)
@@ -105,7 +106,8 @@ fn key(who: &str, owner: &Owner) -> WaitKey<'static> {
         &[],
         &context,
     )
-    .expect("a declared await keys a wait")
+    .expect("a declared await keys a wait");
+    (key, storage)
 }
 
 /// The tag of the owner views every wait here is judged against; their
@@ -186,19 +188,29 @@ fn wait_in(
     clock: &str,
 ) -> OwnedWait {
     let owner = Owner::new(Cancel::new());
-    let key = key(who, &owner);
-    let wait =
-        Wait::new(pure(), key, declaration, &link(who), clock, family).expect("a declared await");
-    OwnedWait { wait, owner }
+    let (key, storage) = key(who, &owner);
+    let wait = Wait::new(
+        pure(),
+        key,
+        declaration,
+        &link(who),
+        clock,
+        family,
+        owner.bounds(),
+        &storage,
+    )
+    .expect("a declared await");
+    OwnedWait { wait, owner, storage }
 }
 
-fn owned_wait(owner: Owner, wait: Wait<'static>) -> OwnedWait {
-    OwnedWait { wait, owner }
+fn owned_wait(owner: Owner, wait: Wait<'static>, storage: StorageBudget) -> OwnedWait {
+    OwnedWait { wait, owner, storage }
 }
 
 struct OwnedWait {
     wait: Wait<'static>,
     owner: Owner,
+    storage: StorageBudget,
 }
 
 impl OwnedWait {
@@ -207,7 +219,7 @@ impl OwnedWait {
         fact: WaitFact,
     ) -> Result<Option<&filament_protocol::deadline::Supersession<'_>>, WaitRefusal> {
         self.wait
-            .admit(fact, self.owner.bounds(), self.owner.storage())
+            .admit(fact, self.owner.bounds(), &self.storage)
     }
 
     fn current(&self) -> Option<&filament_protocol::deadline::SettledResult<'_>> {
@@ -224,6 +236,7 @@ impl Clone for OwnedWait {
         Self {
             wait: self.wait.clone(),
             owner: Owner::new(Cancel::new()),
+            storage: self.storage.clone(),
         }
     }
 }
@@ -283,7 +296,7 @@ fn settle(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
 
 fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
     let owner = Owner::new(Cancel::new());
-    let request_key = key(who, &owner);
+    let (request_key, storage) = key(who, &owner);
     assess(
         pure(),
         request_key,
@@ -293,7 +306,7 @@ fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
         ClockFamily::Timestamped,
         facts,
         owner.bounds(),
-        owner.storage(),
+        &storage,
     )
     .expect("settles")
 }
@@ -1147,7 +1160,7 @@ fn an_unlinked_observation_is_unavailable_as_the_after_observation() {
     ];
     for (mapping, cause) in cases {
         let owner = Owner::new(Cancel::new());
-        let request_key = key(TAG, &owner);
+        let (request_key, storage) = key(TAG, &owner);
         let wait = Wait::new(
             pure(),
             request_key,
@@ -1155,9 +1168,11 @@ fn an_unlinked_observation_is_unavailable_as_the_after_observation() {
             &Link::new(mapping, subject(TAG)),
             &clock(),
             ClockFamily::Timestamped,
+            owner.bounds(),
+            &storage,
         )
         .expect("a declared await");
-        let mut wait = owned_wait(owner, wait);
+        let mut wait = owned_wait(owner, wait, storage);
         assert_eq!(
             wait.admit(after_fact_on(other, 1, 0)).err(),
             Some(WaitRefusal::ObservationUnlinked(cause))
@@ -1181,16 +1196,19 @@ fn the_subject_key_is_compared_whole() {
         kind.clone(),
         SubjectIdentity::new(format!("order:{TAG}").into_bytes()).expect("an identity"),
     );
+    let (request_key, storage) = key(TAG, &owner);
     let wait = Wait::new(
         pure(),
-        key(TAG, &owner),
+        request_key,
         declaration(),
         &Link::new(mapping(TAG), same_bytes),
         &clock(),
         ClockFamily::Timestamped,
+        owner.bounds(),
+        &storage,
     )
     .expect("the identity bytes are the instance's");
-    let mut wait = owned_wait(owner, wait);
+    let mut wait = owned_wait(owner, wait, storage);
     assert_eq!(
         wait.admit(after_fact(1, 0)).err(),
         Some(WaitRefusal::ObservationUnlinked(Unlinked::OtherInstance))
@@ -1201,14 +1219,17 @@ fn the_subject_key_is_compared_whole() {
         SubjectIdentity::new(b"another".to_vec()).expect("an identity"),
     );
     let owner = Owner::new(Cancel::new());
+    let (request_key, storage) = key(TAG, &owner);
     assert_eq!(
         Wait::new(
             pure(),
-            key(TAG, &owner),
+            request_key,
             declaration(),
             &Link::new(mapping(TAG), foreign),
             &clock(),
             ClockFamily::Timestamped,
+            owner.bounds(),
+            &storage,
         )
         .err(),
         Some(WaitRefusal::SubjectNotInstance)
@@ -1252,21 +1273,25 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
         .expect("the declared relationship resolves");
 
         let owner = Owner::new(Cancel::new());
+        let (request_key, storage) = key(TAG, &owner);
         let wait = Wait::new(
             pure(),
-            key(TAG, &owner),
+            request_key,
             declaration(),
             &Link::new(mapping(TAG), relationship.source().clone()),
             &clock(),
             ClockFamily::Timestamped,
+            owner.bounds(),
+            &storage,
         )
         .expect("the order's wait");
-        let mut wait = owned_wait(owner, wait);
+        let mut wait = owned_wait(owner, wait, storage);
         wait.admit(after_fact(1, 0))
             .expect("the order's observation links to the order's wait");
 
         let related_owner = Owner::new(Cancel::new());
         let related_context = related_owner.context();
+        let related_storage = related_context.builder().clone();
         let related_key = WaitKey::new(
             declarations,
             &control(),
@@ -1287,9 +1312,11 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
             &Link::new(mapping(TAG), relationship.target().clone()),
             &clock(),
             ClockFamily::Timestamped,
+            related_owner.bounds(),
+            &related_storage,
         )
         .expect("the related instance's wait");
-        let mut related_wait = owned_wait(related_owner, related_wait);
+        let mut related_wait = owned_wait(related_owner, related_wait, related_storage);
         assert_eq!(
             related_wait.admit(after_fact(1, 0)).err(),
             Some(WaitRefusal::ObservationUnlinked(Unlinked::OtherInstance))
@@ -1304,17 +1331,29 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
 fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
     let owner = Owner::new(Cancel::new());
     let context = owner.context();
+    let storage = context.builder().clone();
     // A wait is built only for the declaration its key names.
     let mut elsewhere_declaration = declaration().clone();
     elsewhere_declaration.control = node("NotAnAwait");
+    let request_key = WaitKey::new(
+        awaiting().linked().declarations(),
+        &control(),
+        WorkflowInstanceId::new(format!("order:{TAG}").as_bytes(), TAG, &context)
+            .expect("workflow identity fits"),
+        &[],
+        &context,
+    )
+    .expect("the key names the declared await");
     assert!(matches!(
         Wait::new(
             pure(),
-            key(TAG, &owner),
+            request_key,
             &elsewhere_declaration,
             &link(TAG),
             &clock(),
-            ClockFamily::Timestamped
+            ClockFamily::Timestamped,
+            owner.bounds(),
+            &storage,
         ),
         Err(WaitRefusal::UndeclaredAwait { .. })
     ));

@@ -25,9 +25,11 @@ decision) in this library.
 ## Inputs
 
 The admitted `CheckedPackageV2` (FR-043), a `ProtocolSlot`, a `ProtocolSupply`
-built from the observation views, and the kernel's immutable `Bounds` for value
-limits and cancellation. The evaluation entry takes no source package and no
-emission: it evaluates from the package alone.
+built from the observation views, and the same mutable request-owned
+`EvalContext` carrying cancellation, value bounds and retained-storage budget
+through every assessment and follow-on operation in that request. The
+evaluation entry takes no source package and no emission: it evaluates from
+the package alone.
 
 ## Outputs
 

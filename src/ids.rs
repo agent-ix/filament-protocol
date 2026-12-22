@@ -214,10 +214,9 @@
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
-use std::sync::Arc;
-
-use filament_exact::{Needed, PhysicalStop, Stop, StorageLease};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
 use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
 
 /// Faithful `Debug` rendering of identity bytes that are not required to be
 /// UTF-8. Debug output is for humans and takes no part in identity.
@@ -231,6 +230,12 @@ impl fmt::Debug for Escaped<'_> {
         }
         formatter.write_str("\"")
     }
+}
+
+struct RetainedIdentity {
+    identity: Vec<u8>,
+    display: String,
+    _storage: StorageLease,
 }
 
 macro_rules! identities {
@@ -266,12 +271,11 @@ macro_rules! identities {
             /// expected.
             #[derive(Clone)]
             pub struct $name {
-                identity: Arc<[u8]>,
-                display: Arc<str>,
-                _storage: Arc<StorageLease>,
+                retained: StorageBox<RetainedIdentity>,
             }
 
             impl $name {
+                #[implements("NFR-002-AC-1", "NFR-002-AC-2")]
                 /// Retain a producer identity exactly as offered under the request owner.
                 ///
                 /// `identity` is copied byte for byte: it is not trimmed,
@@ -294,22 +298,44 @@ macro_rules! identities {
                         })
                     })?;
                     context.bounds().poll()?;
-                    let storage = Arc::new(context.builder().reserve(bytes)?);
+                    let storage = context.builder().reserve(bytes)?;
+                    let mut identity_copy = Vec::new();
+                    identity_copy.try_reserve_exact(identity.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: identity.len(),
+                        })
+                    })?;
+                    identity_copy.extend_from_slice(identity);
+                    context.bounds().poll()?;
+                    let mut display_copy = String::new();
+                    display_copy.try_reserve_exact(display.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: display.len(),
+                        })
+                    })?;
+                    display_copy.push_str(display);
+                    let retained = StorageBox::admitted(
+                        RetainedIdentity {
+                            identity: identity_copy,
+                            display: display_copy,
+                            _storage: storage,
+                        },
+                        context.bounds(),
+                        context.builder(),
+                    )?;
                     Ok(Self {
-                        identity: Arc::from(identity),
-                        display: Arc::from(display),
-                        _storage: storage,
+                        retained,
                     })
                 }
 
                 /// The producer's exact identity bytes.
                 pub fn identity_bytes(&self) -> &[u8] {
-                    &self.identity
+                    &self.retained.identity
                 }
 
                 /// The producer's display text. Never an identity.
                 pub fn display_text(&self) -> &str {
-                    &self.display
+                    &self.retained.display
                 }
 
                 /// The kind this identity belongs to.
@@ -323,7 +349,7 @@ macro_rules! identities {
             // of identity and of every map lookup.
             impl PartialEq for $name {
                 fn eq(&self, other: &Self) -> bool {
-                    self.identity == other.identity
+                    self.retained.identity == other.retained.identity
                 }
             }
 
@@ -337,13 +363,13 @@ macro_rules! identities {
 
             impl Ord for $name {
                 fn cmp(&self, other: &Self) -> Ordering {
-                    self.identity.cmp(&other.identity)
+                    self.retained.identity.cmp(&other.retained.identity)
                 }
             }
 
             impl Hash for $name {
                 fn hash<H: Hasher>(&self, state: &mut H) {
-                    self.identity.hash(state);
+                    self.retained.identity.hash(state);
                 }
             }
 
@@ -351,7 +377,7 @@ macro_rules! identities {
             /// and nothing reads it back.
             impl fmt::Display for $name {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str(&self.display)
+                    formatter.write_str(&self.retained.display)
                 }
             }
 
@@ -359,8 +385,8 @@ macro_rules! identities {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                     formatter
                         .debug_struct(stringify!($name))
-                        .field("identity", &Escaped(&self.identity))
-                        .field("display", &self.display)
+                        .field("identity", &Escaped(&self.retained.identity))
+                        .field("display", &self.retained.display)
                         .finish()
                 }
             }

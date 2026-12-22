@@ -149,10 +149,15 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
-
-use filament_exact::{Needed, PhysicalStop, Stop, StorageLease};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
 use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
+
+struct RetainedRunIdentity {
+    bytes: Vec<u8>,
+    display: String,
+    _storage: StorageLease,
+}
 
 /// A run identity: the producer's exact bytes, plus display text that takes no
 /// part in equality, ordering or hashing.
@@ -166,12 +171,11 @@ macro_rules! run_identity {
         /// The type has no [`Default`], no `From<String>` and no `FromStr`.
         #[derive(Clone, Debug)]
         pub struct $name {
-            bytes: Arc<[u8]>,
-            display: Arc<str>,
-            _storage: Arc<StorageLease>,
+            retained: StorageBox<RetainedRunIdentity>,
         }
 
         impl $name {
+            #[implements("NFR-002-AC-1", "NFR-002-AC-2")]
             #[doc = concat!("Retain the producer's exact ", $what, " identity bytes and display text.")]
             ///
             /// The bytes are copied unchanged: no trim, no case fold, no
@@ -193,24 +197,46 @@ macro_rules! run_identity {
                     })
                 })?;
                 context.bounds().poll()?;
-                let storage = Arc::new(context.builder().reserve(retained)?);
+                let storage = context.builder().reserve(retained)?;
+                let mut bytes_copy = Vec::new();
+                bytes_copy.try_reserve_exact(bytes.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: bytes.len(),
+                    })
+                })?;
+                bytes_copy.extend_from_slice(bytes);
+                context.bounds().poll()?;
+                let mut display_copy = String::new();
+                display_copy.try_reserve_exact(display.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: display.len(),
+                    })
+                })?;
+                display_copy.push_str(display);
+                let retained = StorageBox::admitted(
+                    RetainedRunIdentity {
+                        bytes: bytes_copy,
+                        display: display_copy,
+                        _storage: storage,
+                    },
+                    context.bounds(),
+                    context.builder(),
+                )?;
                 Ok(Self {
-                    bytes: Arc::from(bytes),
-                    display: Arc::from(display),
-                    _storage: storage,
+                    retained,
                 })
             }
 
             /// The producer's exact identity bytes.
             #[must_use]
             pub fn bytes(&self) -> &[u8] {
-                &self.bytes
+                &self.retained.bytes
             }
 
             /// The producer's display text. Never part of identity.
             #[must_use]
             pub fn display_text(&self) -> &str {
-                &self.display
+                &self.retained.display
             }
 
             /// Whether the retained identity bytes are empty.
@@ -225,7 +251,7 @@ macro_rules! run_identity {
 
         impl PartialEq for $name {
             fn eq(&self, other: &Self) -> bool {
-                self.bytes == other.bytes
+                self.retained.bytes == other.retained.bytes
             }
         }
 
@@ -239,19 +265,19 @@ macro_rules! run_identity {
 
         impl Ord for $name {
             fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-                self.bytes.cmp(&other.bytes)
+                self.retained.bytes.cmp(&other.retained.bytes)
             }
         }
 
         impl Hash for $name {
             fn hash<H: Hasher>(&self, state: &mut H) {
-                self.bytes.hash(state);
+                self.retained.bytes.hash(state);
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.display)
+                f.write_str(&self.retained.display)
             }
         }
     };

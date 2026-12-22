@@ -40,7 +40,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::{ObjectReference, Stop};
+use filament_exact::{Needed, ObjectReference, PhysicalStop, Stop, StorageLease};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::protocol_step_view;
 use fsl_eval::context::EvalContext;
@@ -55,6 +55,7 @@ use fsl_replay::{
     CauseCodecError, ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError,
     SettlementBasis, StateIndex, Truth, UnsteppedConstruct,
 };
+use ix_trace_rs::implements;
 
 use crate::assume_guarantee::{bind_fragment, owner};
 use crate::closure::AssessmentExecution;
@@ -515,6 +516,8 @@ pub struct Refinement {
     /// The FR-302 trace-position witness of a refuted claim, FSL's own
     /// record; `None` for any other verdict.
     pub witness: Option<RefinementWitness>,
+    /// Retained owner charge for the explored graph frontier and findings.
+    _storage: Option<StorageLease>,
 }
 
 /// What a decided refinement is. The precedence is `Unsupported`, then
@@ -660,12 +663,53 @@ struct Graph {
     finals: BTreeSet<StateId>,
     succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>>,
     divergent: BTreeSet<StateId>,
+    _storage: Option<StorageLease>,
 }
 
 impl Graph {
-    fn new(system: &TransitionSystem) -> Self {
+    #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn bounded(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
+        Self::build(system, Some(context))
+    }
+
+    fn build(
+        system: &TransitionSystem,
+        context: Option<&EvalContext<'_>>,
+    ) -> Result<Self, Stop> {
+        let estimate = system
+            .transitions
+            .len()
+            .checked_mul(std::mem::size_of::<(StateId, Label, StateId)>() + 96)
+            .and_then(|bytes| {
+                system
+                    .final_states
+                    .len()
+                    .checked_mul(std::mem::size_of::<StateId>() + 32)
+                    .and_then(|finals| bytes.checked_add(finals))
+            })
+            .and_then(|bytes| {
+                system
+                    .transitions
+                    .len()
+                    .checked_add(system.final_states.len())
+                    .and_then(|states| states.checked_add(1))
+                    .and_then(|states| states.checked_mul((std::mem::size_of::<StateId>() + 32) * 3))
+                    .and_then(|temporary| bytes.checked_add(temporary))
+            })
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(refinement_capacity_stop)?;
+        let mut storage = match context {
+            Some(context) => {
+                context.bounds().poll()?;
+                Some(context.builder().reserve(estimate)?)
+            }
+            None => None,
+        };
         let mut succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>> = BTreeMap::new();
         for step in &system.transitions {
+            if let Some(context) = context {
+                context.bounds().poll()?;
+            }
             succ.entry(step.from)
                 .or_default()
                 .insert((step.label.clone(), step.to));
@@ -685,6 +729,9 @@ impl Graph {
             .filter(|state| internal(state, &sources))
             .collect();
         loop {
+            if let Some(context) = context {
+                context.bounds().poll()?;
+            }
             let keep: BTreeSet<StateId> = divergent
                 .iter()
                 .copied()
@@ -695,12 +742,16 @@ impl Graph {
             }
             divergent = keep;
         }
-        Self {
+        if let Some(context) = context {
+            context.bounds().poll()?;
+        }
+        Ok(Self {
             initial: system.initial,
             finals: system.final_states.iter().copied().collect(),
             succ,
             divergent,
-        }
+            _storage: storage.take(),
+        })
     }
 
     fn steps(&self, state: StateId) -> impl Iterator<Item = &(Label, StateId)> {
@@ -756,6 +807,25 @@ impl Graph {
 }
 
 /// The observable actions along `run`, in order.
+fn visible_bounded(
+    run: &[Transition],
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Action>, Stop> {
+    let mut actions = Vec::new();
+    for step in run {
+        context.bounds().poll()?;
+        if let Label::Observable(action) = &step.label {
+            reserve_refinement_bytes(storage, std::mem::size_of::<Action>() + 32, context)?;
+            actions
+                .try_reserve(1)
+                .map_err(|_| refinement_capacity_stop())?;
+            actions.push(action.clone());
+        }
+    }
+    Ok(actions)
+}
+
 fn visible(run: &[Transition]) -> Vec<Action> {
     run.iter()
         .filter_map(|step| match &step.label {
@@ -774,29 +844,88 @@ struct Explored {
     findings: BTreeSet<Counterexample>,
     states: usize,
     complete: bool,
+    storage: Option<StorageLease>,
+}
+
+fn refinement_capacity_stop() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
+}
+
+fn refinement_storage_bytes(states: usize, set_width: usize) -> Result<u64, Stop> {
+    let per_state = std::mem::size_of::<Node>()
+        .checked_add(std::mem::size_of::<Transition>() * 2)
+        .and_then(|bytes| {
+            set_width
+                .checked_mul(std::mem::size_of::<StateId>() + 32)
+                .and_then(|set| bytes.checked_add(set))
+        })
+        .and_then(|bytes| bytes.checked_add(160))
+        .ok_or_else(refinement_capacity_stop)?;
+    states
+        .checked_mul(per_state)
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(refinement_capacity_stop)
+}
+
+fn reserve_refinement_bytes(
+    storage: &mut StorageLease,
+    bytes: usize,
+    context: &EvalContext<'_>,
+) -> Result<(), Stop> {
+    context.bounds().poll()?;
+    let bytes = u64::try_from(bytes).map_err(|_| refinement_capacity_stop())?;
+    let total = storage
+        .bytes()
+        .checked_add(bytes)
+        .ok_or_else(refinement_capacity_stop)?;
+    storage.resize(total)
 }
 
 /// The implementation run that first reached `node`.
-fn run_to(parents: &BTreeMap<Node, Option<(Node, Transition)>>, node: &Node) -> Vec<Transition> {
+fn run_to(
+    parents: &BTreeMap<Node, Option<(Node, Transition)>>,
+    node: &Node,
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Transition>, Stop> {
     let mut run = Vec::new();
     let mut at = node;
     while let Some(Some((before, step))) = parents.get(at) {
+        reserve_refinement_bytes(storage, std::mem::size_of::<Transition>() + 32, context)?;
+        run.try_reserve(1).map_err(|_| refinement_capacity_stop())?;
         run.push(step.clone());
         at = before;
     }
     run.reverse();
-    run
+    Ok(run)
 }
 
 /// The internal steps from `state`, within `divergent`, until a state repeats.
-fn lasso(graph: &Graph, state: StateId) -> Vec<Transition> {
+fn lasso(
+    graph: &Graph,
+    state: StateId,
+    retained: &mut StorageLease,
+    scratch: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Vec<Transition>, Stop> {
     let mut steps = Vec::new();
-    let mut seen = BTreeSet::from([state]);
+    reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
+    let mut seen = BTreeSet::new();
+    seen.insert(state);
     let mut at = state;
     while let Some((_, to)) = graph
         .steps(at)
         .find(|(label, to)| *label == Label::Internal && graph.divergent.contains(to))
     {
+        reserve_refinement_bytes(
+            retained,
+            std::mem::size_of::<Transition>() + std::mem::size_of::<StateId>() + 64,
+            context,
+        )?;
+        reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
+        steps.try_reserve(1).map_err(|_| refinement_capacity_stop())?;
         steps.push(Transition {
             from: at,
             label: Label::Internal,
@@ -807,17 +936,49 @@ fn lasso(graph: &Graph, state: StateId) -> Vec<Transition> {
         }
         at = *to;
     }
-    steps
+    Ok(steps)
+}
+
+fn make_counterexample(
+    fault: Fault,
+    implementation: Vec<Transition>,
+    trace_run: &[Transition],
+    reached: &BTreeSet<StateId>,
+    storage: &mut StorageLease,
+    context: &EvalContext<'_>,
+) -> Result<Counterexample, Stop> {
+    let reached_bytes = reached
+        .len()
+        .checked_mul(std::mem::size_of::<StateId>() + 32)
+        .ok_or_else(refinement_capacity_stop)?;
+    reserve_refinement_bytes(storage, reached_bytes, context)?;
+    let trace = visible_bounded(trace_run, storage, context)?;
+    context.bounds().poll()?;
+    Ok(Counterexample {
+        fault,
+        implementation,
+        specification: SpecSide {
+            trace,
+            reached: reached.clone(),
+        },
+    })
 }
 
 /// Breadth-first exploration of the product, shortest runs first.
+#[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2", "NFR-002-AC-3")]
 fn explore(
     implementation: &Graph,
     specification: &Graph,
     max_states: usize,
     context: &EvalContext<'_>,
 ) -> Result<Explored, Stop> {
-    let start: Node = (implementation.initial, specification.start());
+    context.bounds().poll()?;
+    let mut storage = context.builder().reserve(0)?;
+    let set_width = specification
+        .succ
+        .len()
+        .saturating_add(specification.finals.len())
+        .saturating_add(1);
     let mut findings = BTreeSet::new();
     let mut parents: BTreeMap<Node, Option<(Node, Transition)>> = BTreeMap::new();
     let mut complete = true;
@@ -826,29 +987,44 @@ fn explore(
             findings,
             states: 0,
             complete: false,
+            storage: Some(storage),
         });
     }
+    let mut frontier_bytes = refinement_storage_bytes(1, set_width)?;
+    storage.resize(frontier_bytes)?;
+    context.bounds().poll()?;
+    let start: Node = (implementation.initial, specification.start());
+    let mut queue = VecDeque::new();
+    queue
+        .try_reserve(1)
+        .map_err(|_| refinement_capacity_stop())?;
     parents.insert(start.clone(), None);
-    let mut queue = VecDeque::from([start]);
+    queue.push_back(start);
     while let Some(node) = queue.pop_front() {
         context.bounds().poll()?;
         let (state, spec_set) = &node;
-        let counterexample =
-            |fault, run: Vec<Transition>, trace_run: &[Transition]| Counterexample {
-                fault,
-                implementation: run,
-                specification: SpecSide {
-                    trace: visible(trace_run),
-                    reached: spec_set.clone(),
-                },
-            };
-        let run = run_to(&parents, &node);
+        let mut scratch = context.builder().reserve(0)?;
+        let run = run_to(&parents, &node, &mut scratch, context)?;
         let stuck = implementation.steps(*state).next().is_none();
         if stuck
             && !implementation.finals.contains(state)
             && specification.can_outlast_a_stop(spec_set)
         {
-            findings.insert(counterexample(Fault::Deadlock, run.clone(), &run));
+            let clone_bytes = run
+                .len()
+                .checked_mul(std::mem::size_of::<Transition>() + 32)
+                .ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+            let copy = run.clone();
+            let finding = make_counterexample(
+                Fault::Deadlock,
+                copy,
+                &run,
+                &spec_set,
+                &mut storage,
+                context,
+            )?;
+            findings.insert(finding);
         }
         // Reported where the divergence starts, not at every state along it.
         let diverges = |at: &Node| {
@@ -858,34 +1034,83 @@ fn explore(
         let starts_here = diverges(&node)
             && !matches!(parents.get(&node), Some(Some((before, _))) if diverges(before));
         if starts_here {
-            let lasso = lasso(implementation, *state);
-            findings.insert(counterexample(
+            let lasso = lasso(
+                implementation,
+                *state,
+                &mut storage,
+                &mut scratch,
+                context,
+            )?;
+            let clone_bytes = run
+                .len()
+                .checked_mul(std::mem::size_of::<Transition>() + 32)
+                .ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+            let copy = run.clone();
+            let finding = make_counterexample(
                 Fault::Divergence { lasso },
-                run.clone(),
+                copy,
                 &run,
-            ));
+                spec_set,
+                &mut storage,
+                context,
+            )?;
+            findings.insert(finding);
         }
         for (label, to) in implementation.steps(*state) {
             context.bounds().poll()?;
+            reserve_refinement_bytes(
+                &mut scratch,
+                std::mem::size_of::<Transition>() + 32,
+                context,
+            )?;
             let step = Transition {
                 from: *state,
                 label: label.clone(),
                 to: *to,
             };
             let next_set = match label {
-                Label::Internal => spec_set.clone(),
+                Label::Internal => {
+                    let bytes = spec_set
+                        .len()
+                        .checked_mul(std::mem::size_of::<StateId>() + 32)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    reserve_refinement_bytes(&mut scratch, bytes, context)?;
+                    spec_set.clone()
+                }
                 Label::Observable(action) => {
+                    let bytes = set_width
+                        .checked_mul(std::mem::size_of::<StateId>() + 32)
+                        .ok_or_else(refinement_capacity_stop)?;
+                    reserve_refinement_bytes(&mut scratch, bytes, context)?;
                     let after = specification.after(spec_set, action);
                     if after.is_empty() {
+                        let clone_bytes = run
+                            .len()
+                            .checked_mul(std::mem::size_of::<Transition>() + 32)
+                            .ok_or_else(refinement_capacity_stop)?;
+                        reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
+                        reserve_refinement_bytes(
+                            &mut storage,
+                            std::mem::size_of::<Action>() + 32,
+                            context,
+                        )?;
                         let mut offending = run.clone();
+                        offending
+                            .try_reserve(1)
+                            .map_err(|_| refinement_capacity_stop())?;
                         offending.push(step);
-                        findings.insert(counterexample(
+                        let finding = make_counterexample(
                             Fault::ExtraTrace {
                                 action: action.clone(),
                             },
                             offending,
                             &run,
-                        ));
+                            spec_set,
+                            &mut storage,
+                            context,
+                        )?;
+                        findings.insert(finding);
                         continue;
                     }
                     after
@@ -899,6 +1124,22 @@ fn explore(
                 complete = false;
                 continue;
             }
+            let next_count = parents.len().checked_add(1).ok_or_else(refinement_capacity_stop)?;
+            let next_frontier =
+                refinement_storage_bytes(next_count, set_width)?;
+            if next_frontier > frontier_bytes {
+                reserve_refinement_bytes(
+                    &mut storage,
+                    usize::try_from(next_frontier - frontier_bytes)
+                        .map_err(|_| refinement_capacity_stop())?,
+                    context,
+                )?;
+                frontier_bytes = next_frontier;
+            }
+            context.bounds().poll()?;
+            queue
+                .try_reserve(1)
+                .map_err(|_| refinement_capacity_stop())?;
             parents.insert(next.clone(), Some((node.clone(), step)));
             queue.push_back(next);
         }
@@ -907,6 +1148,7 @@ fn explore(
         findings,
         states: parents.len(),
         complete,
+        storage: Some(storage),
     })
 }
 
@@ -915,9 +1157,9 @@ fn explore_systems(
     context: &EvalContext<'_>,
 ) -> Result<Explored, Stop> {
     context.bounds().poll()?;
-    let implementation = Graph::new(&request.implementation.system);
+    let implementation = Graph::bounded(&request.implementation.system, context)?;
     context.bounds().poll()?;
-    let specification = Graph::new(&request.specification.system);
+    let specification = Graph::bounded(&request.specification.system, context)?;
     context.bounds().poll()?;
     explore(&implementation, &specification, request.max_states, context)
 }
@@ -929,8 +1171,12 @@ impl Counterexample {
     /// the run's observable trace; and the fault holds there.
     #[must_use]
     pub fn replay(&self, request: &RefinementRequest) -> bool {
-        let implementation = Graph::new(&request.implementation.system);
-        let specification = Graph::new(&request.specification.system);
+        let Ok(implementation) = Graph::build(&request.implementation.system, None) else {
+            return false;
+        };
+        let Ok(specification) = Graph::build(&request.specification.system, None) else {
+            return false;
+        };
         let Some(end) = walk(
             &implementation,
             implementation.initial,
@@ -1172,6 +1418,7 @@ pub fn decide(
             findings: BTreeSet::new(),
             states: 0,
             complete: sides.iter().all(|system| system.incomplete.is_none()),
+            storage: None,
         }
     };
     let stronger_assumptions: BTreeSet<StrongerAssumption> = [
@@ -1197,6 +1444,7 @@ pub fn decide(
         explored: explored.states,
         complete: explored.complete,
         witness: None,
+        _storage: explored.storage,
     };
     refinement.witness = match refinement.carried_witness(context) {
         Ok(witness) => witness,
@@ -1216,6 +1464,7 @@ pub fn decide(
 impl Refinement {
     /// The witness built under the request's assessed root, when the claim is
     /// refuted and the root is whole and FSL writes the record.
+    #[implements("FR-302-AC-1", "NFR-002-AC-2")]
     fn carried_witness(
         &self,
         context: &EvalContext<'_>,
@@ -1232,6 +1481,9 @@ impl Refinement {
             Err(RefinementWitnessError::Shape(CauseCodecError::ValueWire(
                 ValueWireError::Stopped(stop),
             ))) => Err(stop),
+            Err(RefinementWitnessError::Shape(
+                CauseCodecError::Stopped(stop) | CauseCodecError::IdentityComparison(stop),
+            )) => Err(stop),
             Err(_) => Ok(None),
         }
     }

@@ -25,13 +25,12 @@
 use core::ops::RangeInclusive;
 
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
+use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBox, StorageBudget, StorageLease};
 use filament_observation::authority::{
     completeness, observation, progress, BoundaryRef, OpenClosed,
 };
 use filament_observation::Anchor;
 use fsl_eval::context::EvalContext;
-use std::sync::Arc;
 
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::compensation::purity::PureAssessment;
@@ -40,6 +39,7 @@ use crate::dynamics::{bind_occurrence, HistoryRefusal, ObservationRef};
 use crate::ids::WorkflowInstanceId;
 use crate::observation_link::{Basis, Link, Unlinked};
 use crate::slot::SlotOutcome;
+use ix_trace_rs::implements;
 
 /// Why a wait cannot be settled. Nothing is guessed or repaired.
 #[derive(Debug, Eq, PartialEq)]
@@ -646,7 +646,7 @@ pub struct WaitAssessment<'a> {
     key: WaitKey<'a>,
     results: Vec<SettledResult<'a>>,
     supersessions: Vec<Supersession<'a>>,
-    _storage: Vec<Arc<StorageLease>>,
+    _storage: Vec<StorageBox<StorageLease>>,
 }
 
 impl PartialEq for WaitAssessment<'_> {
@@ -708,7 +708,7 @@ pub struct Wait<'a> {
     completeness: Option<completeness::State>,
     results: Vec<SettledResult<'a>>,
     supersessions: Vec<Supersession<'a>>,
-    storage: Vec<Arc<StorageLease>>,
+    storage: Vec<StorageBox<StorageLease>>,
 }
 
 impl<'a> Wait<'a> {
@@ -724,6 +724,7 @@ impl<'a> Wait<'a> {
     /// [`WaitRefusal::UndeclaredAwait`] when `key` is not the wait of
     /// `declaration`; [`WaitRefusal::SubjectNotInstance`] when the link's
     /// subject does not carry the workflow instance's identity.
+    #[implements("FR-100-AC-12", "FR-100-AC-24", "NFR-002-AC-1", "NFR-002-AC-2")]
     pub fn new(
         _pure: PureAssessment,
         key: WaitKey<'a>,
@@ -731,6 +732,8 @@ impl<'a> Wait<'a> {
         link: &Link,
         clock_identity: &str,
         family: ClockFamily,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, WaitRefusal> {
         if link.subject().identity().as_bytes() != key.workflow.identity_bytes() {
             return Err(WaitRefusal::SubjectNotInstance);
@@ -740,14 +743,35 @@ impl<'a> Wait<'a> {
                 control: key.branch,
             });
         }
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        let retained = std::mem::size_of::<Anchoring>()
+            .checked_add(std::mem::size_of::<AwaitDeclaration>())
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Link>()))
+            .and_then(|bytes| bytes.checked_add(declaration.clock.len()))
+            .and_then(|bytes| bytes.checked_add(clock_identity.len()))
+            .and_then(|bytes| bytes.checked_add(key.workflow.identity_bytes().len()))
+            .and_then(|bytes| bytes.checked_add(link.retained_bytes()?))
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(capacity_stop)
+            .map_err(WaitRefusal::Stopped)?;
+        let lease = storage.reserve(retained).map_err(WaitRefusal::Stopped)?;
+        let lease = StorageBox::admitted(lease, bounds, storage).map_err(WaitRefusal::Stopped)?;
+        let mut leases = Vec::new();
+        leases
+            .try_reserve(1)
+            .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
+        leases.push(lease);
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        let anchoring = Anchoring {
+            declaration: declaration.clone(),
+            link: link.clone(),
+            clock_identity: clock_identity.into(),
+            family,
+        };
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
         Ok(Self {
             key,
-            anchoring: Anchoring {
-                declaration: declaration.clone(),
-                link: link.clone(),
-                clock_identity: clock_identity.into(),
-                family,
-            },
+            anchoring,
             deadline: None,
             anchored_by: None,
             unanchored: Vec::new(),
@@ -757,7 +781,7 @@ impl<'a> Wait<'a> {
             completeness: None,
             results: Vec::new(),
             supersessions: Vec::new(),
-            storage: Vec::new(),
+            storage: leases,
         })
     }
 
@@ -781,6 +805,7 @@ impl<'a> Wait<'a> {
     /// [`WaitRefusal::WindowOutOfRange`] for an `after` observation the clock
     /// family cannot window; [`WaitRefusal::ProgressNotThroughDeadline`] for a
     /// progress view that is not the window.
+    #[implements("FR-100-AC-1", "FR-100-AC-4", "FR-100-AC-24", "NFR-002-AC-1", "NFR-002-AC-2")]
     pub fn admit(
         &mut self,
         fact: WaitFact,
@@ -803,7 +828,10 @@ impl<'a> Wait<'a> {
         self.storage
             .try_reserve(1)
             .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
-        let contradiction = match fact.event {
+        let lease = StorageBox::admitted(lease, bounds, storage).map_err(WaitRefusal::Stopped)?;
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        let (contradiction, candidate_deadline, candidate_progress, candidate_completeness) =
+            match &fact.event {
             WaitEvent::After { anchor, basis } => {
                 basis
                     .verify(&self.anchoring.link, &self.anchoring.declaration.anchor)
@@ -816,7 +844,7 @@ impl<'a> Wait<'a> {
                 }
                 let deadline = Deadline::of(
                     &self.anchoring.declaration,
-                    &anchor,
+                    anchor,
                     &self.anchoring.clock_identity,
                     self.anchoring.family,
                 )?;
@@ -830,21 +858,20 @@ impl<'a> Wait<'a> {
                 if !names_all {
                     return Err(WaitRefusal::ProgressNotThroughDeadline);
                 }
-                self.deadline = Some(deadline);
-                self.anchored_by = Some(fact.at.clone());
-                self.unanchored.clear();
-                Contradiction::AfterObservation
+                (
+                    Contradiction::AfterObservation,
+                    Some(deadline),
+                    self.progress,
+                    self.completeness,
+                )
             }
-            WaitEvent::Observation {
-                observed,
-                constraint,
-            } => {
-                self.seen.push(Seen {
-                    observed,
-                    constraint,
-                    at: fact.at.clone(),
-                });
-                Contradiction::Observation
+            WaitEvent::Observation { .. } => {
+                (
+                    Contradiction::Observation,
+                    self.deadline.clone(),
+                    self.progress,
+                    self.completeness,
+                )
             }
             WaitEvent::Authority {
                 window,
@@ -854,25 +881,99 @@ impl<'a> Wait<'a> {
                 match &self.deadline {
                     Some(deadline) => {
                         if !deadline
-                            .names(&window, bounds)
+                            .names(window, bounds)
                             .map_err(WaitRefusal::Stopped)?
                         {
                             return Err(WaitRefusal::ProgressNotThroughDeadline);
                         }
                     }
-                    None => self.unanchored.push(window),
+                    None => {}
+                }
+                (
+                    Contradiction::Authority,
+                    self.deadline.clone(),
+                    Some(*progress),
+                    Some(*completeness),
+                )
+            }
+        };
+        let additional_observation = match &fact.event {
+            WaitEvent::Observation {
+                observed,
+                constraint,
+            } => Some((*observed, *constraint, &fact.at)),
+            _ => None,
+        };
+        let settlement = self
+            .judge_candidate(
+                candidate_deadline.as_ref(),
+                candidate_progress,
+                candidate_completeness,
+                additional_observation,
+                bounds,
+            )
+            .map_err(WaitRefusal::Stopped)?;
+        let before = self.results.last().cloned();
+        let publish = settlement.as_ref().is_some_and(|settlement| {
+            contradiction == Contradiction::AfterObservation
+                || before.as_ref().map(|result| &result.settlement) != Some(settlement)
+        });
+        if publish {
+            self.results
+                .try_reserve(1)
+                .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
+            if before.as_ref().is_some_and(|earlier| {
+                contradiction == Contradiction::AfterObservation
+                    || earlier.settlement.branch() == Some(&Branch::Timeout)
+            }) {
+                self.supersessions
+                    .try_reserve(1)
+                    .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
+            }
+        }
+        match &fact.event {
+            WaitEvent::Observation { .. } => self
+                .seen
+                .try_reserve(1)
+                .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?,
+            WaitEvent::Authority { .. } if self.deadline.is_none() => self
+                .unanchored
+                .try_reserve(1)
+                .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?,
+            _ => {}
+        }
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        match fact.event {
+            WaitEvent::After { .. } => {
+                self.deadline = candidate_deadline;
+                self.anchored_by = Some(fact.at.clone());
+                self.unanchored.clear();
+            }
+            WaitEvent::Observation {
+                observed,
+                constraint,
+            } => self.seen.push(Seen {
+                observed,
+                constraint,
+                at: fact.at.clone(),
+            }),
+            WaitEvent::Authority {
+                window,
+                progress,
+                completeness,
+            } => {
+                if self.deadline.is_none() {
+                    self.unanchored.push(window);
                 }
                 self.progress = Some(progress);
                 self.completeness = Some(completeness);
-                Contradiction::Authority
             }
-        };
-        self.storage.push(Arc::new(lease));
+        }
+        self.storage.push(lease);
         self.last = Some(fact.at.clone());
-        let Some(settlement) = self.judge() else {
+        let Some(settlement) = settlement else {
             return Ok(None);
         };
-        let before = self.results.last().cloned();
         // The `after` observation contradicts the premise of every earlier
         // result, so a new result follows it even when the settlement is equal.
         if contradiction != Contradiction::AfterObservation
@@ -904,30 +1005,45 @@ impl<'a> Wait<'a> {
         Ok(self.supersessions.last())
     }
 
-    fn judge(&self) -> Option<Settlement> {
+    fn judge_candidate(
+        &self,
+        deadline: Option<&Deadline>,
+        progress: Option<OpenClosed>,
+        completeness: Option<completeness::State>,
+        additional: Option<(i128, Constraint, &ObservationRef)>,
+        bounds: &Bounds,
+    ) -> Result<Option<Settlement>, Stop> {
         let settlement = |verdict| Settlement {
             verdict,
-            progress: self.progress,
-            completeness: self.completeness,
+            progress,
+            completeness,
         };
         let unselected = |truth| settlement(Verdict::NotSelected(truth));
         // Without the `after` observation the wait is not triggered, and
         // `pending` requires activation `triggered` (FSpec FR-242, FR-061).
-        let Some(deadline) = &self.deadline else {
-            return Some(unselected(Some(TruthDisposition::Unavailable)));
+        let Some(deadline) = deadline else {
+            return Ok(Some(unselected(Some(TruthDisposition::Unavailable))));
         };
-        let inside = || {
-            self.seen
-                .iter()
-                .filter(|seen| deadline.admits(seen.observed))
-        };
-        if let Some(first) = inside().find(|seen| seen.constraint.matches()) {
-            return Some(settlement(Verdict::Selected(Branch::Response {
-                observation: first.at.clone(),
-            })));
+        for seen in &self.seen {
+            bounds.poll()?;
+            if deadline.admits(seen.observed) && seen.constraint.matches() {
+                return Ok(Some(settlement(Verdict::Selected(Branch::Response {
+                    observation: seen.at.clone(),
+                }))));
+            }
         }
-        let (progress, completeness) = (self.progress?, self.completeness?);
-        Some(match (completeness, progress) {
+        if let Some((observed, constraint, at)) = additional {
+            bounds.poll()?;
+            if deadline.admits(observed) && constraint.matches() {
+                return Ok(Some(settlement(Verdict::Selected(Branch::Response {
+                    observation: at.clone(),
+                }))));
+            }
+        }
+        let (Some(progress), Some(completeness)) = (progress, completeness) else {
+            return Ok(None);
+        };
+        let verdict = match (completeness, progress) {
             (completeness::State::Incomplete | completeness::State::Contradicted, _) => {
                 unselected(Some(TruthDisposition::Unavailable))
             }
@@ -935,15 +1051,32 @@ impl<'a> Wait<'a> {
                 unselected(Some(TruthDisposition::Pending))
             }
             (completeness::State::Complete, OpenClosed::Closed) => {
-                if inside().any(|seen| seen.constraint == Constraint::Unestablished) {
+                let mut has_unestablished = false;
+                let mut has_not_holding = false;
+                for seen in &self.seen {
+                    bounds.poll()?;
+                    if deadline.admits(seen.observed) {
+                        has_unestablished |= seen.constraint == Constraint::Unestablished;
+                        has_not_holding |= seen.constraint == Constraint::DoesNotHold;
+                    }
+                }
+                if let Some((observed, constraint, _)) = additional {
+                    bounds.poll()?;
+                    if deadline.admits(observed) {
+                        has_unestablished |= constraint == Constraint::Unestablished;
+                        has_not_holding |= constraint == Constraint::DoesNotHold;
+                    }
+                }
+                if has_unestablished {
                     unselected(Some(TruthDisposition::Unavailable))
-                } else if inside().any(|seen| seen.constraint == Constraint::DoesNotHold) {
+                } else if has_not_holding {
                     unselected(None)
                 } else {
                     settlement(Verdict::Selected(Branch::Timeout))
                 }
             }
-        })
+        };
+        Ok(Some(verdict))
     }
 
     /// The wait's results and supersessions so far.
@@ -990,8 +1123,22 @@ pub fn assess<'a>(
         .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
     ordered.extend(facts.iter());
     ordered.sort_unstable_by(|left, right| left.at.cmp(&right.at));
-    let mut wait = Wait::new(pure, key, declaration, link, clock_identity, family)?;
+    bounds.poll().map_err(WaitRefusal::Stopped)?;
+    let mut wait = Wait::new(
+        pure,
+        key,
+        declaration,
+        link,
+        clock_identity,
+        family,
+        bounds,
+        storage,
+    )?;
     for fact in ordered {
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        let _clone_storage = storage
+            .reserve(retained_fact_bytes(fact).ok_or_else(capacity_stop).map_err(WaitRefusal::Stopped)?)
+            .map_err(WaitRefusal::Stopped)?;
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         wait.admit(fact.clone(), bounds, storage)?;
     }
@@ -1001,7 +1148,8 @@ pub fn assess<'a>(
 fn retained_fact_bytes(fact: &WaitFact) -> Option<u64> {
     let mut bytes = std::mem::size_of::<WaitFact>()
         .checked_add(std::mem::size_of::<Seen>())?
-        .checked_add(std::mem::size_of::<SettledResult<'static>>())?;
+        .checked_add(std::mem::size_of::<SettledResult<'static>>())?
+        .checked_add(std::mem::size_of::<Supersession<'static>>())?;
     match &fact.event {
         WaitEvent::Observation { .. } => {}
         WaitEvent::After { anchor, .. } => {

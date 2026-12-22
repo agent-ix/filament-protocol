@@ -372,6 +372,7 @@ const INAPPLICABLE_KIND: CatalogCode = CatalogCode::new("invalid_capability", "i
 impl<S> FslEngine<'_, S> {
     /// Whether the replay item's claim is one of the dispatched claim's source
     /// identities, read in the package this engine is bound to.
+    #[implements("FR-303-AC-9", "NFR-002-AC-2")]
     fn is_the_bound_claim<A>(
         &self,
         binding: &Binding<A>,
@@ -396,7 +397,10 @@ impl<S> FslEngine<'_, S> {
                 Ok(key) if key == *claim => return Ok(true),
                 Ok(_) => {}
                 Err(WireIdError::Stopped(stop)) => return Err(stop),
-                Err(_) => return Ok(false),
+                // One malformed source does not prove that a later source is
+                // not the dispatched claim. Continue scanning the supplied
+                // set; only a completed scan is a mismatch.
+                Err(_) => continue,
             }
         }
         Ok(false)
@@ -477,7 +481,7 @@ impl<S> FslEngine<'_, S> {
         let settled = match settle_run(
             run,
             &Stated(disposition, diagnostic),
-            context.bounds().cancel(),
+            context,
         ) {
             Ok(settled) => settled,
             Err(error) => return FslReport::Failed(analyze_failure(error)),

@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_contract_model::CheckedNodeId;
 use filament_observation::authority::observation;
 use filament_observation::{AdmittedBundleKey, QualifiedSubject};
+use ix_trace_rs::implements;
 
 /// The assessment's declared role mapping: each declared binding identity and
 /// the checked nodes (events, compensations or responses) it resolves to. One
@@ -136,5 +137,31 @@ impl Link {
     #[must_use]
     pub const fn subject(&self) -> &QualifiedSubject {
         &self.subject
+    }
+
+    /// A checked upper estimate of bytes cloned when the link is retained by
+    /// one wait, including mapping keys and node handles.
+    #[implements("NFR-002-AC-1")]
+    pub(crate) fn retained_bytes(&self) -> Option<usize> {
+        let mapping = self.mapping.nodes.iter().try_fold(0_usize, |total, (key, nodes)| {
+            total
+                .checked_add(key.len())?
+                .checked_add(
+                    nodes
+                        .len()
+                        .checked_mul(std::mem::size_of::<CheckedNodeId>() + 32)?,
+                )
+                .and_then(|next| next.checked_add(32))
+        })?;
+        let authority = self.subject.authority();
+        mapping
+            .checked_add(authority.bundle_identity.as_bytes().len())
+            .and_then(|bytes| bytes.checked_add(authority.bundle_revision.namespace.len()))
+            .and_then(|bytes| bytes.checked_add(authority.bundle_revision.value.len()))
+            .and_then(|bytes| bytes.checked_add(authority.digest.label.len()))
+            .and_then(|bytes| bytes.checked_add(authority.digest.value.len()))
+            .and_then(|bytes| bytes.checked_add(self.subject.kind().as_bytes().len()))
+            .and_then(|bytes| bytes.checked_add(self.subject.identity().as_bytes().len()))
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Self>() + 128))
     }
 }

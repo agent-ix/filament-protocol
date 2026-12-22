@@ -717,7 +717,7 @@ where
 /// it is refused, and without the record it settles `unsupported`. A result
 /// whose basis is not decisive carries no witness. The witness is compared with
 /// the record's, never read, normalised or reordered.
-#[implements("FR-302-AC-3")]
+#[implements("FR-302-AC-1", "FR-302-AC-3", "NFR-002-AC-2")]
 fn carry_refusal<R: BackendResult>(
     kind: ProtocolClaimKind,
     result: &R,
@@ -768,6 +768,14 @@ fn carry_refusal<R: BackendResult>(
                 crate::disposition::FailureCause::NotAStop(not_stop.0),
             )),
         },
+        Err(CauseCodecError::Stopped(stop) | CauseCodecError::IdentityComparison(stop)) => {
+            match context.portable_stop(stop.clone(), None) {
+                Ok(record) => Some(Rejected::Stopped { stop, record }),
+                Err(not_stop) => Some(Rejected::Failed(
+                    crate::disposition::FailureCause::NotAStop(not_stop.0),
+                )),
+            }
+        }
         Err(error) => Some(Rejected::Failed(
             crate::disposition::FailureCause::WitnessComparison(error.to_string()),
         )),
