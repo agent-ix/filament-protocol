@@ -223,15 +223,16 @@ fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value()
         ChannelOutcome::RequiresBound { channel, capacity, .. }
             if *channel == symbolic && &**capacity == "Bound"
     )));
+    let facts = [JoinFact {
+        at: at(1),
+        join: dynamic.named("control", "Predicate"),
+        workflow: workflow("w1"),
+        repeat_ordinals: Vec::new(),
+        event: JoinEvent::Settled,
+    }];
     let joins = assess_joins(
         dynamic.linked().declarations(),
-        &[JoinFact {
-            at: at(1),
-            join: dynamic.named("control", "Predicate"),
-            workflow: workflow("w1"),
-            repeat_ordinals: Vec::new(),
-            event: JoinEvent::Settled,
-        }],
+        &facts,
         |node| dynamic.construct(node),
         &context,
     )
