@@ -12,17 +12,26 @@ use filament_protocol::disposition::{
     request_discharge, DischargeStatus, LoopProof, UnsupportedCause,
 };
 use filament_protocol::dynamics::{
-    assess_loops, LoopAssessment, LoopBoundViolation, LoopEvent, LoopFact,
+    assess_loops, LoopBoundViolation, LoopEvent, LoopFact,
 };
 use ix_trace_rs::trace;
 use support::dynamic::{at, workflow, Dynamic};
 
-fn run<'a>(
-    dynamic: &'a Dynamic,
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Summary {
+    iterations: u64,
+    maximum: Option<u64>,
+    within_maximum: Option<bool>,
+    exited: bool,
+    violation: Option<LoopBoundViolation>,
+}
+
+fn run(
+    dynamic: &Dynamic,
     control: &str,
     iterations: usize,
     exit: bool,
-) -> LoopAssessment<'a> {
+) -> Summary {
     let mut events = vec![LoopEvent::Iteration; iterations];
     if exit {
         events.push(LoopEvent::Exit);
@@ -38,14 +47,23 @@ fn run<'a>(
             event,
         })
         .collect();
+    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
     let mut assessed = assess_loops(
         dynamic.linked().declarations(),
         &facts,
-        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        &context,
     )
     .expect("declared");
     assert_eq!(assessed.len(), 1);
-    assessed.remove(0)
+    let assessment = assessed.remove(0);
+    Summary {
+        iterations: assessment.iterations,
+        maximum: assessment.maximum,
+        within_maximum: assessment.within_maximum,
+        exited: assessment.exited,
+        violation: assessment.violation,
+    }
 }
 
 #[test]
@@ -85,10 +103,7 @@ fn the_loop_assessment_takes_and_holds_no_closure_axis() {
     // Destructured with no rest pattern: a closure, progress or any other
     // axis would have to be a new field, and the assessor's signature has no
     // input to supply one from.
-    let LoopAssessment {
-        control: _,
-        workflow: _,
-        repeat_ordinals: _,
+    let Summary {
         iterations,
         maximum,
         within_maximum,
@@ -277,13 +292,15 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
     use fsl_package::OccurrenceKeyError;
     let dynamic = Dynamic::with("workflow", 3);
     let refused = |identity: &[u8]| {
+        let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+        let context = owner.context();
         let fact = LoopFact {
             at: at(1),
             control: dynamic.named("control", "Free"),
             workflow: WorkflowInstanceId::new(
                 identity,
                 "w",
-                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+                &context,
             )
             .expect("workflow identity fits"),
             repeat_ordinals: Vec::new(),
@@ -292,8 +309,8 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         assess_loops(
             dynamic.linked().declarations(),
             &[fact],
-            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
-        )
+            &context,
+        ).map(|_| ())
     };
     assert_eq!(
         refused(b"\xff\xfe"),
