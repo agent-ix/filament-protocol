@@ -70,5 +70,5 @@ pub fn context_for(bounds: &Bounds) -> EvalContext<'_> {
 
 /// One caller-owned budget for temporary fixture construction.
 pub fn storage() -> StorageBudget {
-    StorageBudget::new(StorageClass::Builder, 4 << 20)
+    StorageBudget::new(StorageClass::Builder, 8 << 20)
 }
