@@ -19,7 +19,7 @@ mod observation_owner;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_exact::{Cancel, FieldValue, Integer, NodeKey, StorageBudget, Value, ValueType};
+use filament_exact::{Cancel, CancelCause, FieldValue, Integer, NodeKey, StorageBudget, Value, ValueType};
 use filament_observation::authority::{observation, TemporalBoundary};
 use filament_observation::{
     Anchor, ClockRange, QualifiedSubject, Relationship, RelationshipIdentity, SubjectIdentity,
@@ -201,6 +201,42 @@ fn wait_in(
     )
     .expect("a declared await");
     OwnedWait { wait, owner, storage }
+}
+
+#[trace("TC-154", "FR-100-AC-17", "NFR-002-AC-1", "NFR-002-AC-2")]
+#[test]
+fn cancelled_or_storage_denied_admission_leaves_the_wait_unchanged() {
+    let mut cancelled = wait_on(TAG, declaration(), &clock());
+    let before = cancelled.current().cloned();
+    cancelled
+        .owner
+        .bounds()
+        .cancel()
+        .cancel(CancelCause::Deadline);
+    assert!(matches!(
+        cancelled.admit(after_fact(1, 0)),
+        Err(WaitRefusal::Stopped(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Deadline
+        }))
+    ));
+    assert_eq!(cancelled.current(), before.as_ref());
+
+    let mut storage_denied = wait_on(TAG, declaration(), &clock());
+    let before = storage_denied.current().cloned();
+    let storage = storage_denied.storage.clone();
+    let remaining = storage.bound().saturating_sub(storage.live());
+    let fill = storage
+        .reserve(remaining)
+        .expect("the same request owner can occupy its remaining live storage");
+    assert!(matches!(
+        storage_denied.admit(after_fact(1, 0)),
+        Err(WaitRefusal::Stopped(_))
+    ));
+    assert_eq!(storage_denied.current(), before.as_ref());
+    drop(fill);
+    storage_denied
+        .admit(after_fact(1, 0))
+        .expect("a denied admission left its position available");
 }
 
 fn owned_wait(owner: Owner, wait: Wait<'static>, storage: StorageBudget) -> OwnedWait {
