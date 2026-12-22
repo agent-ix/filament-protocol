@@ -57,8 +57,6 @@ fn replay(
     admission: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Outcome {
-    let bounds = support::limits::bounds_with_cancel(cancel.clone());
-    let mut context = support::limits::context_for(&bounds);
     let (snapshots, trace) = fixture.with_trace("t", steps);
     replay_with(
         fixture,

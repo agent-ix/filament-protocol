@@ -24,15 +24,13 @@ When consumption on one dimension would exceed the budget granted on that dimens
 
 ## Values
 
-Each member is one dimension **a caller grants to this library**. `NFR-002`
-states them as "every positive caller-supplied input-byte, definition, node,
-edge, role, message, branch, iteration, active-instance, observation, lineage,
-result-item, derived-artifact, output-byte, operation, accounted-allocation, and
-elapsed-time limit selected for the exact request"; `FR-009` "Bounds" adds the
-three dimensions consumed across contract resolution and loaded-selection
-verification. Entry count is consumed before the loader opens; selection bytes
-are pre-charged before opening it and then hashed, while the resolution deadline
-is observed before and after that indivisible verification unit.
+Each member names a caller-selected value or size limit, a stage-local search
+bound, or a deadline stop. `NFR-002` supplies the size limits and finite-search
+bounds; the `branch` and `iteration` members are named search domains, never
+generic work counters. `FR-009` adds resolution entry count, bytes digested and
+its deadline. Entry count is checked before the loader opens; selection bytes
+are reserved before opening it and then hashed, while resolution polls its
+request owner at bounded checkpoints.
 
 These are this repository's own, at its own API boundary. They are not the
 dimensions a producer accounts while reading an offered artifact — those are the
@@ -46,20 +44,17 @@ producer's, and are selected below rather than named here.
 | `edge` | Edges admitted into the linked representation. Inclusive count maximum. |
 | `role` | Roles admitted. Inclusive count maximum. |
 | `message` | Messages admitted. Inclusive count maximum. |
-| `branch` | Branches explored during finite replay. Inclusive count maximum. |
-| `iteration` | Iterations executed during finite replay. Inclusive count maximum. |
+| `branch` | Named finite-replay branch search bound. Inclusive discrete search maximum. |
+| `iteration` | Named finite-replay visit/search bound. Inclusive discrete search maximum. |
 | `active-instance` | Concurrently active instances retained. Inclusive count maximum. |
 | `observation` | Observation facts consumed. Inclusive count maximum. |
 | `lineage` | Support-lineage entries validated. Inclusive count maximum. |
 | `result-item` | Items constructed into a canonical result. Inclusive count maximum. |
 | `derived-artifact` | Derived artifacts constructed. Inclusive count maximum. |
 | `output-byte` | Bytes of constructed output. Inclusive byte maximum. |
-| `operation` | Accounted operations performed. Inclusive operation maximum. |
-| `accounted-allocation` | Accounted allocations made. Inclusive allocation maximum. |
-| `elapsed-time` | Wall-clock progress against a monotonic deadline, checked before and after each declared indivisible unit. Recorded with the observed elapsed time and any indivisible-unit overshoot, and excluded from the reproducibility comparison — see **Elapsed time is recorded, never compared**. |
 | `resolution-entry-count` | Manifest entries resolved by FR-009 before any producer value is read. FR-009 "Bounds": resolution consumes a budget "covering the entry count, the total bytes digested, and a deadline". |
 | `resolution-bytes-digested` | Bytes digested during FR-009 resolution, including the exact request-declared framed bytes reserved before the producer loader opens and then hashed for loaded runtime/subject authorization under the same accountant. |
-| `resolution-deadline` | The deadline FR-009 resolution runs under. It is resolution's own deadline dimension and is not the request's `elapsed-time` budget. It is observed before and after loaded-selection verification; a pre-unit expiry opens no loader, while a measured indivisible-unit overshoot starts no assessment. |
+| `resolution-deadline` | The deadline FR-009 resolution runs under. It is observed at bounded resolution checkpoints; expiry opens no later loader or assessment step. |
 
 Membership of **this** table is closed to the dimensions the requirements above
 declare. A dimension not declared by a requirement has no budget here, and this
@@ -91,10 +86,10 @@ derived from the other, and neither may be reported in the other's place.
 
 A budget is a vector over these members, not one number. Each dimension is
 granted, charged and exhausted independently: exhausting `node` does not consume
-`edge`, and a grant on `operation` neither funds nor limits `input-byte`.
-`NFR-002` states the charge rule per dimension — the library "checks the
-requested increment before allocating, decoding, inserting, or starting the next
-unit of work and refuses that unit if it would exceed its maximum" — and
+`edge`, and one size grant neither funds nor limits another size dimension.
+`NFR-002` states the boundary rule per dimension — the library checks a size
+before retaining it and a named search bound before entering the next search
+state — and
 `FR-009-AC-6` states the same per-dimension shape for resolution.
 
 The probe that makes this observable holds the input constant and varies only
@@ -106,10 +101,9 @@ the budget, in three positions per dimension:
 | One unit short | Returns that dimension's typed resource-incomplete outcome, naming that dimension and no other. |
 | Fresh budget at the exact value, after the one-short attempt | Admits again, identically to the first position. |
 
-The third position is the load-bearing one: it proves that no budget, partial
-consumption or accounted state carries across an exhausted attempt. `NFR-002`
-requires zero "work admitted after a limit is exhausted", and `FR-009-AC-6`
-requires that "the same manifest under a fresh budget completes".
+The third position is the load-bearing one: it proves that one request owner's
+size grants do not carry into a distinct fresh request. `FR-009-AC-6` requires
+that "the same manifest under a fresh budget completes".
 
 ## Resource-incomplete is not a refusal
 
@@ -123,16 +117,12 @@ that belongs to the caller's budget. `FR-008` owns the refusal envelope and
 `NFR-002` owns the resource-incomplete outcome; they are separate owners for
 separate outcomes.
 
-## Elapsed time is recorded, never compared
+## Deadlines are stops, never work counts
 
-`elapsed-time` and `resolution-deadline` are dimensions whose granted and
-consumed figures are retained like every other dimension, and whose consumed
-figure is **excluded from the reproducibility comparison**. `NFR-005`
-Verification states the reason exactly: elapsed time "is recorded but excluded
-from the reproducibility comparison, because it is not reproducible and NFR-001
-requires the retained evidence to be." Excluding it from the comparison does not
-excuse recording it: an omitted elapsed-time figure is a missing figure, not an
-excluded one.
+`resolution-deadline` names the resolution deadline stop. The request owner is
+polled at bounded checkpoints; elapsed time is not accumulated as a work count
+or retained as a consumption figure. Deadline and cancellation remain typed
+stop causes.
 
 ## Identity and comparison
 
@@ -171,11 +161,11 @@ excluded one.
 | FR-016-AC-1 | Each member's value equals the exact label string in the table, and every dimension NFR-002 and FR-009 declare has exactly one member. | Inspection |
 | FR-016-AC-2 | One unchanged input under a budget exactly sufficient on a dimension admits; the same input one unit short on that dimension returns that dimension's typed resource-incomplete outcome; and the same input under a fresh budget at the exact value admits again. | Test (TC-009, IT-001) |
 | FR-016-AC-3 | A one-short outcome names exactly the dimension whose increment was refused and no other, and exhausting one dimension changes the granted or consumed figure of no other dimension. | Test (TC-009) |
-| FR-016-AC-4 | No work is admitted after a dimension is exhausted, and no budget, partial consumption or accounted state carries from an exhausted attempt into the fresh-budget attempt. | Test (TC-009) |
+| FR-016-AC-4 | No value is retained after a size dimension is exhausted, and no request owner or partial size accounting carries from an exhausted attempt into a separate fresh request. | Test (TC-009) |
 | FR-016-AC-5 | A resource-incomplete outcome carries an identity distinct from every typed refusal identity, and is reported as neither a refusal of the input nor a pass. | Test (TC-009, TC-011) |
-| FR-016-AC-6 | The granted and consumed figures on `elapsed-time` and `resolution-deadline` are recorded on every scenario that declares them, and neither consumed figure participates in the reproducibility comparison. | Test (TC-008, TC-009) |
+| FR-016-AC-6 | Deadline and cancellation stops retain their typed cause, and no resolution-deadline consumption figure is used to count work. | Test (TC-008, TC-009) |
 | FR-016-AC-7 | A dimension with no caller-supplied limit compares only to absence, receives no default, and inherits no other dimension's grant. | Test (TC-009) |
-| FR-016-AC-8 | Exceeding `resolution-entry-count` or pre-charged `resolution-bytes-digested`, or reaching `resolution-deadline` before loaded-selection verification, returns that dimension's resource-incomplete outcome without opening the producer loader. The loaded-selection hash runs inside a deadline unit, so an after-unit overshoot is measured and starts no assessment. | Test (TC-002, TC-013) |
+| FR-016-AC-8 | Exceeding `resolution-entry-count` or pre-charged `resolution-bytes-digested`, or reaching `resolution-deadline` before loaded-selection verification, returns that dimension's resource-incomplete outcome without opening the producer loader or starting assessment. | Test (TC-002, TC-013) |
 
 ## Dependencies
 
@@ -185,11 +175,11 @@ excluded one.
 - [FR-009](./FR-009-lock-external-producer-revisions.md) "Bounds" adds
   resolution's entry-count, bytes-digested and deadline dimensions.
 - [NFR-005](../non-functional/NFR-005-retain-composed-acceptance-evidence.md)
-  requires the granted and consumed figures to be retained per declared
-  dimension and excludes elapsed time from the reproducibility comparison.
+  governs reproducible result evidence; deadline observations do not enter that
+  evidence as a consumed work figure.
 - [NFR-001](../non-functional/NFR-001-reproduce-semantic-results.md) requires the
-  retained evidence to be reproducible, which is why elapsed time is excluded
-  from the comparison.
+  retained evidence to be reproducible, which is why deadline observations do
+  not appear as consumed work figures.
 - [FR-008](./FR-008-return-typed-refusals.md) owns the refusal envelope that a
   resource-incomplete outcome is held distinct from.
 - [FR-011](./FR-011-consumer-identity-discipline.md) supplies the kind and

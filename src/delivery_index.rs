@@ -20,13 +20,6 @@ pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
     BudgetDimension::InputByte,
     SiteKind::Retention,
 );
-/// The bounded assembly creates one retained consumer-owned index value.
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("delivery-index/index/allocate"),
-    "delivery_index::DeliveryIndex::new_bounded",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
 
 /// Exact consumer-selected root for a delivered producer revision.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
@@ -304,12 +297,9 @@ const fn protocol_dimension_order(value: BudgetDimension) -> u8 {
         BudgetDimension::ResultItem => 11,
         BudgetDimension::DerivedArtifact => 12,
         BudgetDimension::OutputByte => 13,
-        BudgetDimension::Operation => 14,
-        BudgetDimension::AccountedAllocation => 15,
-        BudgetDimension::ElapsedTime => 16,
-        BudgetDimension::ResolutionEntryCount => 17,
-        BudgetDimension::ResolutionBytesDigested => 18,
-        BudgetDimension::ResolutionDeadline => 19,
+        BudgetDimension::ResolutionEntryCount => 14,
+        BudgetDimension::ResolutionBytesDigested => 15,
+        BudgetDimension::ResolutionDeadline => 16,
     }
 }
 
@@ -599,9 +589,7 @@ impl DeliveryIndex {
             Ok(value) => value,
             Err(error) => return OperationOutcome::DomainError(error),
         };
-        if let Err(error) =
-            resources.charge_all(&[(INPUT_SOURCE.id(), bytes), (ALLOCATION_SOURCE.id(), 1)])
-        {
+        if let Err(error) = resources.charge(INPUT_SOURCE.id(), bytes) {
             return OperationOutcome::from_charge(error);
         }
         OperationOutcome::Completed(candidate)

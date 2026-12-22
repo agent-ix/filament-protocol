@@ -67,7 +67,7 @@ Does not apply to:
 | Neighbour | What it owns | What this requirement owns instead |
 | --- | --- | --- |
 | [NFR-001](./NFR-001-reproduce-semantic-results.md) | That equivalent presentations reproduce byte-identical canonical JSON and identical ordered outcomes, and the property/metamorphic method that shows it. | That the refusal value is itself within that reproducibility, and carries no allocation address, wall-clock reading, locale-dependent rendering or map-iteration artefact. NFR-001 supplies the method; this names the value. |
-| [NFR-002](./NFR-002-enforce-resource-bounds.md) | The budget dimensions, the deadline discipline, and the resource-incomplete outcome including the observed elapsed time it reports. | That the resource-incomplete outcome is reachable through public accessors like any other non-success value. The elapsed-time figure is excluded from the reproducibility comparison of AC-6, exactly as [NFR-005](./NFR-005-retain-composed-acceptance-evidence.md) excludes it, because it is not reproducible. |
+| [NFR-002](./NFR-002-enforce-resource-bounds.md) | The size and finite-search bounds, and typed deadline/cancellation stops. | That each refusal is reachable through public accessors like any other non-success value. |
 | [NFR-003](./NFR-003-preserve-rust-assurance-boundary.md) | That no first-party path is non-Rust, that `unsafe` is forbidden absent an authorized disposition, and that no local runner or evidence store exists. | That no refusal path uses an out-of-band channel or a panic, which NFR-003 does not forbid: `unsafe_code = "forbid"` says nothing about `eprintln!` or `unwrap`. |
 | [NFR-005](./NFR-005-retain-composed-acceptance-evidence.md) | What a scenario must retain and hand to Quoin, and the per-axis distinctness check that fails an integration when two axes collide. | That the scenario could observe those things from the value in the first place. NFR-005 retains what this requirement makes observable. |
 
@@ -120,7 +120,7 @@ hundred per cent.
 | Refusal paths that panic, abort, unwrap or expect instead of returning a value | None | 0 sites; 0 non-doc sites in `src/` today | Inspection |
 | Envelope components an acceptance criterion relies on that are reachable only through a rendered form or a non-public path | None | 0 components | Inspection |
 | Absent components that compare equal to a present-but-empty component of the same kind | None | 0 of the location, stage, prerequisite and cause-chain kinds | Test (TC-011) |
-| Non-success values that differ between two runs on identical inputs, excluding the observed elapsed time | None | 0 differing values | Test (TC-008) |
+| Non-success values that differ between two runs on identical inputs | None | 0 differing values | Test (TC-008) |
 
 ## Verification
 
@@ -168,7 +168,7 @@ mutation cannot be run is recorded as unexecutable rather than as passing.
 | NFR-008-AC-4 | No refusal path panics, aborts, unwraps or expects in place of returning a value; replacing one refusal return with a panic is refused and names that site. The three occurrences in `src/ids.rs` and `src/repro.rs` are inside doc comments and are excluded by the non-doc denominator rather than by a waiver. | Inspection |
 | NFR-008-AC-5 | Every envelope component any acceptance criterion relies on is reachable through a public typed accessor on the returned value; making one relied-on accessor private, or moving one component behind a rendered form only, fails the discrimination harness to compile rather than silently weakening a check. | Inspection |
 | NFR-008-AC-6 | An absent location, stage, prerequisite or cause chain compares unequal to a present component of that kind whose content is empty, and is never defaulted to it; a fixture pair differing only in absent-versus-empty that compares equal fails the criterion and names the component. | Test (TC-011) |
-| NFR-008-AC-7 | Two runs on identical inputs return non-success values that compare equal component by component, with the observed elapsed time of a resource-incomplete outcome excluded; a value carrying an allocation address, a wall-clock reading, a locale-dependent rendering or a map-iteration artefact fails the criterion and names that component. The reproduction method is [NFR-001](./NFR-001-reproduce-semantic-results.md)'s and is not restated here. | Test (TC-008) |
+| NFR-008-AC-7 | Two runs on identical inputs return non-success values that compare equal component by component; a value carrying an allocation address, a wall-clock reading, a locale-dependent rendering or a map-iteration artefact fails the criterion and names that component. The reproduction method is [NFR-001](./NFR-001-reproduce-semantic-results.md)'s and is not restated here. | Test (TC-008) |
 | NFR-008-AC-8 | An owed source-refusal axis that cannot be observed because its selected source contract is `unresolved` under [FR-009](../functional/FR-009-lock-external-producer-revisions.md) is reported unexecutable and counted as zero; local Protocol refusal axes remain executable without an external diagnostic catalog. | Inspection |
 
 ## Dependencies
@@ -180,8 +180,8 @@ mutation cannot be run is recorded as unexecutable rather than as passing.
   [FR-014](../functional/FR-014-typed-outcome-identity.md) owns the typed outcome
   identity, the axis enumeration, and the injectivity this requirement requires
   to be decidable from the value.
-  [NFR-002](./NFR-002-enforce-resource-bounds.md) owns the resource-incomplete
-  outcome and the elapsed-time figure AC-7 excludes.
+  [NFR-002](./NFR-002-enforce-resource-bounds.md) owns size and finite-search
+  bounds and typed deadline/cancellation stops.
   [NFR-001](./NFR-001-reproduce-semantic-results.md) owns the reproduction
   method AC-7 relies on.
   [NFR-005](./NFR-005-retain-composed-acceptance-evidence.md) owns the per-axis

@@ -47,12 +47,13 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::value_wire::ValueWireError;
 use fsl_package::wire_id::WireGraph;
 use fsl_package::RoleReplication;
 use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
 use fsl_replay::{
-    ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, SettlementBasis,
-    StateIndex, Truth, UnsteppedConstruct,
+    CauseCodecError, ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError,
+    SettlementBasis, StateIndex, Truth, UnsteppedConstruct,
 };
 
 use crate::assume_guarantee::{bind_fragment, owner};
@@ -810,21 +811,27 @@ fn lasso(graph: &Graph, state: StateId) -> Vec<Transition> {
 }
 
 /// Breadth-first exploration of the product, shortest runs first.
-fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> Explored {
+fn explore(
+    implementation: &Graph,
+    specification: &Graph,
+    max_states: usize,
+    context: &EvalContext<'_>,
+) -> Result<Explored, Stop> {
     let start: Node = (implementation.initial, specification.start());
     let mut findings = BTreeSet::new();
     let mut parents: BTreeMap<Node, Option<(Node, Transition)>> = BTreeMap::new();
     let mut complete = true;
     if max_states == 0 {
-        return Explored {
+        return Ok(Explored {
             findings,
             states: 0,
             complete: false,
-        };
+        });
     }
     parents.insert(start.clone(), None);
     let mut queue = VecDeque::from([start]);
     while let Some(node) = queue.pop_front() {
+        context.bounds().poll()?;
         let (state, spec_set) = &node;
         let counterexample =
             |fault, run: Vec<Transition>, trace_run: &[Transition]| Counterexample {
@@ -859,6 +866,7 @@ fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> 
             ));
         }
         for (label, to) in implementation.steps(*state) {
+            context.bounds().poll()?;
             let step = Transition {
                 from: *state,
                 label: label.clone(),
@@ -895,11 +903,23 @@ fn explore(implementation: &Graph, specification: &Graph, max_states: usize) -> 
             queue.push_back(next);
         }
     }
-    Explored {
+    Ok(Explored {
         findings,
         states: parents.len(),
         complete,
-    }
+    })
+}
+
+fn explore_systems(
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> Result<Explored, Stop> {
+    context.bounds().poll()?;
+    let implementation = Graph::new(&request.implementation.system);
+    context.bounds().poll()?;
+    let specification = Graph::new(&request.specification.system);
+    context.bounds().poll()?;
+    explore(&implementation, &specification, request.max_states, context)
 }
 
 impl Counterexample {
@@ -1107,6 +1127,12 @@ pub fn decide(
     request: &RefinementRequest,
     context: &EvalContext<'_>,
 ) -> RefinementOutcome {
+    if let Err(stop) = context.bounds().poll() {
+        return match context.portable_stop(stop.clone(), None) {
+            Ok(record) => RefinementOutcome::Stopped { stop, record },
+            Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+        };
+    }
     if let Err(refusal) = bind(components, request) {
         return RefinementOutcome::Refused(refusal);
     }
@@ -1132,11 +1158,15 @@ pub fn decide(
         .iter()
         .all(|system| system.unsupported.is_empty() && system.incomplete.is_none());
     let explored = if steppable {
-        explore(
-            &Graph::new(&request.implementation.system),
-            &Graph::new(&request.specification.system),
-            request.max_states,
-        )
+        match explore_systems(request, context) {
+            Ok(explored) => explored,
+            Err(stop) => {
+                return match context.portable_stop(stop.clone(), None) {
+                    Ok(record) => RefinementOutcome::Stopped { stop, record },
+                    Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+                };
+            }
+        }
     } else {
         Explored {
             findings: BTreeSet::new(),
@@ -1168,7 +1198,15 @@ pub fn decide(
         complete: explored.complete,
         witness: None,
     };
-    refinement.witness = refinement.carried_witness(context);
+    refinement.witness = match refinement.carried_witness(context) {
+        Ok(witness) => witness,
+        Err(stop) => {
+            return match context.portable_stop(stop.clone(), None) {
+                Ok(record) => RefinementOutcome::Stopped { stop, record },
+                Err(_) => RefinementOutcome::Refused(DispositionRefusal::WitnessNotTheRecords),
+            };
+        }
+    };
     match carry_refusal(&refinement) {
         Some(refusal) => RefinementOutcome::Refused(refusal),
         None => RefinementOutcome::Decided(refinement),
@@ -1178,14 +1216,24 @@ pub fn decide(
 impl Refinement {
     /// The witness built under the request's assessed root, when the claim is
     /// refuted and the root is whole and FSL writes the record.
-    fn carried_witness(&self, context: &EvalContext<'_>) -> Option<RefinementWitness> {
+    fn carried_witness(
+        &self,
+        context: &EvalContext<'_>,
+    ) -> Result<Option<RefinementWitness>, Stop> {
         let subject = &self.request.assessed_root;
-        let root = AssessedRoot::new(Some(AssessedRootDraft {
+        let Ok(root) = AssessedRoot::new(Some(AssessedRootDraft {
             observation: subject.observation.clone(),
             object: subject.object.clone(),
-        }))
-        .ok()?;
-        self.derive_witness(&root, context).ok().flatten()
+        })) else {
+            return Ok(None);
+        };
+        match self.derive_witness(&root, context) {
+            Ok(witness) => Ok(witness),
+            Err(RefinementWitnessError::Shape(CauseCodecError::ValueWire(
+                ValueWireError::Stopped(stop),
+            ))) => Err(stop),
+            Err(_) => Ok(None),
+        }
     }
 }
 

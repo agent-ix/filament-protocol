@@ -21,9 +21,7 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
-use fsl_replay::{
-    Cancel, CertificationPolicy, DomainKind, InconclusiveCause, SettlementBasis, Truth,
-};
+use fsl_replay::{CertificationPolicy, DomainKind, InconclusiveCause, SettlementBasis, Truth};
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;

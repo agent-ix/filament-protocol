@@ -206,8 +206,8 @@ impl OwnedWait {
         &mut self,
         fact: WaitFact,
     ) -> Result<Option<&filament_protocol::deadline::Supersession<'_>>, WaitRefusal> {
-        let context = self.owner.context();
-        self.wait.admit(fact, &context)
+        self.wait
+            .admit(fact, self.owner.bounds(), self.owner.storage())
     }
 
     fn current(&self) -> Option<&filament_protocol::deadline::SettledResult<'_>> {
@@ -284,7 +284,6 @@ fn settle(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
 fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
     let owner = Owner::new(Cancel::new());
     let request_key = key(who, &owner);
-    let context = owner.context();
     assess(
         pure(),
         request_key,
@@ -293,7 +292,8 @@ fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
         &clock_of(who),
         ClockFamily::Timestamped,
         facts,
-        &context,
+        owner.bounds(),
+        owner.storage(),
     )
     .expect("settles")
 }

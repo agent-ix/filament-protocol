@@ -13,7 +13,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::document::{
@@ -32,7 +32,7 @@ use fsl_analyze::protocol_analysis::{
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
+use fsl_package::wire_id::{WireGraph, WireIdError};
 use fsl_package::CheckedPackage;
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
@@ -377,8 +377,8 @@ impl<S> FslEngine<'_, S> {
         binding: &Binding<A>,
         claim: &NodeKey,
         context: &EvalContext<'_>,
-    ) -> bool {
-        let Ok(graph) = WireGraph::new(
+    ) -> Result<bool, Stop> {
+        let graph = match WireGraph::new(
             self.package
                 .resolved_graph()
                 .nodes
@@ -386,14 +386,20 @@ impl<S> FslEngine<'_, S> {
                 .map(|n| &n.node_id),
             context.bounds(),
             context.builder(),
-        ) else {
-            return false;
+        ) {
+            Ok(graph) => graph,
+            Err(WireIdError::Stopped(stop)) => return Err(stop),
+            Err(_) => return Ok(false),
         };
-        binding.request.sources.iter().any(|source| {
-            graph
-                .key(source, context.bounds(), context.builder())
-                .is_ok_and(|key| key == *claim)
-        })
+        for source in &binding.request.sources {
+            match graph.key(source, context.bounds(), context.builder()) {
+                Ok(key) if key == *claim => return Ok(true),
+                Ok(_) => {}
+                Err(WireIdError::Stopped(stop)) => return Err(stop),
+                Err(_) => return Ok(false),
+            }
+        }
+        Ok(false)
     }
 
     /// Run FSL's `finite-replay` item (FSL FR-636) and read what it returned:
@@ -445,8 +451,15 @@ impl<S> FslEngine<'_, S> {
             if claim.item.kind != Capability::FiniteReplay {
                 return FslReport::Refusal(INAPPLICABLE_KIND);
             }
-            if !self.is_the_bound_claim(binding, claim.item.claim.node(), context) {
-                return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
+            match self.is_the_bound_claim(binding, claim.item.claim.node(), context) {
+                Ok(true) => {}
+                Ok(false) => return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim),
+                Err(stop) => {
+                    return match context.portable_stop(stop.clone(), None) {
+                        Ok(record) => FslReport::Stopped { stop, record },
+                        Err(not_stop) => FslReport::Failed(FailureCause::NotAStop(not_stop.0)),
+                    };
+                }
             }
         }
         let run = AnalyzeRun {

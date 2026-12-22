@@ -558,6 +558,13 @@ pub(crate) enum Rejected {
     NoRunRecord,
     /// A result and its run record could not be compared.
     Failed(crate::disposition::FailureCause),
+    /// Bounded witness comparison stopped under the caller's owner.
+    Stopped {
+        /// The original bounded stop.
+        stop: filament_exact::Stop,
+        /// Its record from the same caller context.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+    },
 }
 
 impl From<DispositionRefusal> for Rejected {
@@ -650,6 +657,11 @@ pub(crate) fn settle_bound<K, R, B: Clone>(
                         crate::disposition::FailedDisposition { cause, premises },
                     )))
                 }
+                Some(Rejected::Stopped { stop, record }) => ProtocolOutcome::Stopped {
+                    stop,
+                    record,
+                    binding: premises,
+                },
                 None => ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }),
             }
         }
@@ -748,6 +760,14 @@ fn carry_refusal<R: BackendResult>(
         Ok(true) => None,
         Ok(false) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
         Err(CauseCodecError::Shape(_)) => Some(DispositionRefusal::WitnessNotTheRecords.into()),
+        Err(fsl_replay::CauseCodecError::ValueWire(
+            fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+        )) => match context.portable_stop(stop.clone(), None) {
+            Ok(record) => Some(Rejected::Stopped { stop, record }),
+            Err(not_stop) => Some(Rejected::Failed(
+                crate::disposition::FailureCause::NotAStop(not_stop.0),
+            )),
+        },
         Err(error) => Some(Rejected::Failed(
             crate::disposition::FailureCause::WitnessComparison(error.to_string()),
         )),

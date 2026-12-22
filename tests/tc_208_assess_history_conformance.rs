@@ -9,7 +9,6 @@ mod support {
     pub mod limits;
 }
 
-use filament_exact::Integer;
 use filament_protocol::closure::{
     AssessmentExecution, Axis, ClosureRefusal, ClosureState, DecisionScopeClosure,
     DecisionScopeProgress, GlobalConformanceClosure, ProtocolAssessment, ScopeAxis, ScopeState,

@@ -58,8 +58,7 @@ When a scenario cannot retain every one of those components, the library SHALL r
 - **budget_granted** and **budget_consumed** (state) — the granted and consumed
   figures, retained per declared dimension of
   [FR-016](./FR-016-resource-budget-dimension.md) and never as one scalar total.
-  The `elapsed-time` and `resolution-deadline` figures are recorded and excluded
-  from the reproducibility comparison.
+  Resolution deadline observations are not retained as consumed work figures.
 - **trace_binding** (state) — the compiler-checked trace attribute binding this
   scenario to its acceptance criterion. `NFR-005` measures it by `quire
   coverage`; a scenario whose binding is absent is unbound evidence, not
@@ -139,7 +138,7 @@ disposition state, and nothing in this repository reads one back.
 | FR-017-AC-2 | A scenario that refused during resolution composes a record carrying the deterministic partial resolution state reached plus the first causing entry, and is not disqualified for lacking a full resolved manifest. | Test (TC-016, IT-001, IT-002, IT-003) |
 | FR-017-AC-3 | A scenario that cannot retain every required component is reported unexecuted rather than passing, and an owed-but-unexecuted scenario is scored as a zero rather than omitted from the denominator. | Inspection |
 | FR-017-AC-4 | Across one integration, no two distinct refusal axes retain the same typed outcome interior, while two scenarios exercising one axis may share one. | Test (TC-016) |
-| FR-017-AC-5 | Budget figures are retained per declared dimension and never as one scalar total, and the `elapsed-time` and `resolution-deadline` consumed figures participate in no reproducibility comparison. | Test (TC-008, TC-009, TC-016) |
+| FR-017-AC-5 | Named size and stage-local search bounds are retained per declared dimension and never as one scalar total; deadline stops do not become consumed work figures. | Test (TC-008, TC-009, TC-016) |
 | FR-017-AC-6 | Two records whose integration and scenario are equal compare equal regardless of resolution state, owners, outcome or budget figures, and two records differing in either component compare unequal regardless of identical remaining state. | Test (TC-016) |
 | FR-017-AC-7 | No record is written to a local evidence store, catalogue or disposition path, no record is read back after handoff, and no sufficiency decision is taken in this repository. | Test (TC-010, TC-016) |
 | FR-017-AC-8 | No record appears in a canonical result as a producer reference, and no producer accepts a record or any component this repository authored in it as a selector. | Test (TC-014, TC-016) |

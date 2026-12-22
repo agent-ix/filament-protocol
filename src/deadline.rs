@@ -25,12 +25,13 @@
 use core::ops::RangeInclusive;
 
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Integer, Stop};
+use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 use filament_observation::authority::{
     completeness, observation, progress, BoundaryRef, OpenClosed,
 };
 use filament_observation::Anchor;
 use fsl_eval::context::EvalContext;
+use std::sync::Arc;
 
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::compensation::purity::PureAssessment;
@@ -220,7 +221,8 @@ impl Deadline {
         self.lower <= observed && observed <= self.upper
     }
 
-    fn names(&self, window: &ProgressWindow, _context: &EvalContext<'_>) -> Result<bool, Stop> {
+    fn names(&self, window: &ProgressWindow, bounds: &Bounds) -> Result<bool, Stop> {
+        bounds.poll()?;
         Ok(window.clock == self.clock_identity
             && self.lower.to_string() == *window.lower
             && self.upper.to_string() == *window.upper)
@@ -639,12 +641,23 @@ impl Supersession<'_> {
 }
 
 /// Every result and supersession of one wait, in history order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct WaitAssessment<'a> {
     key: WaitKey<'a>,
     results: Vec<SettledResult<'a>>,
     supersessions: Vec<Supersession<'a>>,
+    _storage: Vec<Arc<StorageLease>>,
 }
+
+impl PartialEq for WaitAssessment<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+            && self.results == other.results
+            && self.supersessions == other.supersessions
+    }
+}
+
+impl Eq for WaitAssessment<'_> {}
 
 impl WaitAssessment<'_> {
     /// The waiting instance.
@@ -695,6 +708,7 @@ pub struct Wait<'a> {
     completeness: Option<completeness::State>,
     results: Vec<SettledResult<'a>>,
     supersessions: Vec<Supersession<'a>>,
+    storage: Vec<Arc<StorageLease>>,
 }
 
 impl<'a> Wait<'a> {
@@ -743,6 +757,7 @@ impl<'a> Wait<'a> {
             completeness: None,
             results: Vec::new(),
             supersessions: Vec::new(),
+            storage: Vec::new(),
         })
     }
 
@@ -769,8 +784,10 @@ impl<'a> Wait<'a> {
     pub fn admit(
         &mut self,
         fact: WaitFact,
-        context: &EvalContext<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<&Supersession<'_>>, WaitRefusal> {
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
         if let Some(last) = &self.last {
             if fact.at <= *last {
                 return Err(WaitRefusal::OutOfOrder {
@@ -779,6 +796,13 @@ impl<'a> Wait<'a> {
                 });
             }
         }
+        let retained = retained_fact_bytes(&fact)
+            .ok_or_else(capacity_stop)
+            .map_err(WaitRefusal::Stopped)?;
+        let lease = storage.reserve(retained).map_err(WaitRefusal::Stopped)?;
+        self.storage
+            .try_reserve(1)
+            .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
         let contradiction = match fact.event {
             WaitEvent::After { anchor, basis } => {
                 basis
@@ -800,7 +824,7 @@ impl<'a> Wait<'a> {
                     .unanchored
                     .iter()
                     .try_fold(true, |all, window| {
-                        deadline.names(window, context).map(|names| all && names)
+                        deadline.names(window, bounds).map(|names| all && names)
                     })
                     .map_err(WaitRefusal::Stopped)?;
                 if !names_all {
@@ -830,7 +854,7 @@ impl<'a> Wait<'a> {
                 match &self.deadline {
                     Some(deadline) => {
                         if !deadline
-                            .names(&window, context)
+                            .names(&window, bounds)
                             .map_err(WaitRefusal::Stopped)?
                         {
                             return Err(WaitRefusal::ProgressNotThroughDeadline);
@@ -843,6 +867,7 @@ impl<'a> Wait<'a> {
                 Contradiction::Authority
             }
         };
+        self.storage.push(Arc::new(lease));
         self.last = Some(fact.at.clone());
         let Some(settlement) = self.judge() else {
             return Ok(None);
@@ -928,6 +953,7 @@ impl<'a> Wait<'a> {
             key: self.key,
             results: self.results,
             supersessions: self.supersessions,
+            _storage: self.storage,
         }
     }
 }
@@ -948,13 +974,51 @@ pub fn assess<'a>(
     clock_identity: &str,
     family: ClockFamily,
     facts: &[WaitFact],
-    context: &EvalContext<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<WaitAssessment<'a>, WaitRefusal> {
-    let mut ordered = facts.to_vec();
-    ordered.sort_by(|left, right| left.at.cmp(&right.at));
+    bounds.poll().map_err(WaitRefusal::Stopped)?;
+    let bytes = facts
+        .len()
+        .checked_mul(std::mem::size_of::<&WaitFact>())
+        .and_then(|bytes| u64::try_from(bytes).ok())
+        .ok_or_else(|| WaitRefusal::Stopped(capacity_stop()))?;
+    let _scratch = storage.reserve(bytes).map_err(WaitRefusal::Stopped)?;
+    let mut ordered = Vec::new();
+    ordered
+        .try_reserve_exact(facts.len())
+        .map_err(|_| WaitRefusal::Stopped(capacity_stop()))?;
+    ordered.extend(facts.iter());
+    ordered.sort_unstable_by(|left, right| left.at.cmp(&right.at));
     let mut wait = Wait::new(pure, key, declaration, link, clock_identity, family)?;
     for fact in ordered {
-        wait.admit(fact, context)?;
+        bounds.poll().map_err(WaitRefusal::Stopped)?;
+        wait.admit(fact.clone(), bounds, storage)?;
     }
     Ok(wait.finish())
+}
+
+fn retained_fact_bytes(fact: &WaitFact) -> Option<u64> {
+    let mut bytes = std::mem::size_of::<WaitFact>()
+        .checked_add(std::mem::size_of::<Seen>())?
+        .checked_add(std::mem::size_of::<SettledResult<'static>>())?;
+    match &fact.event {
+        WaitEvent::Observation { .. } => {}
+        WaitEvent::After { anchor, .. } => {
+            bytes = bytes.checked_add(anchor.clock.len())?;
+        }
+        WaitEvent::Authority { window, .. } => {
+            bytes = bytes
+                .checked_add(window.lower.len())?
+                .checked_add(window.upper.len())?
+                .checked_add(window.clock.len())?;
+        }
+    }
+    u64::try_from(bytes).ok()
+}
+
+fn capacity_stop() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
 }

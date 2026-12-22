@@ -7,11 +7,13 @@ use fsl_eval::context::{EvalContext, StorageSettings};
 
 /// The finite owner for one fixture request. It keeps the cancellation-bearing
 /// bounds and retained storage budget together so all subcalls can share them.
+#[allow(dead_code)]
 pub struct Owner {
     bounds: Bounds,
     storage: StorageBudget,
 }
 
+#[allow(dead_code)]
 impl Owner {
     /// Create one finite request owner with the supplied cancellation handle.
     pub fn new(cancel: Cancel) -> Self {

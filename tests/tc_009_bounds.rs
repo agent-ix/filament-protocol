@@ -11,6 +11,7 @@ use filament_protocol::bounds::inventory::{
     InventoryError, LimitAuthority, ResourceAccountant, SourceSite, Termination,
 };
 use filament_protocol::bounds::{SiteId, SiteKind};
+use filament_protocol::ids::WorkflowInstanceId;
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]
@@ -69,9 +70,6 @@ fn tc_009_caller_budget_vocabulary_is_closed_and_exact() {
             "result-item",
             "derived-artifact",
             "output-byte",
-            "operation",
-            "accounted-allocation",
-            "elapsed-time",
             "resolution-entry-count",
             "resolution-bytes-digested",
             "resolution-deadline",
@@ -267,41 +265,88 @@ fn tc_009_every_production_site_has_below_at_above_boundary() {
     let inventory = production_inventory().expect("the production inventory reconciles");
     assert_eq!(inventory.entries(), production_entries());
 
+    let bounded_owner_sites: BTreeSet<_> =
+        filament_protocol::bounds::inventory::bounded_owner_sites()
+            .iter()
+            .copied()
+            .collect();
+    assert_eq!(
+        bounded_owner_sites,
+        [
+            "checked_package::admit",
+            "compensation::Registration::derive",
+            "compensation::Registry::observe",
+            "conformance::FslBoundary::report",
+            "declarations::Declarations::read",
+            "deadline::Wait::new",
+            "deadline::Wait::admit",
+            "deadline::assess",
+            "dispatch::carry_refusal",
+            "dispatch::settle_bound",
+            "disposition::settle_claim",
+            "disposition::settle_claims",
+            "dynamics::bind_occurrence",
+            "dynamics::assess_joins",
+            "dynamics::assess_loops",
+            "engine::EngineResult::of",
+            "engine::FslEngine::is_the_bound_claim",
+            "engine::FslEngine::replay",
+            "engine::FslEngine::report",
+            "evidence::assess",
+            "evidence::package",
+            "history::IncrementalHistory::advance",
+            "history::IncrementalHistory::new",
+            "history::assess",
+            "history::assess_joins",
+            "history::assess_loops",
+            "ids::Identity::new",
+            "link::link",
+            "refinement::decide",
+            "refinement::Refinement::derive_witness",
+            "refinement::explore_systems",
+            "refinement::TransitionSystem::from_steps",
+            "refinement::TransitionSystem::from_view",
+            "refinement::step_system",
+            "repro::ReproIdentity::new",
+            "slot::evaluate",
+        ]
+        .into_iter()
+        .collect(),
+        "every protocol path that passes or uses request Bounds/StorageBudget is inventoried"
+    );
+
+    let site_ids: BTreeSet<_> = production_sources()
+        .iter()
+        .map(|site| site.id().as_str())
+        .collect();
+    assert_eq!(
+        site_ids,
+        [
+            "delivery-index/member/retain",
+            "resolution/entry/validate",
+            "resolution/bytes/digest",
+            "resolution/unit/deadline",
+        ]
+        .into_iter()
+        .collect(),
+        "the inventory names every live request-size and deadline charge site"
+    );
+
     let covered: BTreeSet<_> = production_sources()
         .iter()
         .map(|site| site.dimension())
         .collect();
-    // Stage 1 of the checked-package repoint (QSL-1549) deleted the link, result,
-    // projection and conformance work sites. Their dimensions are listed here
-    // until the successor stages charge them again; a dimension is either
-    // charged by a production site or named in this list, never neither.
-    let awaiting_successor: BTreeSet<_> = [
-        BudgetDimension::Definition,
-        BudgetDimension::Node,
-        BudgetDimension::Edge,
-        BudgetDimension::Role,
-        BudgetDimension::Message,
-        BudgetDimension::Branch,
-        BudgetDimension::Iteration,
-        BudgetDimension::ActiveInstance,
-        BudgetDimension::Observation,
-        BudgetDimension::Lineage,
-        BudgetDimension::ResultItem,
-        BudgetDimension::DerivedArtifact,
-        BudgetDimension::OutputByte,
-        BudgetDimension::Operation,
-    ]
-    .into_iter()
-    .collect();
-    let required: BTreeSet<_> = BudgetDimension::ALL.into_iter().collect();
-    assert!(covered.is_disjoint(&awaiting_successor));
     assert_eq!(
-        covered
-            .union(&awaiting_successor)
-            .copied()
-            .collect::<BTreeSet<_>>(),
-        required,
-        "every NFR-002 caller dimension has a production charge point or awaits its successor"
+        covered,
+        [
+            BudgetDimension::InputByte,
+            BudgetDimension::ResolutionEntryCount,
+            BudgetDimension::ResolutionBytesDigested,
+            BudgetDimension::ResolutionDeadline,
+        ]
+        .into_iter()
+        .collect(),
+        "production charge sites use only size, search and deadline dimensions"
     );
 
     for source in production_sources() {
@@ -309,10 +354,7 @@ fn tc_009_every_production_site_has_below_at_above_boundary() {
             .grant(source.dimension(), 2)
             .expect("positive grant");
         let mut accountant = ResourceAccountant::new(budget, &inventory);
-        if matches!(
-            source.dimension(),
-            BudgetDimension::ElapsedTime | BudgetDimension::ResolutionDeadline
-        ) {
+        if source.dimension() == BudgetDimension::ResolutionDeadline {
             assert_eq!(
                 accountant.charge(source.id(), 1),
                 Err(ChargeError::TemporalDimensionChargedStatically {
@@ -493,17 +535,11 @@ fn tc_009_production_inventory_mutants_fail_bidirectional_reconciliation() {
 #[test]
 fn tc_009_deadline_cancellation_stops_request_owned_retention() {
     let cancel = Cancel::new();
-    let bounds = limits::bounds_with_cancel(cancel.clone());
-    let context = limits::context_for(&bounds);
+    let owner = limits::Owner::new(cancel.clone());
+    let context = owner.context();
     cancel.cancel(CancelCause::Deadline);
 
-    let storage = limits::storage();
-    let stopped = filament_exact::Rational::from_parts(
-        &filament_exact::Integer::from(1_i64),
-        &filament_exact::Integer::from(2_i64),
-        &bounds,
-        &storage,
-    );
+    let stopped = WorkflowInstanceId::new(b"request", "request", &context);
     assert!(
         matches!(
             stopped,

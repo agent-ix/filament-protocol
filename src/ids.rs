@@ -293,6 +293,7 @@ macro_rules! identities {
                             requested: Needed::Unrepresentable,
                         })
                     })?;
+                    context.bounds().poll()?;
                     let storage = Arc::new(context.builder().reserve(bytes)?);
                     Ok(Self {
                         identity: Arc::from(identity),

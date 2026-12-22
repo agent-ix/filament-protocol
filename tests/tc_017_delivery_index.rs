@@ -44,9 +44,7 @@ fn build(
     let inventory = production_inventory().expect("production sites reconcile");
     let budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, 1024 * 1024)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
     match DeliveryIndex::new_bounded(key, contents, &mut resources) {
         OperationOutcome::Completed(index) => Ok(index),
@@ -62,9 +60,7 @@ fn observe(
     let inventory = production_inventory().expect("production sites reconcile");
     let budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, 1024 * 1024)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
     DeliveryIndex::observed(key, read, &mut resources)
 }
@@ -319,9 +315,7 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
         + b"contract/1".len();
     let budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, exact_retained_bytes - 1)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
     let outcome = DeliveryIndex::new_bounded(
         key(b"delivery-a", b"producer-revision-1"),
@@ -333,57 +327,9 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
     };
     assert_eq!(incomplete.dimension(), BudgetDimension::InputByte);
     assert_eq!(resources.usage().consumed(BudgetDimension::InputByte), 0);
-    assert_eq!(
-        resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        0
-    );
-
-    let allocation_short = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, exact_retained_bytes * 2)
-        .expect("positive byte budget");
-    let allocation_short = allocation_short
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
-    let mut allocation_resources = ResourceAccountant::new(allocation_short, &inventory);
-    assert!(matches!(
-        DeliveryIndex::new_bounded(
-            key(b"delivery-a", b"producer-revision-1"),
-            bounded_contents(),
-            &mut allocation_resources,
-        ),
-        OperationOutcome::Completed(_)
-    ));
-    let outcome = DeliveryIndex::new_bounded(
-        key(b"delivery-a", b"producer-revision-1"),
-        bounded_contents(),
-        &mut allocation_resources,
-    );
-    assert!(matches!(
-        outcome,
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::AccountedAllocation
-    ));
-    assert_eq!(
-        allocation_resources
-            .usage()
-            .consumed(BudgetDimension::InputByte),
-        exact_retained_bytes,
-        "a later allocation refusal must preserve only the first transaction's byte charge"
-    );
-    assert_eq!(
-        allocation_resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        1
-    );
-
     let invalid_budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, exact_retained_bytes)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut invalid_resources = ResourceAccountant::new(invalid_budget, &inventory);
     let role = InputRole::new(b"clock-input");
     let invalid = contents(
@@ -410,19 +356,9 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
         0,
         "domain-invalid input cannot consume request budget"
     );
-    assert_eq!(
-        invalid_resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        0,
-        "domain-invalid input cannot allocate the retained index"
-    );
-
     let observed_budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, exact_retained_bytes - 1)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut observed_resources = ResourceAccountant::new(observed_budget, &inventory);
     assert!(matches!(
         DeliveryIndex::observed(
@@ -443,9 +379,7 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
 
     let sufficient = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, exact_retained_bytes)
-        .expect("positive byte budget")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation budget");
+        .expect("positive byte budget");
     let mut fresh = ResourceAccountant::new(sufficient, &inventory);
     assert!(matches!(
         DeliveryIndex::new_bounded(
@@ -458,10 +392,6 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
     assert_eq!(
         fresh.usage().consumed(BudgetDimension::InputByte),
         exact_retained_bytes
-    );
-    assert_eq!(
-        fresh.usage().consumed(BudgetDimension::AccountedAllocation),
-        1
     );
 }
 

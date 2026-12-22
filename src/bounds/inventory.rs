@@ -58,12 +58,6 @@ pub enum BudgetDimension {
     DerivedArtifact,
     /// Constructed output bytes.
     OutputByte,
-    /// Accounted operations performed.
-    Operation,
-    /// Accounted allocations made.
-    AccountedAllocation,
-    /// Monotonic elapsed time for request work.
-    ElapsedTime,
     /// Manifest entries resolved before producer values are read.
     ResolutionEntryCount,
     /// Manifest bytes and request-selected loaded values digested by resolution.
@@ -73,8 +67,8 @@ pub enum BudgetDimension {
 }
 
 impl BudgetDimension {
-    /// The seventeen request dimensions declared directly by NFR-002.
-    pub const NFR_002: [Self; 17] = [
+    /// The fourteen request dimensions declared directly by NFR-002.
+    pub const NFR_002: [Self; 14] = [
         Self::InputByte,
         Self::Definition,
         Self::Node,
@@ -89,13 +83,10 @@ impl BudgetDimension {
         Self::ResultItem,
         Self::DerivedArtifact,
         Self::OutputByte,
-        Self::Operation,
-        Self::AccountedAllocation,
-        Self::ElapsedTime,
     ];
 
     /// Every dimension in specification order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 17] = [
         Self::InputByte,
         Self::Definition,
         Self::Node,
@@ -110,9 +101,6 @@ impl BudgetDimension {
         Self::ResultItem,
         Self::DerivedArtifact,
         Self::OutputByte,
-        Self::Operation,
-        Self::AccountedAllocation,
-        Self::ElapsedTime,
         Self::ResolutionEntryCount,
         Self::ResolutionBytesDigested,
         Self::ResolutionDeadline,
@@ -136,9 +124,6 @@ impl BudgetDimension {
             Self::ResultItem => "result-item",
             Self::DerivedArtifact => "derived-artifact",
             Self::OutputByte => "output-byte",
-            Self::Operation => "operation",
-            Self::AccountedAllocation => "accounted-allocation",
-            Self::ElapsedTime => "elapsed-time",
             Self::ResolutionEntryCount => "resolution-entry-count",
             Self::ResolutionBytesDigested => "resolution-bytes-digested",
             Self::ResolutionDeadline => "resolution-deadline",
@@ -161,12 +146,9 @@ impl BudgetDimension {
             Self::ResultItem => 11,
             Self::DerivedArtifact => 12,
             Self::OutputByte => 13,
-            Self::Operation => 14,
-            Self::AccountedAllocation => 15,
-            Self::ElapsedTime => 16,
-            Self::ResolutionEntryCount => 17,
-            Self::ResolutionBytesDigested => 18,
-            Self::ResolutionDeadline => 19,
+            Self::ResolutionEntryCount => 14,
+            Self::ResolutionBytesDigested => 15,
+            Self::ResolutionDeadline => 16,
         }
     }
 }
@@ -229,7 +211,6 @@ impl std::error::Error for BudgetError {}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Budget {
     grants: [Option<usize>; BudgetDimension::ALL.len()],
-    elapsed_time: Option<(Duration, usize)>,
     resolution_deadline: Option<(Duration, usize)>,
 }
 
@@ -239,15 +220,13 @@ impl Budget {
     pub const fn nothing_granted() -> Self {
         Self {
             grants: [None; BudgetDimension::ALL.len()],
-            elapsed_time: None,
             resolution_deadline: None,
         }
     }
 
     /// Add one positive grant without replacing an earlier selection.
-    /// `elapsed-time` and `resolution-deadline` are expressed as exact
-    /// nanosecond counts and retained as checked [`Duration`] values for
-    /// monotonic observation.
+    /// `resolution-deadline` is expressed as an exact nanosecond count and
+    /// retained as a checked [`Duration`] for monotonic observation.
     ///
     /// # Errors
     ///
@@ -265,18 +244,10 @@ impl Budget {
         if slot.is_some() {
             return Err(BudgetError::DuplicateGrant { dimension });
         }
-        if matches!(
-            dimension,
-            BudgetDimension::ElapsedTime | BudgetDimension::ResolutionDeadline
-        ) {
+        if matches!(dimension, BudgetDimension::ResolutionDeadline) {
             let nanos = u64::try_from(granted)
                 .map_err(|_| BudgetError::UnrepresentableDuration { dimension, granted })?;
-            let value = Some((Duration::from_nanos(nanos), granted));
-            match dimension {
-                BudgetDimension::ElapsedTime => self.elapsed_time = value,
-                BudgetDimension::ResolutionDeadline => self.resolution_deadline = value,
-                _ => unreachable!("the temporal-dimension match above is exhaustive"),
-            }
+            self.resolution_deadline = Some((Duration::from_nanos(nanos), granted));
         }
         *slot = Some(granted);
         Ok(self)
@@ -288,16 +259,12 @@ impl Budget {
         self.grants[dimension.index()]
     }
 
-    const fn elapsed_time(&self) -> Option<(Duration, usize)> {
-        self.elapsed_time
-    }
-
     const fn resolution_deadline(&self) -> Option<(Duration, usize)> {
         self.resolution_deadline
     }
 }
 
-/// Work consumed independently on every caller-budget dimension.
+/// Size and elapsed limits consumed independently on every caller-budget dimension.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Usage {
     consumed: [usize; BudgetDimension::ALL.len()],
@@ -308,7 +275,7 @@ impl Usage {
         consumed: [0; BudgetDimension::ALL.len()],
     };
 
-    /// Work charged on `dimension`.
+    /// The admitted amount charged on `dimension`.
     #[must_use]
     pub const fn consumed(self, dimension: BudgetDimension) -> usize {
         self.consumed[dimension.index()]
@@ -318,7 +285,7 @@ impl Usage {
 /// The owner of the authored ceiling applied in addition to a caller grant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum LimitAuthority {
-    /// QProtocol owns an immutable maximum for the operation.
+    /// QProtocol owns an immutable maximum for the request value.
     ConsumerOwner,
     /// The admitted protocol authors the semantic maximum.
     ProtocolAuthor,
@@ -899,7 +866,7 @@ impl fmt::Display for ChargeError {
 
 impl std::error::Error for ChargeError {}
 
-/// A static or elapsed-time budget outcome, distinct from every input refusal.
+/// A named size/search or resolution-deadline outcome, distinct from every input refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResourceIncomplete {
     code: IncompleteCode,
@@ -911,7 +878,7 @@ pub struct ResourceIncomplete {
     deadline: Option<DeadlineObservation>,
 }
 
-/// Exact monotonic observation carried by elapsed-time resource exhaustion.
+/// Exact monotonic observation carried by resolution-deadline exhaustion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeadlineObservation {
     unit: UnitLabel,
@@ -989,20 +956,20 @@ impl ResourceIncomplete {
     }
 
     /// Successfully charged static usage, or the exact elapsed observation
-    /// including overshoot for deadline exhaustion.
+    /// including overshoot for resolution-deadline exhaustion.
     #[must_use]
     pub const fn consumed(self) -> usize {
         self.consumed
     }
 
-    /// Refused static increment. This is zero for elapsed-time exhaustion,
+    /// Refused static increment. This is zero for deadline exhaustion,
     /// whose exact overshoot is carried by [`Self::deadline`].
     #[must_use]
     pub const fn requested(self) -> usize {
         self.requested
     }
 
-    /// Deadline detail for elapsed-time exhaustion; absent for static limits.
+    /// Deadline detail for resolution-deadline exhaustion; absent for static limits.
     #[must_use]
     pub const fn deadline(self) -> Option<DeadlineObservation> {
         self.deadline
@@ -1038,14 +1005,14 @@ impl fmt::Display for ResourceIncomplete {
     }
 }
 
-struct RequestDeadline {
+struct DeadlineRuntime {
     clock: Box<dyn Clock + Send>,
     guard: super::DeadlineGuard,
     granted: usize,
 }
 
 struct DeadlineTarget<'deadline> {
-    runtime: &'deadline mut Option<RequestDeadline>,
+    runtime: &'deadline mut Option<DeadlineRuntime>,
     site: SiteId,
     dimension: BudgetDimension,
 }
@@ -1057,34 +1024,14 @@ pub struct ResourceAccountant<'inventory> {
     site_consumed: Box<[usize]>,
     in_owner_unit: bool,
     inventory: &'inventory Inventory,
-    request_deadline: Option<RequestDeadline>,
-    resolution_deadline: Option<RequestDeadline>,
+    resolution_deadline: Option<DeadlineRuntime>,
 }
 
 impl<'inventory> ResourceAccountant<'inventory> {
     /// Begin a fresh request with zero consumption.
     #[must_use]
     pub fn new(budget: Budget, inventory: &'inventory Inventory) -> Self {
-        Self::with_deadline_clocks(
-            budget,
-            inventory,
-            SystemMonotonicClock,
-            SystemMonotonicClock,
-        )
-    }
-
-    /// Begin a fresh request with an injected monotonic clock.
-    ///
-    /// This constructor exists so deadline behaviour is exactly testable. The
-    /// production constructor uses [`SystemMonotonicClock`]. When no
-    /// `elapsed-time` grant is selected, the clock is retained by no runtime
-    /// guard and no deadline observation is performed.
-    #[must_use]
-    pub fn with_clock<C>(budget: Budget, inventory: &'inventory Inventory, clock: C) -> Self
-    where
-        C: Clock + 'static,
-    {
-        Self::with_deadline_clocks(budget, inventory, clock, SystemMonotonicClock)
+        Self::with_resolution_clock(budget, inventory, SystemMonotonicClock)
     }
 
     /// Begin a fresh resolution request with an injected resolution clock.
@@ -1097,29 +1044,13 @@ impl<'inventory> ResourceAccountant<'inventory> {
     where
         C: Clock + 'static,
     {
-        Self::with_deadline_clocks(budget, inventory, SystemMonotonicClock, clock)
-    }
-
-    fn with_deadline_clocks<RequestClock, ResolutionClock>(
-        budget: Budget,
-        inventory: &'inventory Inventory,
-        request_clock: RequestClock,
-        resolution_clock: ResolutionClock,
-    ) -> Self
-    where
-        RequestClock: Clock + 'static,
-        ResolutionClock: Clock + 'static,
-    {
-        let request_deadline = Self::deadline_runtime(budget.elapsed_time(), request_clock);
-        let resolution_deadline =
-            Self::deadline_runtime(budget.resolution_deadline(), resolution_clock);
+        let resolution_deadline = Self::deadline_runtime(budget.resolution_deadline(), clock);
         Self {
             budget,
             usage: Usage::ZERO,
             site_consumed: vec![0; inventory.entries.len()].into_boxed_slice(),
             in_owner_unit: false,
             inventory,
-            request_deadline,
             resolution_deadline,
         }
     }
@@ -1127,14 +1058,14 @@ impl<'inventory> ResourceAccountant<'inventory> {
     fn deadline_runtime<C>(
         selection: Option<(Duration, usize)>,
         clock: C,
-    ) -> Option<RequestDeadline>
+    ) -> Option<DeadlineRuntime>
     where
         C: Clock + 'static,
     {
         selection.map(|(duration, granted)| {
             let clock: Box<dyn Clock + Send> = Box::new(clock);
             let guard = super::DeadlineGuard::start(clock.as_ref(), duration);
-            RequestDeadline {
+            DeadlineRuntime {
                 clock,
                 guard,
                 granted,
@@ -1199,10 +1130,7 @@ impl<'inventory> ResourceAccountant<'inventory> {
             return Err(ChargeError::UnregisteredSite { site });
         };
         let dimension = entry.source.dimension;
-        if matches!(
-            dimension,
-            BudgetDimension::ElapsedTime | BudgetDimension::ResolutionDeadline
-        ) {
+        if matches!(dimension, BudgetDimension::ResolutionDeadline) {
             return Err(ChargeError::TemporalDimensionChargedStatically { site, dimension });
         }
         let consumed = self.usage.consumed[dimension.index()];
@@ -1329,26 +1257,6 @@ impl<'inventory> ResourceAccountant<'inventory> {
         }
     }
 
-    fn observe_request_deadline(
-        &mut self,
-        unit: UnitLabel,
-        phase: Phase,
-        token: Option<UnitToken>,
-    ) -> Result<Option<UnitToken>, ChargeError> {
-        Self::observe_deadline_at(
-            self.inventory,
-            &mut self.usage,
-            DeadlineTarget {
-                runtime: &mut self.request_deadline,
-                site: super::REQUEST_DEADLINE_SOURCE.id(),
-                dimension: BudgetDimension::ElapsedTime,
-            },
-            unit,
-            phase,
-            token,
-        )
-    }
-
     fn observe_resolution_deadline(
         &mut self,
         unit: UnitLabel,
@@ -1380,39 +1288,6 @@ impl<'inventory> ResourceAccountant<'inventory> {
 
     fn leave_owner_unit(&mut self, was_in_owner_unit: bool) {
         self.in_owner_unit = was_in_owner_unit;
-    }
-
-    /// Execute one declared indivisible owner unit under the request deadline.
-    ///
-    /// The before observation occurs before `operation`. A successful or
-    /// domain-complete operation is replaced by resource-incomplete when the
-    /// after observation detects overshoot. A static resource or accounting
-    /// stop remains the primary outcome, while the opened deadline token is
-    /// still closed to preserve observation discipline.
-    pub(crate) fn run_unit<T, E>(
-        &mut self,
-        unit: UnitLabel,
-        operation: impl FnOnce(&mut Self) -> OperationOutcome<T, E>,
-    ) -> OperationOutcome<T, E> {
-        let token = match self.observe_request_deadline(unit, Phase::BeforeUnit, None) {
-            Ok(token) => token,
-            Err(error) => return OperationOutcome::from_charge(error),
-        };
-        let was_in_owner_unit = self.enter_owner_unit();
-        let outcome = operation(self);
-        self.leave_owner_unit(was_in_owner_unit);
-        let stopped = matches!(
-            &outcome,
-            OperationOutcome::ResourceIncomplete(_) | OperationOutcome::AccountingFault(_)
-        );
-        let finished = self.observe_request_deadline(unit, Phase::AfterUnit, token);
-        if stopped {
-            return outcome;
-        }
-        match finished {
-            Ok(_) => outcome,
-            Err(error) => OperationOutcome::from_charge(error),
-        }
     }
 
     /// Execute one resolution unit under the distinct FR-009 deadline.
@@ -1509,28 +1384,6 @@ impl<'inventory> ResourceAccountant<'inventory> {
         }
         Ok(())
     }
-
-    /// Transactionally charge one operation whose sites mix caller-only and
-    /// authored ceilings.
-    ///
-    /// `None` preserves the absence of an authored maximum; it is not replaced
-    /// by `usize::MAX` or another site's authority. This is crate-private so
-    /// owner operations can compose one atomic pre-work batch without exposing
-    /// optional ceiling mechanics as part of the public caller API.
-    pub(crate) fn charge_all_mixed(
-        &mut self,
-        charges: &[(SiteId, usize, Option<usize>)],
-    ) -> Result<(), ChargeError> {
-        for (index, (site, requested, authored_limit)) in charges.iter().enumerate() {
-            if let Err(error) = self.charge_effective(*site, *requested, *authored_limit) {
-                for (charged_site, charged_request, _) in charges[..index].iter().rev() {
-                    self.rollback_charge(*charged_site, *charged_request)?;
-                }
-                return Err(error);
-            }
-        }
-        Ok(())
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1543,12 +1396,6 @@ const PRODUCTION_BOUNDARY: BoundaryCase =
 // Inventory-side bindings are spelled independently from the source-side
 // declarations in their owning modules. Reusing the source constants here
 // would let a cross-wire mutate both populations at once and evade comparison.
-const REQUEST_DEADLINE: SourceSite = SourceSite::new(
-    SiteId::new("request/unit/deadline"),
-    "bounds::inventory::ResourceAccountant::run_unit",
-    BudgetDimension::ElapsedTime,
-    SiteKind::Iteration,
-);
 const RESOLUTION_ENTRY: SourceSite = SourceSite::new(
     SiteId::new("resolution/entry/validate"),
     "version_lock::resolve",
@@ -1573,12 +1420,6 @@ const DELIVERY_INDEX_INPUT: SourceSite = SourceSite::new(
     BudgetDimension::InputByte,
     SiteKind::Retention,
 );
-const DELIVERY_INDEX_ALLOCATION: SourceSite = SourceSite::new(
-    SiteId::new("delivery-index/index/allocate"),
-    "delivery_index::DeliveryIndex::new_bounded",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
 
 /// Production work sites derived from reviewed Rust interfaces and paths.
 ///
@@ -1587,12 +1428,61 @@ const DELIVERY_INDEX_ALLOCATION: SourceSite = SourceSite::new(
 /// reconciliation rather than changing both populations by construction.
 pub const PRODUCTION_SOURCES: &[SourceSite] = &[
     crate::delivery_index::INPUT_SOURCE,
-    crate::delivery_index::ALLOCATION_SOURCE,
     crate::version_lock::RESOLUTION_ENTRY_SOURCE,
     crate::version_lock::RESOLUTION_BYTES_SOURCE,
     crate::version_lock::RESOLUTION_DEADLINE_SOURCE,
-    super::REQUEST_DEADLINE_SOURCE,
 ];
+
+/// Protocol entry paths that consume the request owner's Bounds or storage.
+///
+/// This inventory is separate from budget-ledger charge sites: these paths
+/// poll Bounds, reserve from the caller's StorageBudget, or pass both owners
+/// into a selected FSL operation. Keep it in sync with the source sweep in
+/// TC-009; no entry here represents a work counter.
+pub const BOUNDED_OWNER_SITES: &[&str] = &[
+    "checked_package::admit",
+    "compensation::Registration::derive",
+    "compensation::Registry::observe",
+    "conformance::FslBoundary::report",
+    "declarations::Declarations::read",
+    "deadline::Wait::new",
+    "deadline::Wait::admit",
+    "deadline::assess",
+    "dispatch::carry_refusal",
+    "dispatch::settle_bound",
+    "disposition::settle_claim",
+    "disposition::settle_claims",
+    "dynamics::bind_occurrence",
+    "dynamics::assess_joins",
+    "dynamics::assess_loops",
+    "engine::EngineResult::of",
+    "engine::FslEngine::is_the_bound_claim",
+    "engine::FslEngine::replay",
+    "engine::FslEngine::report",
+    "evidence::assess",
+    "evidence::package",
+    "history::IncrementalHistory::new",
+    "history::IncrementalHistory::advance",
+    "history::assess",
+    "history::assess_joins",
+    "history::assess_loops",
+    "ids::Identity::new",
+    "link::link",
+    "refinement::decide",
+    "refinement::TransitionSystem::from_view",
+    "refinement::TransitionSystem::from_steps",
+    "refinement::step_system",
+    "refinement::explore_systems",
+    "refinement::Refinement::derive_witness",
+    "repro::ReproIdentity::new",
+    "slot::evaluate",
+];
+
+/// Reviewed protocol call paths that pass or use request-owned bounds/storage.
+#[must_use]
+pub const fn bounded_owner_sites() -> &'static [&'static str] {
+    BOUNDED_OWNER_SITES
+}
 
 const fn entry(
     source: SourceSite,
@@ -1616,11 +1506,6 @@ pub const PRODUCTION_ENTRIES: &[InventoryEntry] = &[
         Termination::InputLength,
     ),
     entry(
-        DELIVERY_INDEX_ALLOCATION,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
         RESOLUTION_ENTRY,
         LimitAuthority::ConsumerOwner,
         Termination::CollectionLength,
@@ -1634,11 +1519,6 @@ pub const PRODUCTION_ENTRIES: &[InventoryEntry] = &[
         RESOLUTION_DEADLINE,
         LimitAuthority::ConsumerOwner,
         Termination::CollectionLength,
-    ),
-    entry(
-        REQUEST_DEADLINE,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
     ),
 ];
 

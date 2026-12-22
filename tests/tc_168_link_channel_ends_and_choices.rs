@@ -16,7 +16,7 @@ use filament_checked::model::capability::Capability;
 use filament_protocol::dispatch::{dispatch, ProtocolClaimKind};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::{channel_endpoints, choice_visibility};
-use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
+use fsl_replay::{CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::Dynamic;
 use support::projection::{worked, CANCELLED, PICK};

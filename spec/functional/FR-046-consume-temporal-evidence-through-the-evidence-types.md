@@ -26,8 +26,8 @@ place of the retired `native_temporal::v2::ValidatedRequest`,
 
 The admitted checked package from recipe **R** (FR-043), a `CheckedNodeId`
 naming a temporal clause, an `EvidenceRequest` constructed by the caller from
-observation evidence under FSL FR-516, and the kernel's immutable `Bounds` for
-value limits and cancellation. This library accepts and passes the request to
+observation evidence under FSL FR-516, and the same request-owned cancellation,
+value-bounds and storage owner passed through the assessment. This library accepts and passes the request to
 FSL; it does not define or perform a mapping from
 observation evidence to `EvidenceRequest`. No source package, emission or
 admitted-read value of FSL's emit side is an input.
@@ -45,8 +45,8 @@ support, joined to the library's result record; or the call's typed refusal.
 - The library shall carry a typed call refusal, including a cancellation or
   deadline stop, into its own typed refusal unchanged and shall reinterpret none.
 - The library shall carry a construction refusal (`PackageMismatch`) as a typed
-  refusal before any call and leave protocol-owned caller budget ledgers
-  unchanged.
+  refusal before any call and keep the same request owner available to later
+  calls in that request.
 - The caller constructs the `EvidenceRequest` from observation evidence; this
   requirement does not assign that mapping to this library.
 - The library shall keep using FSL's public `temporal::` surface (`Closure`,

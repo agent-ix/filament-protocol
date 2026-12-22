@@ -40,7 +40,7 @@ no answer.
 | StR-004-VC-1 | An integrator can supply, per request, a positive limit on each resource dimension the library accounts, and the library enforces the integrator's limit alongside every limit the protocol author authored. | Demonstration (TC-009) |
 | StR-004-VC-2 | Exhausting one dimension yields a resource-incomplete answer naming that dimension, and consumption on one dimension does not consume another dimension's budget. | Test (TC-009) |
 | StR-004-VC-3 | A request whose consumption sits exactly at an inclusive maximum is answered rather than refused, and only an excess beyond that maximum is refused. | Test (TC-009) |
-| StR-004-VC-4 | No evaluation continues past the request deadline, and the answer returned reports the elapsed time observed. | Demonstration (TC-009) |
+| StR-004-VC-4 | No evaluation continues past the request deadline, and the returned outcome preserves the typed deadline stop cause. | Demonstration (TC-009) |
 
 ## Stakeholders
 

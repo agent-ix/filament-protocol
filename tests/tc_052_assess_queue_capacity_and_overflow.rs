@@ -20,7 +20,7 @@ use filament_protocol::dynamics::{
 use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_package::protocol_view::Delivery;
-use fsl_replay::{Cancel, CertificationPolicy, SettlementBasis, Truth};
+use fsl_replay::{CertificationPolicy, SettlementBasis, Truth};
 use ix_trace_rs::trace;
 use support::dynamic::{at, message, Dynamic};
 use support::standin::{always, request, serve, Boundary, Sentinel};
