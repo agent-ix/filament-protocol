@@ -54,6 +54,19 @@ fn contents(
     )
 }
 
+fn bounded_contents() -> DeliveryIndexContents {
+    contents(
+        vec![],
+        vec![],
+        vec![IndexedLimit::new(
+            accountant("owner", "contract/1"),
+            LimitDimension::Protocol(BudgetDimension::InputByte),
+            1,
+        )],
+        vec![],
+    )
+}
+
 fn build(
     key: DeliveryIndexKey,
     contents: DeliveryIndexContents,
@@ -314,18 +327,6 @@ fn tc_017_limit_vocabulary_is_typed_and_ordered_without_substitution() {
 #[trace("TC-017", "NFR-002-AC-1", "NFR-002-AC-3")]
 fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists() {
     let inventory = production_inventory().expect("production sites reconcile");
-    let bounded_contents = || {
-        contents(
-            vec![],
-            vec![],
-            vec![IndexedLimit::new(
-                accountant("owner", "contract/1"),
-                LimitDimension::Protocol(BudgetDimension::InputByte),
-                1,
-            )],
-            vec![],
-        )
-    };
     let exact_retained_bytes = b"delivery-a".len()
         + b"producer-revision-1".len()
         + b"offer.json".len()

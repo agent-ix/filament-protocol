@@ -291,6 +291,13 @@ fn analyze_failure(error: AnalyzeDocumentError) -> FailureCause {
     }
 }
 
+fn analyze_error_report<R>(error: AnalyzeDocumentError) -> FslReport<R> {
+    match error {
+        AnalyzeDocumentError::Stopped { stop, record } => FslReport::Stopped { stop, record },
+        other => FslReport::Failed(analyze_failure(other)),
+    }
+}
+
 /// The cause of a failure FSL disposed of with `kind`: its diagnostic code when
 /// it wrote one, otherwise the disposition itself.
 fn disposed_failure(kind: DispositionKind, code: Option<CatalogCode>) -> FailureCause {
@@ -518,7 +525,7 @@ impl<S> FslEngine<'_, S> {
         };
         let settled = match settle_run(run, &Stated(disposition, diagnostic), context) {
             Ok(settled) => settled,
-            Err(error) => return FslReport::Failed(analyze_failure(error)),
+            Err(error) => return analyze_error_report(error),
         };
         let Some(record) = settled.records.into_iter().next() else {
             return FslReport::Failed(FailureCause::NoRecord);
@@ -649,6 +656,49 @@ mod tests {
                 &context,
             ),
             FslReport::Stopped { stop: returned, .. } if returned == stop
+        ));
+    }
+
+    #[trace("TC-178", "FR-303-AC-10", "NFR-002-AC-2")]
+    #[test]
+    fn analyze_stopped_error_preserves_its_raw_stop_and_record() {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            Cancel::new(),
+        );
+        let context = EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let stop = filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested,
+        };
+        let record = context
+            .portable_stop(stop.clone(), None)
+            .expect("the requested cancellation is portable");
+        let report = analyze_error_report::<()>(AnalyzeDocumentError::Stopped {
+            stop: stop.clone(),
+            record: record.clone(),
+        });
+        assert!(matches!(
+            report,
+            FslReport::Stopped {
+                stop: returned,
+                record: returned_record,
+            } if returned == stop && format!("{returned_record:?}") == format!("{record:?}")
         ));
     }
 
