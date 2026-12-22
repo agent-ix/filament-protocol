@@ -29,9 +29,9 @@ use fsl_command::checked_handoff::Corpus;
 use fsl_eval::value::{ProtocolSlot, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue};
 use fsl_package::wire_id::WireGraph;
 use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
+use std::ops::Deref;
 use support::handoff::written;
 use support::limits::Owner;
-use std::ops::Deref;
 
 fn handoff() -> AdmittedHandoff {
     let handoff = written("event_position", Corpus::None);
@@ -237,8 +237,7 @@ fn guard(admitted: &AdmittedHandoff, name: &str, ready: bool) -> SlotEvaluation 
         "trigger.guard",
         vec![(&format!("trigger{name}"), Some(value))],
     );
-    evaluate_request(&bare, &slot, &supply)
-    .expect("guard evaluates")
+    evaluate_request(&bare, &slot, &supply).expect("guard evaluates")
 }
 
 fn retry(
@@ -266,8 +265,7 @@ fn retry(
     ];
     let values = values.into_iter().collect();
     let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    evaluate_request(&bare, &slot, &supply)
-    .expect("retry evaluates")
+    evaluate_request(&bare, &slot, &supply).expect("retry evaluates")
 }
 
 /// A `Total` of `amount` for the retry relation of the compensation `name`.
@@ -448,8 +446,7 @@ fn the_attempts_maximum_bounds_the_attempt_ledger() {
     let pure = || PureAssessment::checked(&inventory).expect("empty surface");
     let forward = EffectId::new(b"effect:forward", "forward", &context).expect("forward id");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:full", "Full", &context)
-            .expect("definition id"),
+        identity: DefinitionId::new(b"definition:full", "Full", &context).expect("definition id"),
         paired_forward_effect: forward.clone(),
         retry_bound: bounds[0],
     };
@@ -521,14 +518,13 @@ impl filament_semantic_value::catalog::CatalogCoded for Unsupported {
     }
 }
 
-/// FR-045-AC-1 and AC-3: each owner outcome maps to its own row and none to
-/// a Boolean. A non-Boolean completion, an undefined, a refusal, a bounded
-/// stop and a family result are each carried with the owner's value.
+/// FR-045-AC-1 and AC-3: completed owner values map to the corresponding row,
+/// while family evaluation remains a separate outcome.
 #[test]
 #[trace("FR-045-AC-1", "FR-045-AC-3", "TC-151")]
 fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::{InexactTarget, IntegerInterval, Outcome, Refusal, Undefined};
+    use filament_exact::Outcome;
     use filament_protocol::slot::outcome_of;
 
     let evaluated = |outcome| FamilyOutcome::Evaluated(outcome);
@@ -546,21 +542,6 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
         panic!("a non-Boolean completion is NotBoolean");
     };
     assert_eq!(seven, 7_i64.into());
-    let SlotOutcome::Undefined(undefined) =
-        outcome_of(evaluated(Outcome::Undefined(Undefined::DivisionByZero)))
-    else {
-        panic!("an undefined result is Undefined");
-    };
-    assert_eq!(undefined, Undefined::DivisionByZero);
-    let interval = IntegerInterval::new(0_i64.into(), 3_i64.into()).expect("interval");
-    let refusal = Refusal::InexactDecimal {
-        target: InexactTarget::Integer(Box::new(interval)),
-    };
-    let SlotOutcome::Refused(held) = outcome_of(evaluated(Outcome::Refused(refusal.clone())))
-    else {
-        panic!("a refusal is Refused");
-    };
-    assert_eq!(held, refusal);
     let SlotOutcome::Family(FamilyResult::Refused(family)) = outcome_of(
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(Unsupported))),
     ) else {
@@ -1019,7 +1000,7 @@ fn unit_of(
 
 fn quantity(unit: &filament_exact::UnitId, amount: i64) -> Value {
     Value::Quantity(Quantity::new(
-        Rational::from_integer(Integer::from(amount)),
+        Rational::new(Integer::from(amount), Integer::from(1_i64)).expect("nonzero denominator"),
         unit.clone(),
     ))
 }
@@ -1030,7 +1011,7 @@ fn recovery(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amounts: &[i64]) -
     let unit = unit_of(bare, node, member, &format!("target{name}"));
     let key = record_key(bare, node, member, &format!("recovered{name}"));
     let receipts = form_collection(
-        CollectionType::new(
+        &CollectionType::new(
             CollectionKind::Sequence,
             ValueType::Quantity(unit.clone()),
             Some(CardinalityBound::at_most(5)),

@@ -132,11 +132,7 @@ fn copy_join(fact: &JoinFact) -> JoinFact {
         at: fact.at.clone(),
         join: fact.join.clone(),
         workflow: fact.workflow.clone(),
-        repeat_ordinals: fact
-            .repeat_ordinals
-            .iter()
-            .map(|ordinal| Integer::from(ordinal.to_string().parse::<i64>().expect("small ordinal")))
-            .collect(),
+        repeat_ordinals: Vec::new(),
         event: fact.event.clone(),
     }
 }
@@ -146,11 +142,7 @@ fn copy_loop(fact: &LoopFact) -> LoopFact {
         at: fact.at.clone(),
         control: fact.control.clone(),
         workflow: fact.workflow.clone(),
-        repeat_ordinals: fact
-            .repeat_ordinals
-            .iter()
-            .map(|ordinal| Integer::from(ordinal.to_string().parse::<i64>().expect("small ordinal")))
-            .collect(),
+        repeat_ordinals: Vec::new(),
         event: fact.event,
     }
 }
@@ -278,7 +270,8 @@ fn an_adverse_observation_names_the_one_axis_it_violates() {
         assert_eq!(result.verdict(axis), AxisVerdict::NonConformant);
         assert_eq!(result.truth(), Truth::Violated);
     }
-    let holds = judge(&dynamic, &conforming(&dynamic));
+    let facts = conforming(&dynamic);
+    let holds = judge(&dynamic, &facts);
     assert!(holds.withheld().is_empty(), "{:?}", holds.verdicts());
     assert_eq!(holds.truth(), Truth::Satisfied);
 }
@@ -367,7 +360,8 @@ fn an_unsupported_axis_is_unavailable_and_a_violation_outranks_it() {
     // which FSL does not step, so its channel axis is unsupported for any
     // history.
     let dynamic = Dynamic::with("workflow", 3);
-    let unsupported = judge(&dynamic, &conforming(&dynamic));
+    let conforming_facts = conforming(&dynamic);
+    let unsupported = judge(&dynamic, &conforming_facts);
     assert_eq!(
         unsupported.verdict(DynamicAxis::Channels),
         AxisVerdict::Unsupported
@@ -377,7 +371,8 @@ fn an_unsupported_axis_is_unavailable_and_a_violation_outranks_it() {
     }
     assert_eq!(unsupported.truth(), Truth::Unavailable);
     // The same unsupported channel axis beside a role breach is violated.
-    let breached = judge(&dynamic, &history(&dynamic, 4, 2, &["a", "b", "c"], 3));
+    let breached_facts = history(&dynamic, 4, 2, &["a", "b", "c"], 3);
+    let breached = judge(&dynamic, &breached_facts);
     assert_eq!(
         breached.verdict(DynamicAxis::Roles),
         AxisVerdict::NonConformant
@@ -395,7 +390,8 @@ fn a_channel_of_symbolic_capacity_is_requires_bound_not_unsupported() {
     // Only the channel of symbolic capacity is left unjudged: its bound is a
     // subject binding FSL admits, which a history assessment is not given.
     let dynamic = Dynamic::with_symbolic_capacity_only();
-    let result = judge(&dynamic, &conforming(&dynamic));
+    let facts = conforming(&dynamic);
+    let result = judge(&dynamic, &facts);
     assert_eq!(
         result.verdict(DynamicAxis::Channels),
         AxisVerdict::RequiresBound
@@ -413,7 +409,8 @@ fn a_channel_of_symbolic_capacity_is_requires_bound_not_unsupported() {
         ChannelOutcome::RequiresBound { capacity, .. } if !capacity.is_empty()
     )));
     // A violation on another axis outranks it.
-    let breached = judge(&dynamic, &history(&dynamic, 4, 2, &["a", "b", "c"], 3));
+    let breached_facts = history(&dynamic, 4, 2, &["a", "b", "c"], 3);
+    let breached = judge(&dynamic, &breached_facts);
     assert_eq!(
         breached.verdict(DynamicAxis::Roles),
         AxisVerdict::NonConformant
@@ -429,7 +426,8 @@ fn a_channel_of_symbolic_capacity_is_requires_bound_not_unsupported() {
 #[trace("TC-208", "FR-209-AC-5")]
 fn a_violation_names_the_declaration_it_breaches_by_checked_node() {
     let dynamic = Dynamic::with_finite_capacities();
-    let result = judge(&dynamic, &history(&dynamic, 2, 3, &["a", "b", "c"], 3));
+    let facts = history(&dynamic, 2, 3, &["a", "b", "c"], 3);
+    let result = judge(&dynamic, &facts);
     let Ok(outcomes) = result.channels() else {
         panic!("assessed");
     };
@@ -450,7 +448,8 @@ fn a_violation_names_the_declaration_it_breaches_by_checked_node() {
             occupancy: 3,
         }]
     );
-    let roles = judge(&dynamic, &history(&dynamic, 4, 2, &["a", "b", "c"], 3));
+    let role_facts = history(&dynamic, 4, 2, &["a", "b", "c"], 3);
+    let roles = judge(&dynamic, &role_facts);
     let Ok(assessed) = roles.roles() else {
         panic!("assessed");
     };
@@ -544,7 +543,8 @@ fn with_axis(axis: Axis, open: ScopeState, global: GlobalConformanceClosure) -> 
 #[trace("TC-208", "FR-210-AC-1")]
 fn each_closure_axis_alone_withholds_complete_global_success_and_names_only_itself() {
     let dynamic = Dynamic::with_finite_capacities();
-    let holds = judge(&dynamic, &conforming(&dynamic));
+    let facts = conforming(&dynamic);
+    let holds = judge(&dynamic, &facts);
     let complete = |state| {
         settle_global(
             &holds,
@@ -582,7 +582,8 @@ fn each_closure_axis_alone_withholds_complete_global_success_and_names_only_itse
 #[trace("TC-208", "FR-210-AC-2")]
 fn a_non_completing_execution_cannot_become_complete_global_success() {
     let dynamic = Dynamic::with_finite_capacities();
-    let holds = judge(&dynamic, &conforming(&dynamic));
+    let facts = conforming(&dynamic);
+    let holds = judge(&dynamic, &facts);
     for execution in AssessmentExecution::NON_COMPLETING {
         let settled = settle_global(&holds, ProtocolAssessment::new(closed_state(), execution));
         let withheld = settled.complete.expect_err("the execution withholds");
@@ -598,7 +599,8 @@ fn a_non_completing_execution_cannot_become_complete_global_success() {
 #[trace("TC-208", "FR-210-AC-3")]
 fn closing_the_decision_scope_neither_closes_the_rest_nor_establishes_conformance() {
     let dynamic = Dynamic::with_finite_capacities();
-    let holds = judge(&dynamic, &conforming(&dynamic));
+    let facts = conforming(&dynamic);
+    let holds = judge(&dynamic, &facts);
     let state = ClosureState::new(
         Some(DecisionScopeProgress::of(ScopeState::Closed)),
         Some(DecisionScopeClosure::of(ScopeState::Closed)),
@@ -632,7 +634,8 @@ fn closing_the_decision_scope_neither_closes_the_rest_nor_establishes_conformanc
 #[trace("TC-208", "FR-210-AC-4")]
 fn closed_axes_do_not_make_a_non_conformant_history_conform() {
     let dynamic = Dynamic::with_finite_capacities();
-    let fails = judge(&dynamic, &faulty(&dynamic));
+    let facts = faulty(&dynamic);
+    let fails = judge(&dynamic, &facts);
     let settled = settle_global(
         &fails,
         ProtocolAssessment::new(closed_state(), AssessmentExecution::Completed),
@@ -731,31 +734,6 @@ fn cut(facts: &HistoryFacts, after: u64, through: u64) -> HistoryFacts {
     }
 }
 
-/// Admit `facts` in prefixes ending at each position of `ends`, the last
-/// through the end of the history, and return the assessment after each.
-fn advance_through<'a>(
-    dynamic: &Dynamic,
-    facts: &'a HistoryFacts,
-    ends: &[u64],
-) -> Vec<HistoryAssessment<'a>> {
-    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
-    let context = owner.context();
-    let mut path = IncrementalHistory::new(
-        dynamic.linked().declarations(),
-        |node| dynamic.construct(node),
-        &context,
-    );
-    let mut after = 0;
-    ends.iter()
-        .chain([&u64::MAX])
-        .map(|end| {
-            let assessed = path.advance(cut(facts, after, *end)).expect("extends");
-            after = *end;
-            assessed
-        })
-        .collect()
-}
-
 #[test]
 #[trace("TC-208", "FR-211-AC-1")]
 fn batch_and_incremental_assessment_agree_when_prefixes_cut_inside_every_axis() {
@@ -765,14 +743,28 @@ fn batch_and_incremental_assessment_agree_when_prefixes_cut_inside_every_axis() 
     // channel fact and inside the join facts.
     for facts in [conforming(&dynamic), faulty(&dynamic)] {
         let batch = judge(&dynamic, &facts);
-        let steps = advance_through(&dynamic, &facts, &[2, 5, 8]);
-        let last = steps.last().expect("prefixes");
-        assert_eq!(agree(&batch, last), Ok(()));
-        assert_eq!(&batch, last);
+        let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+        let context = owner.context();
+        let mut path = IncrementalHistory::new(
+            dynamic.linked().declarations(),
+            |node| dynamic.construct(node),
+            &context,
+        );
+        let mut after = 0;
+        for end in [2, 5, 8] {
+            let _prefix = path.advance(cut(&facts, after, end)).expect("extends");
+            after = end;
+        }
+        let last = path
+            .advance(cut(&facts, after, u64::MAX))
+            .expect("final prefix extends");
+        assert_eq!(agree(&batch, &last), Ok(()));
+        assert_eq!(&batch, &last);
         // A path that kept only the last prefix instead of appending to what
         // it had admitted would not agree, so the agreement above is the
         // appending of `HistoryFacts::extend`.
-        let replaced = judge(&dynamic, &cut(&facts, 8, u64::MAX));
+        let replaced_facts = cut(&facts, 8, u64::MAX);
+        let replaced = judge(&dynamic, &replaced_facts);
         assert!(agree(&batch, &replaced).is_err());
     }
 }
@@ -784,30 +776,41 @@ fn the_incremental_path_settles_a_join_before_the_final_fact_arrives() {
     let facts = conforming(&dynamic);
     let batch = judge(&dynamic, &facts);
     // Cuts at 8 (branches a and b done, the join not settled) and 10 (settled).
-    let [before, settled, last] = advance_through(&dynamic, &facts, &[8, 10])
-        .try_into()
-        .expect("three assessments");
-    let Ok(open) = before.joins() else {
-        panic!("assessed")
-    };
-    assert!(
-        matches!(open.as_slice(), [JoinOutcome::Assessed(join)] if !join.settled),
-        "{open:?}"
+    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
+    let mut path = IncrementalHistory::new(
+        dynamic.linked().declarations(),
+        |node| dynamic.construct(node),
+        &context,
     );
-    let (Ok(joins), Ok(final_joins)) = (settled.joins(), batch.joins()) else {
-        panic!("assessed");
-    };
-    // The loop facts are still to come, yet the join is settled, and as the
-    // whole history settles it.
-    assert!(
-        matches!(joins.as_slice(), [JoinOutcome::Assessed(join)] if join.settled),
-        "{joins:?}"
-    );
-    assert_eq!(joins, final_joins);
-    let Ok(loops) = settled.loops() else {
-        panic!("assessed")
-    };
-    assert!(loops.is_empty());
+    {
+        let before = path.advance(cut(&facts, 0, 8)).expect("prefix extends");
+        let Ok(open) = before.joins() else {
+            panic!("assessed")
+        };
+        assert!(
+            matches!(open.as_slice(), [JoinOutcome::Assessed(join)] if !join.settled),
+            "{open:?}"
+        );
+    }
+    {
+        let settled = path.advance(cut(&facts, 8, 10)).expect("join settles");
+        let (Ok(joins), Ok(final_joins)) = (settled.joins(), batch.joins()) else {
+            panic!("assessed");
+        };
+        assert!(
+            matches!(joins.as_slice(), [JoinOutcome::Assessed(join)] if join.settled),
+            "{joins:?}"
+        );
+        assert_eq!(joins, final_joins);
+        let Ok(loops) = settled.loops() else {
+            panic!("assessed")
+        };
+        assert!(loops.is_empty());
+    }
+    let last = path
+        .advance(cut(&facts, 10, u64::MAX))
+        .expect("final prefix extends");
     assert_eq!(agree(&batch, &last), Ok(()));
 }
 
@@ -815,7 +818,8 @@ fn the_incremental_path_settles_a_join_before_the_final_fact_arrives() {
 #[trace("TC-208", "FR-211-AC-3")]
 fn a_divergence_between_the_paths_is_a_refusal_naming_the_axes_that_differ() {
     let dynamic = Dynamic::with_finite_capacities();
-    let batch = judge(&dynamic, &conforming(&dynamic));
+    let conforming_facts = conforming(&dynamic);
+    let batch = judge(&dynamic, &conforming_facts);
     // A path that dropped the last loop fact and added a fourth role instance.
     let mut skewed = conforming(&dynamic);
     skewed.loops.pop();

@@ -35,9 +35,9 @@ use fsl_replay::{
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
+use support::limits::Owner;
 use support::projection::{claim_of, Asked, CANCELLED};
 use support::realizability::{channel, Realizability};
-use support::limits::Owner;
 
 /// The ship branch sends twice on `Cap`, which blocks when full and which
 /// nothing receives from: a deadlock at capacity one, none at capacity two.
