@@ -419,7 +419,7 @@ fn a_symbolic_capacity_is_carried_unchanged_through_link_and_dispatch_not_steppe
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::context(),
     );
     assert!(
         matches!(outcome, ProtocolOutcome::Settled(_)),

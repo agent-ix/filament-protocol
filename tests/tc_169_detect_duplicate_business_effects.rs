@@ -12,6 +12,9 @@ use filament_protocol::compensation::purity::{Capability, CapabilityInventory, P
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId};
 use ix_trace_rs::trace;
 
+#[path = "support/limits.rs"]
+mod limits;
+
 struct Pure;
 
 impl CapabilityInventory for Pure {
@@ -25,7 +28,7 @@ fn pure() -> PureAssessment {
 }
 
 fn effect(name: &str) -> EffectId {
-    EffectId::new(name.as_bytes(), name)
+    EffectId::new(name.as_bytes(), name, &limits::context()).expect("effect identity fits")
 }
 
 /// A ledger whose attempts, in order, establish `effects` (`None` for an
@@ -33,7 +36,8 @@ fn effect(name: &str) -> EffectId {
 fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
     let forward = effect("effect:forward");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:refund", "refund"),
+        identity: DefinitionId::new(b"definition:refund", "refund", &limits::context())
+            .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: NonZeroU32::new(8),
     };
@@ -42,6 +46,7 @@ fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
             pure(),
             &[definition],
             &ForwardFact::EstablishedEffect(forward),
+            &limits::context(),
         )
         .expect("bounded registration");
     let registration = events[0].registration.clone();
@@ -50,7 +55,12 @@ fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
         ledger.admit(
             pure(),
             AttemptFact {
-                attempt: AttemptId::new(format!("attempt:{number}").as_bytes(), "attempt"),
+                attempt: AttemptId::new(
+                    format!("attempt:{number}").as_bytes(),
+                    "attempt",
+                    &limits::context(),
+                )
+                .expect("attempt identity fits"),
                 registration: registration.identity.clone(),
                 established_effect: established.map(effect),
                 outcome: Some(AttemptOutcome::Successful),

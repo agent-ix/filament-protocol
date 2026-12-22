@@ -5,6 +5,7 @@
 
 mod support {
     pub mod handoff;
+    pub mod limits;
 }
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,8 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedSemanticNodeV2, ClockConfiguration,
 };
 use filament_protocol::checked_package::{admit, HandoffFiles};
-use filament_protocol::link::{link, LinkRefusal, LinkedProtocol};
+use filament_protocol::link::{LinkRefusal, LinkedProtocol};
+use fsl_replay::Cancel;
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::protocol_view::{
     causal_relation, control_operation, protocol_view, temporal_binding, ControlOperation,
@@ -24,7 +26,14 @@ use fsl_package::protocol_view::{
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
-use support::handoff::{join_budget, request, written, written_request, written_source, Handoff};
+use support::handoff::{request, written, written_request, written_source, Handoff};
+
+fn link(
+    package: &CheckedPackageV2,
+    clause: &CheckedNodeId,
+) -> Result<LinkedProtocol, LinkRefusal> {
+    filament_protocol::link::link(package, clause, &support::limits::context())
+}
 
 fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
     let files = HandoffFiles {
@@ -37,7 +46,7 @@ fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
         &files,
         &handoff.evidence,
         CheckedPackageReadLimits::bounded(),
-        &mut join_budget(),
+        &mut support::limits::context(),
     ) {
         Ok(admitted) => Box::new(admitted.package().clone()),
         Err(refusal) => panic!("recipe R refused: {refusal}"),
@@ -256,7 +265,12 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // `protocol_reference`.
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(
+        &mut json,
+        &support::limits::context(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &Cancel::new(),
+    )
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"]
         .as_array_mut()
@@ -732,7 +746,12 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
         .expect("recipe R includes a choice control");
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut json)
+    fsl_package::wire_id::resolve_operand_slots(
+        &mut json,
+        &support::limits::context(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &Cancel::new(),
+    )
         .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"].as_array().expect("nodes");
     let index = package

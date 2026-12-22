@@ -20,7 +20,7 @@ use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::value_path::{
-    InvocationDocumentRef, ObservationIdentity, RuntimeValuePath, ValuePathSubject, ValuePathStep,
+    InvocationDocumentRef, ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_analyze::analyze::document::{DocumentSelection, ItemSelection};
 use fsl_analyze::analyze::{
@@ -52,6 +52,7 @@ use serde_json::{json, Value as Json};
 use filament_protocol::link::{link, LinkedProtocol};
 
 use super::handoff::{request, written_request, Handoff};
+use super::dynamic::Dynamic;
 use super::projection::{assessed_root, MEMBERS, RECORDS};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";

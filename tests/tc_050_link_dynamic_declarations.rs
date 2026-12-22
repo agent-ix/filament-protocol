@@ -54,7 +54,10 @@ fn each_lifetime_kind_is_linked_with_its_checked_node() {
                 .linked()
                 .declarations()
                 .role(&static_role)
-                .and_then(|_| dynamic.linked().declarations().role_replication(&static_role))
+                .and_then(|_| dynamic
+                    .linked()
+                    .declarations()
+                    .role_replication(&static_role))
                 .cloned(),
             Some(RoleReplication::Static)
         );
@@ -68,10 +71,7 @@ fn the_authored_bound_is_carried_exactly() {
         let dynamic = Dynamic::with("workflow", max);
         let role = dynamic.named("role", "R");
         let declared = dynamic.linked().declarations().role(&role).expect("linked");
-        assert_eq!(
-            dynamic.linked().declarations().role_max(&role),
-            Some(max)
-        );
+        assert_eq!(dynamic.linked().declarations().role_max(&role), Some(max));
     }
     // A static role has no population and so no bound; none is supplied.
     let dynamic = Dynamic::with("workflow", 3);
