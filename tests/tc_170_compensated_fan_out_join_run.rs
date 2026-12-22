@@ -33,8 +33,8 @@ fn pure() -> PureAssessment {
     PureAssessment::checked(&Pure).expect("empty capability surface")
 }
 
-fn effect(name: &str) -> EffectId {
-    EffectId::new(name.as_bytes(), name)
+fn effect(name: &str, context: &fsl_eval::context::EvalContext<'_>) -> EffectId {
+    EffectId::new(name.as_bytes(), name, context).expect("effect identity fits")
 }
 
 /// `JoinAll` fans out to branches `a`, `b` and `c`. `a` and `b` complete and
@@ -46,6 +46,8 @@ fn effect(name: &str) -> EffectId {
 #[test]
 fn a_fan_out_whose_join_cannot_settle_compensates_each_completed_branch() {
     let dynamic = Dynamic::with("workflow", 3);
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let context = owner.context();
     let join = dynamic.named("control", "JoinAll");
     let facts: Vec<JoinFact> = ["a", "b"]
         .iter()
@@ -60,9 +62,12 @@ fn a_fan_out_whose_join_cannot_settle_compensates_each_completed_branch() {
             },
         })
         .collect();
-    let outcomes = assess_joins(dynamic.linked().declarations(), &facts, |node| {
-        dynamic.construct(node)
-    })
+    let outcomes = assess_joins(
+        dynamic.linked().declarations(),
+        &facts,
+        |node| dynamic.construct(node),
+        &context,
+    )
     .expect("a declared join");
     let [JoinOutcome::Assessed(assessment)] = outcomes.as_slice() else {
         panic!("one assessed join: {outcomes:?}");
@@ -73,9 +78,10 @@ fn a_fan_out_whose_join_cannot_settle_compensates_each_completed_branch() {
     let mut registry = Registry::default();
     let mut registrations = Vec::new();
     for branch in &assessment.completed {
-        let forward = effect(&format!("effect:{branch}"));
+        let forward = effect(&format!("effect:{branch}"), &context);
         let definition = Definition {
-            identity: DefinitionId::new(b"definition:undo", "undo a branch"),
+            identity: DefinitionId::new(b"definition:undo", "undo a branch", &context)
+                .expect("definition identity fits"),
             paired_forward_effect: forward.clone(),
             retry_bound: NonZeroU32::new(2),
         };
@@ -84,6 +90,7 @@ fn a_fan_out_whose_join_cannot_settle_compensates_each_completed_branch() {
                 pure(),
                 &[definition],
                 &ForwardFact::EstablishedEffect(forward),
+                &context,
             )
             .expect("bounded registration");
         assert!(events[0].created);
@@ -95,12 +102,14 @@ fn a_fan_out_whose_join_cannot_settle_compensates_each_completed_branch() {
     );
 
     for (branch, registration) in &registrations {
-        let undone = effect(&format!("effect:undo-{branch}"));
+        let undone = effect(&format!("effect:undo-{branch}"), &context);
         let attempt = |number: u32, outcome, established| AttemptFact {
             attempt: AttemptId::new(
                 format!("attempt:{branch}:{number}").as_bytes(),
                 "undo attempt",
-            ),
+                &context,
+            )
+            .expect("attempt identity fits"),
             registration: registration.identity.clone(),
             established_effect: established,
             outcome: Some(outcome),
