@@ -185,32 +185,37 @@ fn realizability(
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let owner = Owner::new(cancel.clone());
     let mut context = owner.context();
-    let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
-    let engine = FslEngine::new(fixture.package(), |_: &Binding<()>| {
-        EngineRequest::Realizability(Box::new(fixture.request()))
-    })
-    .expect("FSL's linked engines register");
-    boundary
-        .register(
-            filament_protocol::engine::engine_descriptor(ProviderOrigin::Linked)
-                .expect("FSL's own descriptor"),
-            engine,
+    fixture.with_package_request(&owner, |package, request| {
+        let mut request = Some(request);
+        let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
+        let engine = FslEngine::new(package, move |_: &Binding<()>| {
+            EngineRequest::Realizability(Box::new(
+                request.take().expect("one protocol claim asks once"),
+            ))
+        })
+        .expect("FSL's linked engines register");
+        boundary
+            .register(
+                filament_protocol::engine::engine_descriptor(ProviderOrigin::Linked)
+                    .expect("FSL's own descriptor"),
+                engine,
+            )
+            .expect("the registration is accepted");
+        let asked = claim_of(
+            ProtocolClaimKind::Realizability,
+            fixture.linked(),
+            fixture.clause(),
+            |form, name| fixture.named(form, name),
+        );
+        dispatch(
+            &mut boundary,
+            fixture.linked().declarations(),
+            &asked,
+            output_admission,
+            certification,
+            &mut context,
         )
-        .expect("the registration is accepted");
-    let asked = claim_of(
-        ProtocolClaimKind::Realizability,
-        fixture.linked(),
-        fixture.clause(),
-        |form, name| fixture.named(form, name),
-    );
-    dispatch(
-        &mut boundary,
-        fixture.linked().declarations(),
-        &asked,
-        output_admission,
-        certification,
-        &mut context,
-    )
+    })
 }
 
 /// What the checker itself does with the fixture's deadlock-freedom item.
@@ -401,13 +406,15 @@ fn assert_unsupported_symbolic_queue_capacity(
     output_admission: &mut OutputAdmission,
     cancel: &Cancel,
 ) {
-    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = realizability(
+    let outcome = realizability(
         fixture,
         output_admission,
         CertificationPolicy::AdmitAny,
         cancel,
-    ) else {
-        panic!("FSL settles the item");
+    );
+    let outcome_debug = format!("{outcome:?}");
+    let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
+        panic!("FSL settles the item: {outcome_debug}");
     };
     assert_eq!(result.truth(), Truth::Unavailable);
     let Some(found) = result

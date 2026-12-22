@@ -10,11 +10,13 @@
 
 use std::collections::BTreeSet;
 
+use super::limits::Owner;
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 use filament_exact::Cancel;
+use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::conformance::ProtocolConformanceItem;
 use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
@@ -31,7 +33,7 @@ use fsl_analyze::protocol_analysis::{
 };
 use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use fsl_eval::simulation::model::{ExpansionLimits, PackageModelInput, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
     send_record_json, transition_json, ProtocolSystem, ProtocolTransition, Sc,
@@ -597,6 +599,53 @@ impl Realizability {
             budget: RunBudget::default(),
         }
     }
+
+    /// Build a request whose package model input is owned by the same
+    /// admitted package passed to the protocol engine.
+    pub fn with_package_request<T>(
+        &self,
+        owner: &Owner,
+        run: impl FnOnce(&CheckedPackageV2, RealizabilityRequest<'_>) -> T,
+    ) -> T {
+        let files = HandoffFiles {
+            checked_package: &self.handoff.files["checked-package.json"],
+            selection: &self.handoff.files["selection.json"],
+            identities: &self.handoff.files["identities.json"],
+            equality: &self.handoff.files["equality.json"],
+        };
+        let context = owner.context();
+        let admitted = admit(
+            &files,
+            &self.handoff.evidence,
+            CheckedPackageReadLimits::bounded(),
+            &context,
+        )
+        .expect("the handoff is admitted for the package route");
+        let package = admitted.package();
+        let bare = fsl_package::BarePackage::new(package)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: admitted.identities(),
+                    equality: Some(admitted.equality()),
+                },
+                owner.bounds(),
+                owner.storage(),
+            )
+            .expect("the package identity supply joins");
+        let package_model = PackageModelInput::of_item_inputs_cancellable(
+            &bare,
+            None,
+            &[],
+            self.compiled.packages(),
+            ModelNormalizationLimits::default(),
+            owner.bounds(),
+            owner.storage(),
+        )
+        .expect("the admitted package model input builds");
+        let mut request = self.request();
+        request.subject.model.simulation.input = package_model.input();
+        run(package, request)
+    }
 }
 
 impl Realizability {
@@ -825,41 +874,46 @@ pub fn settle(
 
     use super::projection::{claim_of, Asked};
 
-    let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
-        ProviderBoundary::new();
-    let engine = FslEngine::new(fixture.package(), |_: &Binding<()>| {
-        EngineRequest::Realizability(Box::new(fixture.request()))
-    })
-    .expect("FSL's linked engines register");
-    boundary
-        .register(
-            engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            engine,
-        )
-        .expect("the registration is accepted");
-    let asked = claim_of(
-        ProtocolClaimKind::Realizability,
-        fixture.linked(),
-        fixture.clause(),
-        |form, name| fixture.named(form, name),
-    );
-    let bounds = super::limits::bounds_with_cancel(cancel.clone());
-    let mut context = super::limits::context_for(&bounds);
-    match dispatch(
-        &mut boundary,
-        fixture.linked().declarations(),
-        &asked,
-        output_admission,
-        certification,
-        &mut context,
-    ) {
-        ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
-            assert_eq!(
-                premises.selected.as_ref().map(|id| id.as_str()),
-                Some(BACKEND_ID)
-            );
-            result
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
+    fixture.with_package_request(&owner, |package, request| {
+        let mut request = Some(request);
+        let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
+            ProviderBoundary::new();
+        let engine = FslEngine::new(package, move |_: &Binding<()>| {
+            EngineRequest::Realizability(Box::new(
+                request.take().expect("one protocol claim asks once"),
+            ))
+        })
+        .expect("FSL's linked engines register");
+        boundary
+            .register(
+                engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
+                engine,
+            )
+            .expect("the registration is accepted");
+        let asked = claim_of(
+            ProtocolClaimKind::Realizability,
+            fixture.linked(),
+            fixture.clause(),
+            |form, name| fixture.named(form, name),
+        );
+        match dispatch(
+            &mut boundary,
+            fixture.linked().declarations(),
+            &asked,
+            output_admission,
+            certification,
+            &mut context,
+        ) {
+            ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
+                assert_eq!(
+                    premises.selected.as_ref().map(|id| id.as_str()),
+                    Some(BACKEND_ID)
+                );
+                result
+            }
+            other => panic!("the engine decides the claim: {other:?}"),
         }
-        other => panic!("the engine decides the claim: {other:?}"),
-    }
+    })
 }
