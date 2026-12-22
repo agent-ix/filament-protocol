@@ -264,6 +264,53 @@ fn cancelled_or_storage_denied_admission_leaves_the_wait_unchanged() {
         .expect("a denied admission left its position available");
 }
 
+#[trace("TC-154", "FR-100-AC-17", "NFR-002-AC-1", "NFR-002-AC-2")]
+#[test]
+fn superseding_a_timeout_admits_every_copy_of_a_large_prior_identity() {
+    let views = scope_views(TAG);
+    let mut wait = wait_on(TAG, declaration(), &clock());
+    wait.admit(after_fact(0, 0)).expect("anchor");
+    wait.admit(WaitFact::authority(
+        ObservationRef {
+            position: 1,
+            identity: vec![b'p'; 4096].into_boxed_slice(),
+        },
+        &views.progress_closed,
+        &views.completeness_complete,
+    ))
+    .expect("closed complete progress selects timeout");
+    let before = wait.current().map(|result| format!("{result:?}"));
+
+    let storage = wait.storage.clone();
+    let remaining = storage.bound().saturating_sub(storage.live());
+    let fill = storage
+        .reserve(remaining.saturating_sub(6_000))
+        .expect("leave room for the incoming fact and one prior-identity copy");
+    let response = WaitFact::observation(
+        ObservationRef {
+            position: 2,
+            identity: b"response".to_vec().into_boxed_slice(),
+        },
+        1,
+        Constraint::Holds,
+    );
+    assert!(matches!(wait.admit(response.clone()), Err(WaitRefusal::Stopped(_))));
+    assert_eq!(wait.current().map(|result| format!("{result:?}")), before);
+
+    drop(fill);
+    wait.admit(response)
+        .expect("a denied admission leaves the response position available");
+    assert_eq!(
+        wait.current().and_then(|result| result.settlement().branch()),
+        Some(&Branch::Response {
+            observation: ObservationRef {
+                position: 2,
+                identity: b"response".to_vec().into_boxed_slice(),
+            },
+        })
+    );
+}
+
 fn owned_wait(owner: Owner, wait: Wait<'static>, storage: StorageBudget) -> OwnedWait {
     OwnedWait {
         wait,

@@ -7,6 +7,7 @@
 
 use core::fmt;
 use core::hash::{Hash, Hasher};
+use filament_exact::{Bounds, Stop};
 use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
@@ -549,108 +550,124 @@ impl DeliveryIndex {
     pub fn observed(
         key: DeliveryIndexKey,
         read: IndexRead,
+        bounds: &Bounds,
         resources: &mut ResourceAccountant<'_>,
-    ) -> OperationOutcome<Self, DeliveryIndexError> {
+    ) -> Result<OperationOutcome<Self, DeliveryIndexError>, Stop> {
+        bounds.poll()?;
         if let Err(error) = validate_key(&key) {
-            return OperationOutcome::DomainError(error);
+            return Ok(OperationOutcome::DomainError(error));
         }
         match read {
-            IndexRead::MissingRoot => OperationOutcome::DomainError(
+            IndexRead::MissingRoot => Ok(OperationOutcome::DomainError(
                 DeliveryIndexError::MissingRoot(key.delivery_root().clone()),
-            ),
-            IndexRead::MissingIndex => OperationOutcome::DomainError(
+            )),
+            IndexRead::MissingIndex => Ok(OperationOutcome::DomainError(
                 DeliveryIndexError::MissingIndex(key.delivery_root().clone()),
-            ),
+            )),
             IndexRead::Unreadable(reason) => {
-                OperationOutcome::DomainError(DeliveryIndexError::UnreadableIndex {
+                Ok(OperationOutcome::DomainError(DeliveryIndexError::UnreadableIndex {
                     root: key.delivery_root().clone(),
                     reason,
-                })
+                }))
             }
-            IndexRead::Present(contents) => Self::new_bounded(key, contents, resources),
+            IndexRead::Present(contents) => Self::new_bounded(key, contents, bounds, resources),
         }
     }
 
     /// Validate and retain one index under a caller-owned resource accountant.
     ///
-    /// Borrowed validation happens without growing retained state. The exact
-    /// byte count is then charged before the validated input is moved into the
-    /// index. There is no public unbounded final constructor.
+    /// The complete retained byte count is charged before any duplicate scan
+    /// or retained copy. Bounded search polls the same caller bounds between
+    /// comparisons, and the validated input is moved into the index only after
+    /// the scan completes. There is no public unbounded final constructor.
     #[implements("FR-018-AC-9", "NFR-002-AC-1", "NFR-002-AC-3")]
     pub fn new_bounded(
         key: DeliveryIndexKey,
         contents: DeliveryIndexContents,
+        bounds: &Bounds,
         resources: &mut ResourceAccountant<'_>,
-    ) -> OperationOutcome<Self, DeliveryIndexError> {
+    ) -> Result<OperationOutcome<Self, DeliveryIndexError>, Stop> {
         // Validate through borrowed input first, then reserve the complete
         // retained representation before moving it into the index. This keeps
         // successful validation allocation-free and avoids retaining a second
         // copy before the caller's byte grant has admitted it.
-        if let Err(error) = Self::validate(&key, &contents) {
-            return OperationOutcome::DomainError(error);
+        bounds.poll()?;
+        if let Err(error) = validate_key(&key) {
+            return Ok(OperationOutcome::DomainError(error));
         }
         let bytes = match retained_bytes(&key, &contents) {
             Ok(value) => value,
-            Err(error) => return OperationOutcome::DomainError(error),
+            Err(error) => return Ok(OperationOutcome::DomainError(error)),
         };
         if let Err(error) = resources.charge(INPUT_SOURCE.id(), bytes) {
-            return OperationOutcome::from_charge(error);
+            return Ok(OperationOutcome::from_charge(error));
         }
-        OperationOutcome::Completed(Self { key, contents })
+        match Self::validate(&contents, bounds)? {
+            Ok(()) => Ok(OperationOutcome::Completed(Self { key, contents })),
+            Err(error) => Ok(OperationOutcome::DomainError(error)),
+        }
     }
 
     fn validate(
-        key: &DeliveryIndexKey,
         contents: &DeliveryIndexContents,
-    ) -> Result<(), DeliveryIndexError> {
-        validate_key(&key)?;
+        bounds: &Bounds,
+    ) -> Result<Result<(), DeliveryIndexError>, Stop> {
         // Avoid allocating a temporary set before `new_bounded` has charged
         // the retained input bytes. Input length is already a finite named
         // size bound; pairwise comparison uses no unadmitted scratch storage.
         for (index, input) in contents.inputs.iter().enumerate() {
-            if contents.inputs[..index]
-                .iter()
-                .any(|prior| prior.role == input.role)
-            {
-                return Err(DeliveryIndexError::RepeatedInputRole(input.role.clone()));
+            bounds.poll()?;
+            for prior in &contents.inputs[..index] {
+                bounds.poll()?;
+                if prior.role == input.role {
+                    return Ok(Err(DeliveryIndexError::RepeatedInputRole(
+                        input.role.clone(),
+                    )));
+                }
             }
         }
         let mut prior = None;
         for binding in &contents.temporal_bindings {
+            bounds.poll()?;
             if let Some(previous) = prior {
                 if binding.declaration == previous {
-                    return Err(DeliveryIndexError::RepeatedDeclaration(binding.declaration));
+                    return Ok(Err(DeliveryIndexError::RepeatedDeclaration(
+                        binding.declaration,
+                    )));
                 }
                 if binding.declaration < previous {
-                    return Err(DeliveryIndexError::UnsortedBindings {
+                    return Ok(Err(DeliveryIndexError::UnsortedBindings {
                         previous,
                         declaration: binding.declaration,
-                    });
+                    }));
                 }
             }
             prior = Some(binding.declaration);
         }
         for (index, mutation) in contents.mutations.iter().enumerate() {
-            if contents.mutations[..index]
-                .iter()
-                .any(|prior| prior.scenario == mutation.scenario)
-            {
-                return Err(DeliveryIndexError::AmbiguousMutation(
-                    mutation.scenario.clone(),
-                ));
+            bounds.poll()?;
+            for prior in &contents.mutations[..index] {
+                bounds.poll()?;
+                if prior.scenario == mutation.scenario {
+                    return Ok(Err(DeliveryIndexError::AmbiguousMutation(
+                        mutation.scenario.clone(),
+                    )));
+                }
             }
         }
         for (index, limit) in contents.limits.iter().enumerate() {
-            if contents.limits[..index].iter().any(|prior| {
-                prior.accountant == limit.accountant && prior.dimension == limit.dimension
-            }) {
-                return Err(DeliveryIndexError::RepeatedLimit {
-                    accountant: limit.accountant.clone(),
-                    dimension: limit.dimension,
-                });
+            bounds.poll()?;
+            for prior in &contents.limits[..index] {
+                bounds.poll()?;
+                if prior.accountant == limit.accountant && prior.dimension == limit.dimension {
+                    return Ok(Err(DeliveryIndexError::RepeatedLimit {
+                        accountant: limit.accountant.clone(),
+                        dimension: limit.dimension,
+                    }));
+                }
             }
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     /// Consumer-authored index identity.

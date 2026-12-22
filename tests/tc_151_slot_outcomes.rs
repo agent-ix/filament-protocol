@@ -54,7 +54,7 @@ fn handoff() -> AdmittedHandoff {
 
 struct OwnedBare<'a> {
     package: BarePackage<'a>,
-    owner: Owner,
+    owner: &'a Owner,
 }
 
 impl<'a> Deref for OwnedBare<'a> {
@@ -65,12 +65,11 @@ impl<'a> Deref for OwnedBare<'a> {
     }
 }
 
-fn bare(admitted: &AdmittedHandoff) -> OwnedBare<'_> {
-    bare_with_cancel(admitted, filament_exact::Cancel::new())
-}
-
-fn bare_with_cancel(admitted: &AdmittedHandoff, cancel: filament_exact::Cancel) -> OwnedBare<'_> {
-    let owner = Owner::new(cancel);
+fn bare<'a>(
+    admitted: &'a AdmittedHandoff,
+    owner: &'a Owner,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> OwnedBare<'a> {
     let package = BarePackage::new(admitted.package())
         .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
@@ -79,13 +78,18 @@ fn bare_with_cancel(admitted: &AdmittedHandoff, cancel: filament_exact::Cancel) 
                 equality: Some(admitted.equality()),
             },
             owner.bounds(),
-            owner.storage(),
+            context.builder(),
         )
         .expect("the supply joins within the test budget");
     OwnedBare { package, owner }
 }
 
-fn compensation_key(admitted: &AdmittedHandoff, bare: &OwnedBare<'_>, name: &str) -> NodeKey {
+fn compensation_key(
+    admitted: &AdmittedHandoff,
+    bare: &OwnedBare<'_>,
+    name: &str,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> NodeKey {
     let package = admitted.package();
     let node = package
         .resolved_graph()
@@ -105,10 +109,10 @@ fn compensation_key(admitted: &AdmittedHandoff, bare: &OwnedBare<'_>, name: &str
             .iter()
             .map(|node| &node.node_id),
         bare.owner.bounds(),
-        bare.owner.storage(),
+        context.builder(),
     )
     .expect("wire ids")
-    .key(&node.node_id, bare.owner.bounds(), bare.owner.storage())
+    .key(&node.node_id, bare.owner.bounds(), context.builder())
     .expect("key")
 }
 
@@ -123,12 +127,13 @@ fn call<N: AsRef<str>>(
     node: &NodeKey,
     member: &str,
     values: Vec<(N, Option<Value>)>,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> (ProtocolSlot, ProtocolSupply<'static>) {
     let selected = bare
         .select_protocol_slot(
             &ProtocolSlotDescriptor::new(node.clone(), member, None),
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("slot selects");
     let binders = values
@@ -175,17 +180,23 @@ fn evaluate_request(
     bare: &OwnedBare<'_>,
     slot: &ProtocolSlot,
     supply: &ProtocolSupply<'static>,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SlotEvaluation, CallFailure> {
-    let mut context = bare.owner.context();
-    evaluate(bare, slot, supply, &mut context)
+    evaluate(bare, slot, supply, context)
 }
 
-fn record_key(bare: &OwnedBare<'_>, node: &NodeKey, member: &str, binder: &str) -> NodeKey {
+fn record_key(
+    bare: &OwnedBare<'_>,
+    node: &NodeKey,
+    member: &str,
+    binder: &str,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> NodeKey {
     let selected = bare
         .select_protocol_slot(
             &ProtocolSlotDescriptor::new(node.clone(), member, None),
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("slot selects");
     let source = selected
@@ -199,45 +210,60 @@ fn record_key(bare: &OwnedBare<'_>, node: &NodeKey, member: &str, binder: &str) 
     key.clone()
 }
 
-fn notice(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, ready: bool) -> Value {
-    let key = record_key(bare, node, "trigger.guard", &format!("trigger{name}"));
-    bare.world(bare.owner.bounds(), bare.owner.storage())
+fn notice(
+    bare: &OwnedBare<'_>,
+    node: &NodeKey,
+    name: &str,
+    ready: bool,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Value {
+    let key = record_key(bare, node, "trigger.guard", &format!("trigger{name}"), context);
+    bare.world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
         .record(
             key,
             vec![("ready", FieldValue::Present(Value::Boolean(ready)))],
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("Notice")
 }
 
-fn attempt(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, tally: i64) -> Value {
-    let key = record_key(bare, node, "retry.relation", &format!("earlier{name}"));
-    bare.world(bare.owner.bounds(), bare.owner.storage())
+fn attempt(
+    bare: &OwnedBare<'_>,
+    node: &NodeKey,
+    name: &str,
+    tally: i64,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Value {
+    let key = record_key(bare, node, "retry.relation", &format!("earlier{name}"), context);
+    bare.world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
         .record(
             key,
             vec![("tally", FieldValue::Present(int(tally)))],
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("Attempt")
 }
 
 fn guard(admitted: &AdmittedHandoff, name: &str, ready: bool) -> SlotEvaluation {
-    let bare = bare(admitted);
-    let node = compensation_key(admitted, &bare, name);
-    let value = notice(&bare, &node, name, ready);
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(admitted, &owner, &context);
+    let node = compensation_key(admitted, &bare, name, &context);
+    let value = notice(&bare, &node, name, ready, &context);
     let (slot, supply) = call(
         &bare,
         &node,
         "trigger.guard",
         vec![(&format!("trigger{name}"), Some(value))],
+        &context,
     );
-    evaluate_request(&bare, &slot, &supply).expect("guard evaluates")
+    evaluate_request(&bare, &slot, &supply, &mut context).expect("guard evaluates")
 }
 
 fn retry(
@@ -246,32 +272,40 @@ fn retry(
     tallies: (i64, i64),
     target: i64,
 ) -> SlotEvaluation {
-    let bare = bare(admitted);
-    let node = compensation_key(admitted, &bare, name);
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(admitted, &owner, &context);
+    let node = compensation_key(admitted, &bare, name, &context);
     let values = [
         (
             format!("target{name}"),
-            Some(total(&bare, &node, name, target)),
+            Some(total(&bare, &node, name, target, &context)),
         ),
         (format!("activated{name}"), Some(Value::Boolean(false))),
         (
             format!("earlier{name}"),
-            Some(attempt(&bare, &node, name, tallies.0)),
+            Some(attempt(&bare, &node, name, tallies.0, &context)),
         ),
         (
             format!("later{name}"),
-            Some(attempt(&bare, &node, name, tallies.1)),
+            Some(attempt(&bare, &node, name, tallies.1, &context)),
         ),
     ];
     let values = values.into_iter().collect();
-    let (slot, supply) = call(&bare, &node, "retry.relation", values);
-    evaluate_request(&bare, &slot, &supply).expect("retry evaluates")
+    let (slot, supply) = call(&bare, &node, "retry.relation", values, &context);
+    evaluate_request(&bare, &slot, &supply, &mut context).expect("retry evaluates")
 }
 
 /// A `Total` of `amount` for the retry relation of the compensation `name`.
-fn total(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amount: i64) -> Value {
-    let unit = unit_of(bare, node, "retry.relation", &format!("target{name}"));
-    quantity(&bare.owner, &unit, amount)
+fn total(
+    bare: &OwnedBare<'_>,
+    node: &NodeKey,
+    name: &str,
+    amount: i64,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Value {
+    let unit = unit_of(bare, node, "retry.relation", &format!("target{name}"), context);
+    quantity(bare.owner, &unit, amount, context)
 }
 
 fn holds(evaluation: &SlotEvaluation) -> bool {
@@ -308,15 +342,17 @@ fn every_outcome_row_has_its_successor_outcome() {
         );
     }
 
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, &bare, "Full");
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
 
     // A binder supplied unavailable is the owner's Unavailable, naming it.
     let unavailable = {
-        let notice = notice(&bare, &node, "Full", false);
+        let notice = notice(&bare, &node, "Full", false, &context);
         let _ = notice;
-        let (slot, supply) = call(&bare, &node, "trigger.guard", vec![("triggerFull", None)]);
-        evaluate_request(&bare, &slot, &supply).expect("call")
+        let (slot, supply) = call(&bare, &node, "trigger.guard", vec![("triggerFull", None)], &context);
+        evaluate_request(&bare, &slot, &supply, &mut context).expect("call")
     };
     let SlotOutcome::Unavailable { binder, cause } = &unavailable.outcome else {
         panic!("expected Unavailable, got {:?}", unavailable.outcome);
@@ -325,7 +361,7 @@ fn every_outcome_row_has_its_successor_outcome() {
         .select_protocol_slot(
             &ProtocolSlotDescriptor::new(node.clone(), "trigger.guard", None),
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("selects");
     assert_eq!(binder, selected.sources()[0].binder());
@@ -342,13 +378,13 @@ fn every_outcome_row_has_its_successor_outcome() {
         &bare,
         &node,
         "trigger.guard",
-        vec![("triggerFull", Some(notice(&bare, &node, "Full", false)))],
+        vec![("triggerFull", Some(notice(&bare, &node, "Full", false, &context)))],
+        &context,
     );
     for (_, supplied) in &mut supply.binders {
         supplied.value = SuppliedValue::Value(Value::Boolean(true));
     }
-    let mut execution = bare.owner.context();
-    let failure = evaluate(&bare, &slot, &supply, &mut execution).expect_err("wrong type");
+    let failure = evaluate(&bare, &slot, &supply, &mut context).expect_err("wrong type");
     assert!(matches!(failure, CallFailure::Admission(_)), "{failure:?}");
 }
 
@@ -360,20 +396,22 @@ fn every_outcome_row_has_its_successor_outcome() {
 #[trace("FR-045-AC-3", "TC-151")]
 fn an_unavailable_binder_is_never_a_true_result() {
     let admitted = handoff();
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, &bare, "Full");
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
     for missing in ["targetFull", "activatedFull", "earlierFull", "laterFull"] {
         let values = [
-            ("targetFull", total(&bare, &node, "Full", 5)),
+            ("targetFull", total(&bare, &node, "Full", 5, &context)),
             ("activatedFull", Value::Boolean(false)),
-            ("earlierFull", attempt(&bare, &node, "Full", 0)),
-            ("laterFull", attempt(&bare, &node, "Full", 1)),
+            ("earlierFull", attempt(&bare, &node, "Full", 0, &context)),
+            ("laterFull", attempt(&bare, &node, "Full", 1, &context)),
         ]
         .into_iter()
         .map(|(name, value)| (name, (name != missing).then_some(value)))
         .collect();
-        let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        let result = evaluate_request(&bare, &slot, &supply).expect("call");
+        let (slot, supply) = call(&bare, &node, "retry.relation", values, &context);
+        let result = evaluate_request(&bare, &slot, &supply, &mut context).expect("call");
         assert!(
             matches!(result.outcome, SlotOutcome::Unavailable { .. }),
             "{missing}: {:?}",
@@ -567,20 +605,46 @@ fn evaluation_reports_pre_entry_requested_cancellation() {
 
     let admitted = handoff();
     let cancel = Cancel::new();
-    let bare = bare_with_cancel(&admitted, cancel.clone());
-    let node = compensation_key(&admitted, &bare, "Full");
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
     let (slot, supply) = call(
         &bare,
         &node,
         "trigger.guard",
-        vec![("triggerFull", Some(notice(&bare, &node, "Full", false)))],
+        vec![("triggerFull", Some(notice(&bare, &node, "Full", false, &context)))],
+        &context,
     );
     cancel.cancel(CancelCause::Requested);
-    let mut execution = bare.owner.context();
 
-    let failure = evaluate(&bare, &slot, &supply, &mut execution)
+    let failure = evaluate(&bare, &slot, &supply, &mut context)
         .expect_err("cancellation before evaluation is a call failure");
     assert_eq!(failure, CallFailure::Cancelled(CancelCause::Requested));
+}
+
+#[test]
+#[trace("FR-045-AC-1", "TC-151", "NFR-002-AC-1")]
+fn package_supply_and_slot_share_the_request_builder_budget() {
+    let admitted = handoff();
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
+    let fill = context
+        .builder()
+        .reserve(context.builder().bound())
+        .expect("the request owner can fill its builder budget");
+    let result = BarePackage::new(admitted.package())
+        .with_canonical_bytes(admitted.canonical_bytes())
+        .with_supply(
+            BareSupply {
+                identities: admitted.identities(),
+                equality: Some(admitted.equality()),
+            },
+            owner.bounds(),
+            context.builder(),
+        );
+    assert!(result.is_err(), "the shared request builder budget denies supply");
+    drop(fill);
 }
 
 /// FR-045-AC-4: a node that authors no bound reads as no bound, a node that
@@ -698,9 +762,10 @@ fn a_bound_that_is_absent_or_malformed_is_read_exactly() {
 #[trace("FR-045-AC-4", "TC-151")]
 fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
     let admitted = handoff();
-    let bare = bare(&admitted);
-    let context = bare.owner.context();
-    let node = compensation_key(&admitted, &bare, "Full");
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
     let bound = admitted
         .package()
         .graph()
@@ -717,18 +782,21 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
         .expect("the compensation Full authors a bound");
     assert_eq!(bound.get(), 3);
 
-    let relation = |earlier: i64, later: i64, supplied: bool| {
+    let relation = |context: &mut fsl_eval::context::EvalContext<'_>,
+                    earlier: i64,
+                    later: i64,
+                    supplied: bool| {
         let values = vec![
-            ("targetFull", Some(total(&bare, &node, "Full", 5))),
+            ("targetFull", Some(total(&bare, &node, "Full", 5, context))),
             ("activatedFull", Some(Value::Boolean(false))),
-            ("earlierFull", Some(attempt(&bare, &node, "Full", earlier))),
+            ("earlierFull", Some(attempt(&bare, &node, "Full", earlier, context))),
             (
                 "laterFull",
-                supplied.then(|| attempt(&bare, &node, "Full", later)),
+                supplied.then(|| attempt(&bare, &node, "Full", later, context)),
             ),
         ];
-        let (slot, supply) = call(&bare, &node, "retry.relation", values);
-        evaluate_request(&bare, &slot, &supply).expect("evaluates")
+        let (slot, supply) = call(&bare, &node, "retry.relation", values, context);
+        evaluate_request(&bare, &slot, &supply, context).expect("evaluates")
     };
 
     let forward = Definition {
@@ -766,14 +834,17 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
         AttemptAdmission::Admitted { .. }
     ));
     for (earlier, later) in [(0, 1), (1, 2)] {
-        assert!(holds(&relation(earlier, later, true)), "{earlier}->{later}");
+        assert!(
+            holds(&relation(&mut context, earlier, later, true)),
+            "{earlier}->{later}"
+        );
         assert!(matches!(
             ledger.admit(pure(), fact(later)),
             AttemptAdmission::Admitted { .. }
         ));
     }
     // Past the bound the relation may still hold; the bound refuses it.
-    assert!(holds(&relation(2, 3, true)));
+    assert!(holds(&relation(&mut context, 2, 3, true)));
     assert!(matches!(
         ledger.admit(pure(), fact(3)),
         AttemptAdmission::RetryBoundExceeded { .. }
@@ -782,8 +853,8 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
 
     // A relation that does not hold, or whose binder is unavailable, is not
     // a Boolean and admits nothing.
-    assert!(!holds(&relation(0, 2, true)), "skipping a tally");
-    let missing = relation(0, 1, false);
+    assert!(!holds(&relation(&mut context, 0, 2, true)), "skipping a tally");
+    let missing = relation(&mut context, 0, 1, false);
     assert!(
         matches!(missing.outcome, SlotOutcome::Unavailable { .. }),
         "{:?}",
@@ -983,12 +1054,13 @@ fn unit_of(
     node: &NodeKey,
     member: &str,
     binder: &str,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> filament_exact::UnitId {
     let selected = bare
         .select_protocol_slot(
             &ProtocolSlotDescriptor::new(node.clone(), member, None),
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("slot selects");
     let source = selected
@@ -1002,13 +1074,18 @@ fn unit_of(
     unit.clone()
 }
 
-fn quantity(owner: &Owner, unit: &filament_exact::UnitId, amount: i64) -> Value {
+fn quantity(
+    owner: &Owner,
+    unit: &filament_exact::UnitId,
+    amount: i64,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Value {
     Value::Quantity(Quantity::new(
         Rational::from_parts(
             &Integer::from(amount),
             &Integer::from(1_i64),
             owner.bounds(),
-            owner.storage(),
+            context.builder(),
         )
         .expect("quantity fits the request owner"),
         unit.clone(),
@@ -1016,10 +1093,16 @@ fn quantity(owner: &Owner, unit: &filament_exact::UnitId, amount: i64) -> Value 
 }
 
 /// A `Recovery` record whose `receipts` are the quantities `amounts`.
-fn recovery(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amounts: &[i64]) -> Value {
+fn recovery(
+    bare: &OwnedBare<'_>,
+    node: &NodeKey,
+    name: &str,
+    amounts: &[i64],
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Value {
     let member = "recovery.predicate";
-    let unit = unit_of(bare, node, member, &format!("target{name}"));
-    let key = record_key(bare, node, member, &format!("recovered{name}"));
+    let unit = unit_of(bare, node, member, &format!("target{name}"), context);
+    let key = record_key(bare, node, member, &format!("recovered{name}"), context);
     let receipts = form_collection(
         &CollectionType::new(
             CollectionKind::Sequence,
@@ -1028,21 +1111,21 @@ fn recovery(bare: &OwnedBare<'_>, node: &NodeKey, name: &str, amounts: &[i64]) -
         ),
         amounts
             .iter()
-            .map(|amount| quantity(&bare.owner, &unit, *amount))
+            .map(|amount| quantity(bare.owner, &unit, *amount, context))
             .collect(),
         bare.owner.bounds(),
-        bare.owner.storage(),
+        context.builder(),
     )
     .completed()
     .expect("receipts fit the request owner");
-    bare.world(bare.owner.bounds(), bare.owner.storage())
+    bare.world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
         .record(
             key,
             vec![("receipts", FieldValue::Present(receipts))],
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("Recovery")
 }
@@ -1056,23 +1139,25 @@ fn recovers(
     activated: Option<bool>,
     receipts: Option<&[i64]>,
 ) -> SlotEvaluation {
-    let bare = bare(admitted);
-    let node = compensation_key(admitted, &bare, name);
-    let unit = unit_of(&bare, &node, "recovery.predicate", &format!("target{name}"));
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
+    let bare = bare(admitted, &owner, &context);
+    let node = compensation_key(admitted, &bare, name, &context);
+    let unit = unit_of(&bare, &node, "recovery.predicate", &format!("target{name}"), &context);
     let values = [
         (
             format!("target{name}"),
-            target.map(|amount| quantity(&bare.owner, &unit, amount)),
+            target.map(|amount| quantity(&owner, &unit, amount, &context)),
         ),
         (format!("activated{name}"), activated.map(Value::Boolean)),
         (
             format!("recovered{name}"),
-            receipts.map(|amounts| recovery(&bare, &node, name, amounts)),
+            receipts.map(|amounts| recovery(&bare, &node, name, amounts, &context)),
         ),
     ];
     let values = values.into_iter().collect();
-    let (slot, supply) = call(&bare, &node, "recovery.predicate", values);
-    evaluate_request(&bare, &slot, &supply).expect("recovery evaluates")
+    let (slot, supply) = call(&bare, &node, "recovery.predicate", values, &context);
+    evaluate_request(&bare, &slot, &supply, &mut context).expect("recovery evaluates")
 }
 
 /// FR-045-AC-1, the recovery-predicate rows: `Full` holds for receipts that sum
@@ -1154,13 +1239,15 @@ fn the_recovery_behaviors_of_tc_003_hold_on_the_outcome_map() {
     }
     // FR-024-AC-5 and AC-6: the slot reads its three binders and no attempt
     // outcome or callback, and nothing converts an outcome to a Boolean.
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, &bare, "Full");
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
     let selected = bare
         .select_protocol_slot(
             &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         )
         .expect("slot selects");
     let mut names: Vec<_> = selected
@@ -1193,18 +1280,20 @@ fn a_recovery_supply_that_is_not_complete_never_yields_a_true_recovery() {
     }
     // An incomplete population: a `Recovery` without its required `receipts`
     // cannot be built, so no such supply reaches the slot.
-    let bare = bare(&admitted);
-    let node = compensation_key(&admitted, &bare, "Full");
-    let key = record_key(&bare, &node, "recovery.predicate", "recoveredFull");
+    let owner = Owner::new(filament_exact::Cancel::new());
+    let context = owner.context();
+    let bare = bare(&admitted, &owner, &context);
+    let node = compensation_key(&admitted, &bare, "Full", &context);
+    let key = record_key(&bare, &node, "recovery.predicate", "recoveredFull", &context);
     let absent = bare
-        .world(bare.owner.bounds(), bare.owner.storage())
+        .world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
         .record(
             key,
             vec![("receipts", FieldValue::Absent)],
             bare.owner.bounds(),
-            bare.owner.storage(),
+            context.builder(),
         );
     assert!(absent.is_err());
 }

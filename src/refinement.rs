@@ -885,6 +885,28 @@ fn checked_node_clone_bytes(node: &CheckedNodeId) -> Option<usize> {
     Some(bytes)
 }
 
+fn checked_node_identity_bytes(node: &CheckedNodeId) -> Option<usize> {
+    checked_node_clone_bytes(node)?.checked_sub(std::mem::size_of::<CheckedNodeId>())
+}
+
+fn checked_action_clone_bytes(action: &Action) -> Option<usize> {
+    std::mem::size_of::<Action>().checked_add(checked_node_clone_bytes(&action.channel)?)
+}
+
+fn checked_transition_clone_bytes(step: &Transition) -> Option<usize> {
+    let label = match &step.label {
+        Label::Internal => 0,
+        Label::Observable(action) => checked_action_clone_bytes(action)?,
+    };
+    std::mem::size_of::<Transition>().checked_add(label)
+}
+
+fn checked_transition_vec_clone_bytes(steps: &[Transition]) -> Option<usize> {
+    steps.iter().try_fold(0usize, |bytes, step| {
+        bytes.checked_add(checked_transition_clone_bytes(step)?)
+    })
+}
+
 fn refinement_allocation_stop(requested_bytes: usize) -> Stop {
     Stop::Physical(PhysicalStop::Allocation { requested_bytes })
 }
@@ -1049,7 +1071,11 @@ fn visible_bounded(
     for step in run {
         context.bounds().poll()?;
         if let Label::Observable(action) = &step.label {
-            reserve_refinement_bytes(storage, std::mem::size_of::<Action>() + 32, context)?;
+            reserve_refinement_bytes(
+                storage,
+                checked_action_clone_bytes(action).ok_or_else(refinement_capacity_stop)?,
+                context,
+            )?;
             actions
                 .try_reserve(1)
                 .map_err(|_| refinement_capacity_stop())?;
@@ -1117,7 +1143,11 @@ fn run_to(
     let mut run = Vec::new();
     let mut at = node;
     while let Some(Some((before, step))) = parents.get(at) {
-        reserve_refinement_bytes(storage, std::mem::size_of::<Transition>() + 32, context)?;
+        reserve_refinement_bytes(
+            storage,
+            checked_transition_clone_bytes(step).ok_or_else(refinement_capacity_stop)?,
+            context,
+        )?;
         run.try_reserve(1).map_err(|_| refinement_capacity_stop())?;
         run.push(step.clone());
         at = before;
@@ -1143,11 +1173,7 @@ fn lasso(
         .steps(at)
         .find(|(label, to)| *label == Label::Internal && graph.divergent.contains(to))
     {
-        reserve_refinement_bytes(
-            retained,
-            std::mem::size_of::<Transition>() + std::mem::size_of::<StateId>() + 64,
-            context,
-        )?;
+        reserve_refinement_bytes(retained, std::mem::size_of::<Transition>(), context)?;
         reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
         steps
             .try_reserve(1)
@@ -1217,6 +1243,7 @@ fn explore(
         });
     }
     let mut frontier_bytes = refinement_storage_bytes(1, set_width)?;
+    let mut transition_identity_bytes = 0usize;
     storage.resize(frontier_bytes)?;
     context.bounds().poll()?;
     let start: Node = (implementation.initial, specification.start(context)?);
@@ -1236,10 +1263,8 @@ fn explore(
             && !implementation.finals.contains(state)
             && specification.can_outlast_a_stop(spec_set, context)?
         {
-            let clone_bytes = run
-                .len()
-                .checked_mul(std::mem::size_of::<Transition>() + 32)
-                .ok_or_else(refinement_capacity_stop)?;
+            let clone_bytes =
+                checked_transition_vec_clone_bytes(&run).ok_or_else(refinement_capacity_stop)?;
             reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
             let copy = run.clone();
             let finding = make_counterexample(
@@ -1261,10 +1286,8 @@ fn explore(
             && !matches!(parents.get(&node), Some(Some((before, _))) if diverges(before));
         if starts_here {
             let lasso = lasso(implementation, *state, &mut storage, &mut scratch, context)?;
-            let clone_bytes = run
-                .len()
-                .checked_mul(std::mem::size_of::<Transition>() + 32)
-                .ok_or_else(refinement_capacity_stop)?;
+            let clone_bytes =
+                checked_transition_vec_clone_bytes(&run).ok_or_else(refinement_capacity_stop)?;
             reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
             let copy = run.clone();
             let finding = make_counterexample(
@@ -1283,16 +1306,16 @@ fn explore(
             // before the next edge. Their lease must die with them instead of
             // accumulating as an implicit edge-count ceiling.
             let mut edge_scratch = context.builder().reserve(0)?;
-            reserve_refinement_bytes(
-                &mut edge_scratch,
-                std::mem::size_of::<Transition>() + 32,
-                context,
-            )?;
             let step = Transition {
                 from: *state,
                 label: label.clone(),
                 to: *to,
             };
+            reserve_refinement_bytes(
+                &mut edge_scratch,
+                checked_transition_clone_bytes(&step).ok_or_else(refinement_capacity_stop)?,
+                context,
+            )?;
             let next_set = match label {
                 Label::Internal => {
                     let bytes = spec_set
@@ -1309,14 +1332,19 @@ fn explore(
                     reserve_refinement_bytes(&mut edge_scratch, bytes, context)?;
                     let after = specification.after(spec_set, action, context)?;
                     if after.is_empty() {
-                        let clone_bytes = run
-                            .len()
-                            .checked_mul(std::mem::size_of::<Transition>() + 32)
+                        let clone_bytes = checked_transition_vec_clone_bytes(&run)
                             .ok_or_else(refinement_capacity_stop)?;
                         reserve_refinement_bytes(&mut storage, clone_bytes, context)?;
                         reserve_refinement_bytes(
                             &mut storage,
-                            std::mem::size_of::<Action>() + 32,
+                            checked_action_clone_bytes(action)
+                                .ok_or_else(refinement_capacity_stop)?,
+                            context,
+                        )?;
+                        reserve_refinement_bytes(
+                            &mut storage,
+                            checked_transition_clone_bytes(&step)
+                                .ok_or_else(refinement_capacity_stop)?,
                             context,
                         )?;
                         let mut offending = run.clone();
@@ -1348,11 +1376,22 @@ fn explore(
                 complete = false;
                 continue;
             }
+            let next_transition_identity_bytes = transition_identity_bytes
+                .checked_add(match &step.label {
+                    Label::Internal => 0,
+                    Label::Observable(action) => {
+                        checked_node_identity_bytes(&action.channel)
+                            .ok_or_else(refinement_capacity_stop)?
+                    }
+                })
+                .ok_or_else(refinement_capacity_stop)?;
             let next_count = parents
                 .len()
                 .checked_add(1)
                 .ok_or_else(refinement_capacity_stop)?;
-            let next_frontier = refinement_storage_bytes(next_count, set_width)?;
+            let next_frontier = refinement_storage_bytes(next_count, set_width)?
+                .checked_add(next_transition_identity_bytes)
+                .ok_or_else(refinement_capacity_stop)?;
             if next_frontier > frontier_bytes {
                 reserve_refinement_bytes(
                     &mut storage,
@@ -1361,6 +1400,7 @@ fn explore(
                     context,
                 )?;
                 frontier_bytes = next_frontier;
+                transition_identity_bytes = next_transition_identity_bytes;
             }
             context.bounds().poll()?;
             queue
@@ -1876,7 +1916,11 @@ mod tests {
     use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
-    use super::{unoffered, Graph, Label, StateId, Transition, TransitionSystem};
+    use super::{
+        checked_node_clone_bytes, checked_transition_clone_bytes, unoffered, Action,
+        CheckedNodeId, CheckedNodePathSegment, Graph, Label, StateId, StepKind, Transition,
+        TransitionSystem,
+    };
 
     // The pure set difference that compares the assumptions a system rests on
     // with the offered ones, over plain values. The same criteria over real
@@ -1952,5 +1996,30 @@ mod tests {
                 cause: CancelCause::Requested
             })
         ));
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-1")]
+    fn transition_copy_admission_includes_the_full_channel_identity() {
+        let channel = CheckedNodeId {
+            package: "package".to_owned(),
+            path: vec![CheckedNodePathSegment::Name("channel".repeat(2_048).into())],
+            ordinal: 7,
+        };
+        let step = Transition {
+            from: StateId(0),
+            label: Label::Observable(Action {
+                channel: channel.clone(),
+                kind: StepKind::Send,
+            }),
+            to: StateId(1),
+        };
+        let charged = checked_transition_clone_bytes(&step).expect("representable size");
+        let channel_bytes = checked_node_clone_bytes(&channel).expect("representable identity");
+        assert_eq!(
+            charged,
+            std::mem::size_of::<Transition>() + std::mem::size_of::<Action>() + channel_bytes
+        );
+        assert!(charged > std::mem::size_of::<Transition>() + 30_000);
     }
 }

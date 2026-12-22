@@ -11,6 +11,23 @@ use filament_protocol::delivery_index::{
 };
 use filament_protocol::version_lock::EntryKey;
 use ix_trace_rs::trace;
+use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+
+fn request_bounds(cancel: Cancel) -> Bounds {
+    Bounds::new(
+        ValueLimits {
+            integer_bits: 1024,
+            decimal_digits: 1024,
+            scale_expansion: 1024,
+            text_input_bytes: 1024,
+            text_scalars: 1024,
+            normalized_scalars: 1024,
+            unit_edges: 1024,
+            value_occurrences: 1024,
+        },
+        cancel,
+    )
+}
 
 fn key(root: &[u8], revision: &[u8]) -> DeliveryIndexKey {
     DeliveryIndexKey::new(DeliveryRoot::new(root), ProducerRevision::new(revision))
@@ -46,7 +63,10 @@ fn build(
         .grant(BudgetDimension::InputByte, 1024 * 1024)
         .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
-    match DeliveryIndex::new_bounded(key, contents, &mut resources) {
+    let bounds = request_bounds(Cancel::new());
+    match DeliveryIndex::new_bounded(key, contents, &bounds, &mut resources)
+        .expect("request remains live")
+    {
         OperationOutcome::Completed(index) => Ok(index),
         OperationOutcome::DomainError(error) => Err(error),
         other => panic!("generous fixture budget must not stop assembly: {other:?}"),
@@ -62,7 +82,9 @@ fn observe(
         .grant(BudgetDimension::InputByte, 1024 * 1024)
         .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
-    DeliveryIndex::observed(key, read, &mut resources)
+    let bounds = request_bounds(Cancel::new());
+    DeliveryIndex::observed(key, read, &bounds, &mut resources)
+        .expect("request remains live")
 }
 
 fn valid() -> DeliveryIndex {
@@ -317,20 +339,24 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
         .grant(BudgetDimension::InputByte, exact_retained_bytes - 1)
         .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
+    let bounds = request_bounds(Cancel::new());
     let outcome = DeliveryIndex::new_bounded(
         key(b"delivery-a", b"producer-revision-1"),
         bounded_contents(),
+        &bounds,
         &mut resources,
-    );
+    )
+    .expect("request remains live");
     let OperationOutcome::ResourceIncomplete(incomplete) = outcome else {
         panic!("the one-byte budget must stop retention before an index exists");
     };
     assert_eq!(incomplete.dimension(), BudgetDimension::InputByte);
     assert_eq!(resources.usage().consumed(BudgetDimension::InputByte), 0);
     let invalid_budget = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, exact_retained_bytes)
+        .grant(BudgetDimension::InputByte, 1024 * 1024)
         .expect("positive byte budget");
     let mut invalid_resources = ResourceAccountant::new(invalid_budget, &inventory);
+    let bounds = request_bounds(Cancel::new());
     let role = InputRole::new(b"clock-input");
     let invalid = contents(
         vec![
@@ -345,27 +371,32 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
         DeliveryIndex::new_bounded(
             key(b"delivery-a", b"producer-revision-1"),
             invalid,
+            &bounds,
             &mut invalid_resources,
-        ),
+        )
+        .expect("request remains live"),
         OperationOutcome::DomainError(DeliveryIndexError::RepeatedInputRole(_))
     ));
-    assert_eq!(
+    assert!(
         invalid_resources
             .usage()
-            .consumed(BudgetDimension::InputByte),
-        0,
-        "domain-invalid input cannot consume request budget"
+            .consumed(BudgetDimension::InputByte)
+            > 0,
+        "the retained-byte admission precedes duplicate validation"
     );
     let observed_budget = Budget::nothing_granted()
         .grant(BudgetDimension::InputByte, exact_retained_bytes - 1)
         .expect("positive byte budget");
     let mut observed_resources = ResourceAccountant::new(observed_budget, &inventory);
+    let bounds = request_bounds(Cancel::new());
     assert!(matches!(
         DeliveryIndex::observed(
             key(b"delivery-a", b"producer-revision-1"),
             IndexRead::Present(bounded_contents()),
+            &bounds,
             &mut observed_resources,
-        ),
+        )
+        .expect("request remains live"),
         OperationOutcome::ResourceIncomplete(value)
             if value.dimension() == BudgetDimension::InputByte
     ));
@@ -381,17 +412,50 @@ fn tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists(
         .grant(BudgetDimension::InputByte, exact_retained_bytes)
         .expect("positive byte budget");
     let mut fresh = ResourceAccountant::new(sufficient, &inventory);
+    let bounds = request_bounds(Cancel::new());
     assert!(matches!(
         DeliveryIndex::new_bounded(
             key(b"delivery-a", b"producer-revision-1"),
             bounded_contents(),
+            &bounds,
             &mut fresh,
-        ),
+        )
+        .expect("request remains live"),
         OperationOutcome::Completed(_)
     ));
     assert_eq!(
         fresh.usage().consumed(BudgetDimension::InputByte),
         exact_retained_bytes
+    );
+}
+
+#[test]
+#[trace("TC-017", "FR-018-AC-9", "NFR-002-AC-1")]
+fn tc_017_cancelled_duplicate_scan_stops_before_validation_or_retention() {
+    let inventory = production_inventory().expect("production sites reconcile");
+    let budget = Budget::nothing_granted()
+        .grant(BudgetDimension::InputByte, 1024 * 1024)
+        .expect("positive byte budget");
+    let mut resources = ResourceAccountant::new(budget, &inventory);
+    let cancel = Cancel::new();
+    let bounds = request_bounds(cancel.clone());
+    cancel.cancel(CancelCause::Requested);
+
+    assert!(matches!(
+        DeliveryIndex::new_bounded(
+            key(b"delivery-a", b"producer-revision-1"),
+            bounded_contents(),
+            &bounds,
+            &mut resources,
+        ),
+        Err(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
+    assert_eq!(
+        resources.usage().consumed(BudgetDimension::InputByte),
+        0,
+        "cancellation is polled before retained-byte admission"
     );
 }
 

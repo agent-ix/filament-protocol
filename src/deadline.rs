@@ -833,7 +833,12 @@ impl<'a> Wait<'a> {
             .results
             .last()
             .map_or(0, |result| result.id.produced_at.identity.len());
-        let retained = retained_fact_bytes(&fact, previous_result_identity)
+        let mut previous_seen_identity = 0;
+        for seen in &self.seen {
+            bounds.poll().map_err(WaitRefusal::Stopped)?;
+            previous_seen_identity = previous_seen_identity.max(seen.at.identity.len());
+        }
+        let retained = retained_fact_bytes(&fact, previous_result_identity, previous_seen_identity)
             .ok_or_else(capacity_stop)
             .map_err(WaitRefusal::Stopped)?;
         let lease = storage.reserve(retained).map_err(WaitRefusal::Stopped)?;
@@ -1148,7 +1153,7 @@ pub fn assess<'a>(
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         let _clone_storage = storage
             .reserve(
-                retained_fact_bytes(fact, 0)
+                retained_fact_bytes(fact, 0, 0)
                     .ok_or_else(capacity_stop)
                     .map_err(WaitRefusal::Stopped)?,
             )
@@ -1159,7 +1164,11 @@ pub fn assess<'a>(
     Ok(wait.finish())
 }
 
-fn retained_fact_bytes(fact: &WaitFact, previous_result_identity: usize) -> Option<u64> {
+fn retained_fact_bytes(
+    fact: &WaitFact,
+    previous_result_identity: usize,
+    previous_seen_identity: usize,
+) -> Option<u64> {
     // One admitted observation identity may be retained by `seen` or
     // `anchored_by`, `last`, a result id and a supersession's corrected input
     // and result. Reserve for all of those copies before `admit` clones it.
@@ -1171,7 +1180,11 @@ fn retained_fact_bytes(fact: &WaitFact, previous_result_identity: usize) -> Opti
         .checked_add(identity_copies)?
         // `admit` compares the candidate settlement with a cloned earlier
         // result before it commits the candidate.
-        .checked_add(previous_result_identity)?;
+        // `admit` clones the previous result for comparison, retains its
+        // produced-at identity as the contradicted premise when superseding,
+        // and can clone the largest prior response identity into a new result.
+        .checked_add(previous_result_identity.checked_mul(2)?)?
+        .checked_add(previous_seen_identity)?;
     match &fact.event {
         WaitEvent::Observation { .. } => {}
         WaitEvent::After { anchor, .. } => {
