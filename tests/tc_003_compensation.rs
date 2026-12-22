@@ -6,19 +6,16 @@ use std::num::NonZeroU32;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, OperationOutcome, ResourceAccountant,
-};
-use filament_protocol::checked_package::{admit, HandoffFiles};
+use filament_protocol::checked_package::{HandoffFiles, admit};
 use filament_protocol::compensation::activate::{
-    assess as assess_activation, Activation, Binding, ChoiceVisibilityEvidence, Guard,
-    IdentityAxis, TriggerEvidence,
+    Activation, Binding, ChoiceVisibilityEvidence, Guard, IdentityAxis, TriggerEvidence,
+    assess as assess_activation,
 };
 use filament_protocol::compensation::algebra::{
-    assess_ordering, AttemptAdmission, AttemptFact, AttemptLedger, AttemptOutcome, AuthoredOrder,
-    CausalEdge, CompensationEffectFact, Definition, EffectDisposition, ForwardFact,
-    Limits as AlgebraLimits, Milestone, MissingOrderingInput, OrderingViolation,
-    RecoveryRelationOutcome, Registry, Resource as AlgebraResource,
+    AttemptAdmission, AttemptFact, AttemptLedger, AttemptOutcome, AuthoredOrder, CausalEdge,
+    CompensationEffectFact, Definition, EffectDisposition, ForwardFact, Limits as AlgebraLimits,
+    Milestone, MissingOrderingInput, OrderingViolation, RecoveryRelationOutcome, Registry,
+    Resource as AlgebraResource, assess_ordering,
 };
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::compensation::recovery::{
@@ -26,15 +23,15 @@ use filament_protocol::compensation::recovery::{
     State,
 };
 use filament_protocol::compensation::{
-    compose, compose_bounded, Availability, Limits as CompositionLimits, Parts,
-    Resource as CompositionResource, UnavailableCause,
+    Availability, Limits as CompositionLimits, Parts, Resource as CompositionResource,
+    UnavailableCause, compose,
 };
 use filament_protocol::ids::{
     AttemptId, CommitId, DefinitionId, DeliveryId, EffectId, ReceiveId, RecoveryId, RegistrationId,
     RoleInstanceId, SendId, WorkflowInstanceId,
 };
 use fsl_command::checked_handoff::Corpus;
-use fsl_package::protocol_view::{control_operation, ChoiceVisibility, ControlOperation};
+use fsl_package::protocol_view::{ChoiceVisibility, ControlOperation, control_operation};
 use ix_trace_rs::trace;
 
 #[path = "support/handoff.rs"]
@@ -46,7 +43,7 @@ mod handoff;
 mod observation_owner;
 
 use handoff::{join_budget, written};
-use observation_owner::{scope_views, ScopeViews};
+use observation_owner::{ScopeViews, scope_views};
 
 #[derive(Default)]
 struct Surface {
@@ -244,17 +241,19 @@ fn tc_003_activation_is_independent_from_truth_and_absence() {
         .expect("reported unknown instance");
         assert_eq!(unknown.activation, Activation::ActivationUnknown);
     }
-    assert!(assess_activation(
-        pure(&surface),
-        &selected,
-        &selected,
-        Guard::False,
-        TriggerEvidence::Absent,
-        &views.closure_closed,
-        &views.completeness_complete,
-    )
-    .expect("false guard is not a refusal")
-    .is_none());
+    assert!(
+        assess_activation(
+            pure(&surface),
+            &selected,
+            &selected,
+            Guard::False,
+            TriggerEvidence::Absent,
+            &views.closure_closed,
+            &views.completeness_complete,
+        )
+        .expect("false guard is not a refusal")
+        .is_none()
+    );
 }
 
 /// Every selected binding axis is independently authoritative.
@@ -401,10 +400,12 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
         ForwardFact::Delivery(DeliveryId::new(b"delivery:duplicate", "duplicate")),
         ForwardFact::Attempt(AttemptId::new(b"attempt:failed", "failed")),
     ] {
-        assert!(registry
-            .observe(pure(&surface), std::slice::from_ref(&definition), &fact)
-            .expect("bounded non-effect")
-            .is_empty());
+        assert!(
+            registry
+                .observe(pure(&surface), std::slice::from_ref(&definition), &fact)
+                .expect("bounded non-effect")
+                .is_empty()
+        );
     }
 
     let created = registry
@@ -897,91 +898,6 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     assert_eq!(surface.business_calls.get(), 0);
     assert_eq!(surface.compensation_calls.get(), 0);
 
-    let inventory = production_inventory().expect("reconciled production inventory");
-    let mut owner_resources = ResourceAccountant::new(Budget::nothing_granted(), &inventory);
-    let owner_incomplete = compose_bounded(pure(&surface), parts, one_under, &mut owner_resources);
-    assert!(matches!(
-        owner_incomplete,
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::ResultItem
-                && value.granted() == 0
-                && value.consumed() == 0
-                && value.requested() == 1
-    ));
-    assert_eq!(
-        owner_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        0
-    );
-
-    let one_short = Budget::nothing_granted()
-        .grant(BudgetDimension::ResultItem, 6)
-        .expect("positive result-item grant");
-    let mut one_short_resources = ResourceAccountant::new(one_short, &inventory);
-    let incomplete = compose_bounded(
-        pure(&surface),
-        parts,
-        CompositionLimits::owner_max(),
-        &mut one_short_resources,
-    );
-    assert!(matches!(
-        incomplete,
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::ResultItem
-                && value.consumed() == 6
-                && value.requested() == 2
-    ));
-    assert_eq!(
-        one_short_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        0
-    );
-
-    let exact = Budget::nothing_granted()
-        .grant(BudgetDimension::ResultItem, 8)
-        .expect("positive result-item grant");
-    let mut exact_resources = ResourceAccountant::new(exact, &inventory);
-    let bounded = compose_bounded(
-        pure(&surface),
-        parts,
-        CompositionLimits::owner_max(),
-        &mut exact_resources,
-    );
-    assert!(matches!(bounded, OperationOutcome::Completed(_)));
-    assert_eq!(
-        exact_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        8
-    );
-
-    let one_allocation = Budget::nothing_granted()
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("one compensation snapshot allocation");
-    let mut allocation_resources = ResourceAccountant::new(one_allocation, &inventory);
-    assert!(matches!(
-        compose_bounded(
-            pure(&surface),
-            parts,
-            CompositionLimits::owner_max(),
-            &mut allocation_resources,
-        ),
-        OperationOutcome::Completed(_)
-    ));
-    assert!(matches!(
-        compose_bounded(
-            pure(&surface),
-            parts,
-            CompositionLimits::owner_max(),
-            &mut allocation_resources,
-        ),
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::AccountedAllocation
-                && value.consumed() == 1
-                && value.requested() == 1
-    ));
     assert_eq!(surface.business_calls.get(), 0);
     assert_eq!(surface.compensation_calls.get(), 0);
 }

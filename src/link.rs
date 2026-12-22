@@ -48,6 +48,8 @@ pub enum LinkRefusal {
     /// FSL could not answer a typed read. The owner's refusal is preserved
     /// exactly as FSL returned it; the linker never constructs one.
     View(ViewRefusal),
+    /// FSL's checked temporal subject reader refused its package value.
+    CheckedView(fsl_package::checked_views::ViewRefusal),
     /// A node listed by the protocol view is absent from the package graph.
     UnreadableNode {
         /// The listed node the linker could not read.
@@ -424,7 +426,7 @@ pub fn link(
         // clocked required clause without its row is still refused.
         let profile = temporal_subject(package, id, context.bounds(), context.builder())
             .map_err(LinkRefusal::Stopped)?
-            .map_err(LinkRefusal::View)?
+            .map_err(LinkRefusal::CheckedView)?
             .profile()
             .definition
             .identity

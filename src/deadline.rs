@@ -220,16 +220,10 @@ impl Deadline {
         self.lower <= observed && observed <= self.upper
     }
 
-    fn names(&self, window: &ProgressWindow, context: &EvalContext<'_>) -> Result<bool, Stop> {
-        let lower = self
-            .lower
-            .to_decimal_text(context.bounds(), context.builder())?;
-        let upper = self
-            .upper
-            .to_decimal_text(context.bounds(), context.builder())?;
+    fn names(&self, window: &ProgressWindow, _context: &EvalContext<'_>) -> Result<bool, Stop> {
         Ok(window.clock == self.clock_identity
-            && lower.as_str() == &*window.lower
-            && upper.as_str() == &*window.upper)
+            && self.lower.to_string() == *window.lower
+            && self.upper.to_string() == *window.upper)
     }
 }
 

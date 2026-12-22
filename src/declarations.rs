@@ -382,7 +382,7 @@ impl Declarations {
         let schema = &declarations.schema;
         for id in view.roles().iter().copied() {
             let key = key_of(id)?;
-            let slot = schema
+            schema
                 .roles
                 .iter()
                 .find(|slot| slot.key == key)

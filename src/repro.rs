@@ -149,24 +149,10 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-use crate::bounds::inventory::{
-    BudgetDimension, ChargeError, OperationOutcome, ResourceAccountant, SourceSite,
-};
-use crate::bounds::{SiteId, SiteKind, UnitLabel};
-
-pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/retain"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/allocate"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
+use filament_exact::{Needed, PhysicalStop, Stop, StorageLease};
+use fsl_eval::context::EvalContext;
 
 /// A run identity: the producer's exact bytes, plus display text that takes no
 /// part in equality, ordering or hashing.
@@ -180,8 +166,9 @@ macro_rules! run_identity {
         /// The type has no [`Default`], no `From<String>` and no `FromStr`.
         #[derive(Clone, Debug)]
         pub struct $name {
-            bytes: Vec<u8>,
-            display: String,
+            bytes: Arc<[u8]>,
+            display: Arc<str>,
+            _storage: Arc<StorageLease>,
         }
 
         impl $name {
@@ -190,48 +177,27 @@ macro_rules! run_identity {
             /// The bytes are copied unchanged: no trim, no case fold, no
             /// Unicode normalisation and no UTF-8 requirement.
             #[must_use]
-            pub fn new(bytes: &[u8], display: &str) -> Self {
-                Self {
-                    bytes: bytes.to_vec(),
-                    display: display.to_owned(),
-                }
-            }
-
-            #[doc = concat!("Retain the ", $what, " identity under the shared caller budget.")]
-            ///
-            /// Exact identity and display bytes, plus the single abstract
-            /// identity-storage allocation, are charged transactionally before
-            /// either owned buffer is constructed.
-            pub fn new_bounded(
+            pub fn new(
                 bytes: &[u8],
                 display: &str,
-                resources: &mut ResourceAccountant<'_>,
-            ) -> OperationOutcome<Self, core::convert::Infallible> {
-                resources.run_unit(
-                    UnitLabel::new(concat!("repro::", stringify!($name), "::new_bounded")),
-                    |resources| {
-                        let retained = match bytes.len().checked_add(display.len()) {
-                            Some(retained) => retained,
-                            None => {
-                                return OperationOutcome::from_charge(
-                                    ChargeError::CounterOverflow {
-                                        site: INPUT_SOURCE.id(),
-                                        consumed: bytes.len(),
-                                        requested: display.len(),
-                                    },
-                                )
-                            }
-                        };
-                        let charges = [
-                            (INPUT_SOURCE.id(), retained),
-                            (ALLOCATION_SOURCE.id(), 1),
-                        ];
-                        if let Err(error) = resources.charge_all(&charges) {
-                            return OperationOutcome::from_charge(error);
-                        }
-                        OperationOutcome::Completed(Self::new(bytes, display))
-                    }
-                )
+                context: &EvalContext<'_>,
+            ) -> Result<Self, Stop> {
+                let retained = bytes.len().checked_add(display.len()).ok_or(
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    }),
+                )?;
+                let retained = u64::try_from(retained).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    })
+                })?;
+                let storage = Arc::new(context.builder().reserve(retained)?);
+                Ok(Self {
+                    bytes: Arc::from(bytes),
+                    display: Arc::from(display),
+                    _storage: storage,
+                })
             }
 
             /// The producer's exact identity bytes.
@@ -509,14 +475,14 @@ impl ReproductionInputs {
         };
         let toolchain = match self.toolchain {
             Some(toolchain) if toolchain.is_empty() => {
-                return Err(ReproductionRefusal::ToolchainIdentityEmpty)
+                return Err(ReproductionRefusal::ToolchainIdentityEmpty);
             }
             Some(toolchain) => toolchain,
             None => return Err(ReproductionRefusal::ToolchainIdentityAbsent),
         };
         let corpus = match self.corpus {
             Some(corpus) if corpus.is_empty() => {
-                return Err(ReproductionRefusal::CorpusIdentityEmpty)
+                return Err(ReproductionRefusal::CorpusIdentityEmpty);
             }
             Some(corpus) => corpus,
             None => return Err(ReproductionRefusal::CorpusIdentityAbsent),

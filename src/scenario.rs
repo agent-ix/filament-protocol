@@ -218,6 +218,9 @@ fn protocol_claim<R: BackendResult, B>(
             decided_truth(result),
             result.basis(),
         ),
+        ProtocolOutcome::Settled(ClaimSettlement::Stopped { .. }) => {
+            unrun(AssessmentExecution::ResourceIncomplete)
+        }
         ProtocolOutcome::Settled(ClaimSettlement::Disposition(disposition)) => match disposition {
             Disposition::Unsupported(_) => unrun(AssessmentExecution::Unsupported),
             Disposition::Failed(_) => unrun(AssessmentExecution::Failed),
@@ -258,9 +261,12 @@ where
             row(claim, c.execution(), c.truth(), c.basis())
         }
         ClaimDisposition::Composition(CompositionOutcome::Refused(r)) => refusal(claim, r.code()),
-        ClaimDisposition::Refinement(RefinementOutcome::Stopped { .. }) => {
-            unrun(AssessmentExecution::ResourceIncomplete)
-        }
+        ClaimDisposition::Refinement(RefinementOutcome::Stopped { .. }) => row(
+            claim,
+            AssessmentExecution::ResourceIncomplete,
+            Truth::Unavailable,
+            SettlementBasis::Unavailable,
+        ),
         ClaimDisposition::Refinement(RefinementOutcome::Decided(r)) => {
             row(claim, r.execution(), r.truth(), r.basis())
         }

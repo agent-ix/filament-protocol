@@ -6,10 +6,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroU32;
 
+use filament_exact::Stop;
+use fsl_eval::context::EvalContext;
+
+use crate::ByteDigest;
 use crate::ids::{
     AttemptId, CommitId, DefinitionId, DeliveryId, EffectId, ReceiveId, RegistrationId, SendId,
 };
-use crate::ByteDigest;
 
 use super::purity::PureAssessment;
 use super::recovery::{PopulationRequirement, RelationSelection};
@@ -71,11 +74,7 @@ impl Default for Limits {
 }
 
 const fn min(left: usize, right: usize) -> usize {
-    if left < right {
-        left
-    } else {
-        right
-    }
+    if left < right { left } else { right }
 }
 
 /// Resource dimension refused before the next retained allocation.
@@ -143,6 +142,21 @@ impl core::fmt::Display for ResourceRefusal {
 
 impl std::error::Error for ResourceRefusal {}
 
+/// A registry owner-bound refusal or a storage stop while retaining a derived identity.
+#[derive(Debug)]
+pub enum RegistryRefusal {
+    /// An authored collection or identity-size ceiling was exceeded.
+    Limit(ResourceRefusal),
+    /// The request's storage owner stopped the derived registration allocation.
+    Stopped(Stop),
+}
+
+impl From<ResourceRefusal> for RegistryRefusal {
+    fn from(value: ResourceRefusal) -> Self {
+        Self::Limit(value)
+    }
+}
+
 /// One authored compensation definition paired to a forward effect.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Definition {
@@ -168,7 +182,7 @@ pub struct Registration {
 }
 
 impl Registration {
-    fn derive(definition: &Definition) -> Self {
+    fn derive(definition: &Definition, context: &EvalContext<'_>) -> Result<Self, Stop> {
         let mut preimage = Vec::new();
         push_part(&mut preimage, REGISTRATION_IDENTITY_DOMAIN);
         push_part(&mut preimage, definition.identity.identity_bytes());
@@ -177,12 +191,16 @@ impl Registration {
             definition.paired_forward_effect.identity_bytes(),
         );
         let identity = format!("sha256:{:x}", ByteDigest::of(&preimage));
-        Self {
-            identity: RegistrationId::new(identity.as_bytes(), "derived compensation registration"),
+        Ok(Self {
+            identity: RegistrationId::new(
+                identity.as_bytes(),
+                "derived compensation registration",
+                context,
+            )?,
             definition: definition.identity.clone(),
             forward_effect: definition.paired_forward_effect.clone(),
             retry_bound: definition.retry_bound,
-        }
+        })
     }
 }
 
@@ -248,24 +266,29 @@ impl Registry {
         _pure: PureAssessment,
         definitions: &[Definition],
         fact: &ForwardFact,
-    ) -> Result<Vec<RegistrationEvent>, ResourceRefusal> {
+        context: &EvalContext<'_>,
+    ) -> Result<Vec<RegistrationEvent>, RegistryRefusal> {
         precheck(
             Resource::Definitions,
             definitions.len(),
             self.limits.max_definitions,
-        )?;
+        )
+        .map_err(RegistryRefusal::Limit)?;
         for definition in definitions {
-            precheck_identity(&definition.identity, self.limits.max_identity_bytes)?;
+            precheck_identity(&definition.identity, self.limits.max_identity_bytes)
+                .map_err(RegistryRefusal::Limit)?;
             precheck_identity(
                 &definition.paired_forward_effect,
                 self.limits.max_identity_bytes,
-            )?;
+            )
+            .map_err(RegistryRefusal::Limit)?;
         }
         precheck(
             Resource::IdentityBytes,
             fact.identity_bytes().len(),
             self.limits.max_identity_bytes,
-        )?;
+        )
+        .map_err(RegistryRefusal::Limit)?;
         let ForwardFact::EstablishedEffect(effect) = fact else {
             return Ok(Vec::new());
         };
@@ -284,17 +307,18 @@ impl Registry {
             })
             .count();
         let Some(candidate_total) = self.registrations.len().checked_add(new_count) else {
-            return Err(ResourceRefusal::new(
+            return Err(RegistryRefusal::Limit(ResourceRefusal::new(
                 Resource::Registrations,
                 usize::MAX,
                 self.limits.max_registrations,
-            ));
+            )));
         };
         precheck(
             Resource::Registrations,
             candidate_total,
             self.limits.max_registrations,
-        )?;
+        )
+        .map_err(RegistryRefusal::Limit)?;
 
         let mut events = Vec::with_capacity(matching);
         for definition in definitions
@@ -305,7 +329,8 @@ impl Registry {
             let (registration, created) = match self.registrations.get(&key) {
                 Some(registration) => (registration.clone(), false),
                 None => {
-                    let registration = Registration::derive(definition);
+                    let registration = Registration::derive(definition, context)
+                        .map_err(RegistryRefusal::Stopped)?;
                     self.registrations.insert(key, registration.clone());
                     (registration, true)
                 }

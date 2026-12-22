@@ -16,19 +16,10 @@ use std::collections::BTreeSet;
 
 use filament_observation::authority::{completeness, population};
 
-use crate::bounds::inventory::{BudgetDimension, SourceSite};
-use crate::bounds::{SiteId, SiteKind};
 use crate::ids::{CommitId, EffectId, RecoveryId, RegistrationId};
 
 use super::algebra::Registration;
 use super::purity::PureAssessment;
-
-pub(crate) const OBSERVATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/observation/consume"),
-    "compensation::recovery::assess",
-    BudgetDimension::Observation,
-    SiteKind::Iteration,
-);
 
 /// Immutable recovery-assessment owner maxima.
 pub const OWNER_MAX: Limits = Limits {
@@ -84,11 +75,7 @@ impl Default for Limits {
 }
 
 const fn min(left: usize, right: usize) -> usize {
-    if left < right {
-        left
-    } else {
-        right
-    }
+    if left < right { left } else { right }
 }
 
 /// Retained state identity and canonical value bytes.

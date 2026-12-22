@@ -1287,7 +1287,7 @@ impl<'inventory> ResourceAccountant<'inventory> {
                     unit,
                     phase,
                     previous: runtime.guard.observed(),
-                })
+                });
             }
         };
         let observed = runtime.guard.observed();
@@ -1543,89 +1543,11 @@ const PRODUCTION_BOUNDARY: BoundaryCase =
 // Inventory-side bindings are spelled independently from the source-side
 // declarations in their owning modules. Reusing the source constants here
 // would let a cross-wire mutate both populations at once and evade comparison.
-const IDENTITY_ALLOCATION: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/allocate"),
-    "ids::*::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
-const IDENTITY_INPUT: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/retain"),
-    "ids::*::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
 const REQUEST_DEADLINE: SourceSite = SourceSite::new(
     SiteId::new("request/unit/deadline"),
     "bounds::inventory::ResourceAccountant::run_unit",
     BudgetDimension::ElapsedTime,
     SiteKind::Iteration,
-);
-const REPRO_INPUT: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/retain"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
-const REPRO_ALLOCATION: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/allocate"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
-const COMPENSATION_OBSERVATION: SourceSite = SourceSite::new(
-    SiteId::new("compensation/observation/consume"),
-    "compensation::recovery::assess",
-    BudgetDimension::Observation,
-    SiteKind::Iteration,
-);
-const COMPENSATION_ACTIVATION_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/activation/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_REGISTRATION_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/registration/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_ORDERING_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/ordering/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_ATTEMPT_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/attempt/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_EFFECT_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/effect/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_RETRY_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/retry/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_RECOVERY_RESULT: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/recovery/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-const COMPENSATION_ALLOCATION: SourceSite = SourceSite::new(
-    SiteId::new("compensation/snapshot/allocate"),
-    "compensation::compose",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
 );
 const RESOLUTION_ENTRY: SourceSite = SourceSite::new(
     SiteId::new("resolution/entry/validate"),
@@ -1669,20 +1591,7 @@ pub const PRODUCTION_SOURCES: &[SourceSite] = &[
     crate::version_lock::RESOLUTION_ENTRY_SOURCE,
     crate::version_lock::RESOLUTION_BYTES_SOURCE,
     crate::version_lock::RESOLUTION_DEADLINE_SOURCE,
-    crate::ids::ALLOCATION_SOURCE,
-    crate::ids::INPUT_SOURCE,
     super::REQUEST_DEADLINE_SOURCE,
-    crate::repro::INPUT_SOURCE,
-    crate::repro::ALLOCATION_SOURCE,
-    crate::compensation::recovery::OBSERVATION_SOURCE,
-    crate::compensation::ACTIVATION_RESULT_SOURCE,
-    crate::compensation::REGISTRATION_RESULT_SOURCE,
-    crate::compensation::ORDERING_RESULT_SOURCE,
-    crate::compensation::ATTEMPT_RESULT_SOURCE,
-    crate::compensation::EFFECT_RESULT_SOURCE,
-    crate::compensation::RETRY_RESULT_SOURCE,
-    crate::compensation::RECOVERY_RESULT_SOURCE,
-    crate::compensation::ALLOCATION_SOURCE,
 ];
 
 const fn entry(
@@ -1727,72 +1636,7 @@ pub const PRODUCTION_ENTRIES: &[InventoryEntry] = &[
         Termination::CollectionLength,
     ),
     entry(
-        IDENTITY_ALLOCATION,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        IDENTITY_INPUT,
-        LimitAuthority::ConsumerOwner,
-        Termination::InputLength,
-    ),
-    entry(
         REQUEST_DEADLINE,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        REPRO_INPUT,
-        LimitAuthority::ConsumerOwner,
-        Termination::InputLength,
-    ),
-    entry(
-        REPRO_ALLOCATION,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        COMPENSATION_OBSERVATION,
-        LimitAuthority::ProducerOwner,
-        Termination::CollectionLength,
-    ),
-    entry(
-        COMPENSATION_ACTIVATION_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        COMPENSATION_REGISTRATION_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        COMPENSATION_ORDERING_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::SingleUnit,
-    ),
-    entry(
-        COMPENSATION_ATTEMPT_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::CollectionLength,
-    ),
-    entry(
-        COMPENSATION_EFFECT_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::CollectionLength,
-    ),
-    entry(
-        COMPENSATION_RETRY_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::CollectionLength,
-    ),
-    entry(
-        COMPENSATION_RECOVERY_RESULT,
-        LimitAuthority::ConsumerOwner,
-        Termination::CollectionLength,
-    ),
-    entry(
-        COMPENSATION_ALLOCATION,
         LimitAuthority::ConsumerOwner,
         Termination::SingleUnit,
     ),
