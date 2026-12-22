@@ -30,7 +30,7 @@ use fsl_eval::temporal::{ClockCover, Valuation};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::{BarePackage, BareSupply};
 use ix_trace_rs::trace;
-use support::handoff::{join_budget, written};
+use support::handoff::written;
 use support::limits::context;
 use support::observation_owner::admitted_producer;
 
@@ -46,7 +46,7 @@ fn handoff(kind: &str) -> AdmittedHandoff {
         &files,
         &handoff.evidence,
         CheckedPackageReadLimits::bounded(),
-        &mut join_budget(),
+        &mut context(),
     )
     .expect("R admits")
 }
@@ -59,7 +59,8 @@ fn bare(admitted: &AdmittedHandoff) -> BarePackage<'_> {
                 identities: admitted.identities(),
                 equality: Some(admitted.equality()),
             },
-            &mut join_budget(),
+            &support::limits::bounds(),
+            &support::limits::storage(),
         )
         .expect("the supply joins within the test budget")
 }
@@ -71,7 +72,9 @@ fn id(text: &str) -> SemanticTriggerIdentity {
 /// An origin-activated request over `clause`, valuing its first atom true at
 /// each of `ticks` positions and asserting the clause's own clock row.
 fn request(package: &EvidencePackage<'_>, clause: &CheckedNodeId, ticks: u64) -> EvidenceRequest {
-    let subject = package.subject(clause, None).expect("the clause reads");
+    let subject = package
+        .subject(clause, None, &context())
+        .expect("the clause reads");
     let row = subject.occurrences[0].clock.expect("a clocked clause");
     EvidenceRequest {
         trigger: Some(id("o1")),
@@ -140,7 +143,7 @@ fn the_record_is_what_fsls_evidence_call_reports() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
+    let evidence = package(&bare, &mut context()).expect("R's package constructs");
     let ids = clauses(&evidence);
     assert_eq!(ids.len(), 2, "R's two named clauses");
     for clause in &ids {
@@ -262,7 +265,7 @@ fn call_refusals_keep_their_cause_names() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("constructs");
+    let evidence = package(&bare, &mut context()).expect("constructs");
     let ids = clauses(&evidence);
     let (clause, other) = (&ids[0], &ids[1]);
     let model = admitted
@@ -358,7 +361,7 @@ fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("constructs");
+    let evidence = package(&bare, &mut context()).expect("constructs");
     let clause = &clauses(&evidence)[0];
     let base = request(&evidence, clause, 3);
     let held = assess(&evidence, &producer, clause, &base, &mut context()).expect("a record");
@@ -400,7 +403,7 @@ fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
+    let evidence = package(&bare, &mut context()).expect("R's package constructs");
     for clause in &clauses(&evidence) {
         let shared = request(&evidence, clause, 3);
         let mut carried = shared.clone();
@@ -433,7 +436,7 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
     let producer = admitted_producer();
     let admitted = handoff("instance_bound");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("the package constructs");
+    let evidence = package(&bare, &mut context()).expect("the package constructs");
     let ids = clauses(&evidence);
     let [clause] = ids.as_slice() else {
         panic!("one clause: {ids:?}");

@@ -51,8 +51,8 @@ use serde_json::{json, Value as Json};
 
 use filament_protocol::link::{link, LinkedProtocol};
 
-use super::handoff::{request, written_request, Handoff};
 use super::dynamic::Dynamic;
+use super::handoff::{request, written_request, Handoff};
 use super::projection::{assessed_root, MEMBERS, RECORDS};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";

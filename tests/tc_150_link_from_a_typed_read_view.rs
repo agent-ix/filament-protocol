@@ -18,20 +18,17 @@ use filament_contract_model::{
 };
 use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::link::{LinkRefusal, LinkedProtocol};
-use fsl_replay::Cancel;
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::protocol_view::{
     causal_relation, control_operation, protocol_view, temporal_binding, ControlOperation,
     ProtocolCausalEdge, ViewRefusal,
 };
+use fsl_replay::Cancel;
 use ix_trace_rs::trace;
 use serde_json::Value;
 use support::handoff::{request, written, written_request, written_source, Handoff};
 
-fn link(
-    package: &CheckedPackageV2,
-    clause: &CheckedNodeId,
-) -> Result<LinkedProtocol, LinkRefusal> {
+fn link(package: &CheckedPackageV2, clause: &CheckedNodeId) -> Result<LinkedProtocol, LinkRefusal> {
     filament_protocol::link::link(package, clause, &support::limits::context())
 }
 
@@ -271,7 +268,7 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &Cancel::new(),
     )
-        .expect("the owner's operand rows resolve");
+    .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"]
         .as_array_mut()
         .expect("nodes");
@@ -752,7 +749,7 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &Cancel::new(),
     )
-        .expect("the owner's operand rows resolve");
+    .expect("the owner's operand rows resolve");
     let nodes = json["semantic_graph"]["nodes"].as_array().expect("nodes");
     let index = package
         .graph()

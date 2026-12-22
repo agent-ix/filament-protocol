@@ -150,13 +150,15 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
 #[trace("TC-162", "FR-152-AC-3")]
 fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
     let dynamic = Dynamic::with("workflow", 3);
-    let steps = || vec![
-        ValuePathStep::Field("a".to_owned()),
-        ValuePathStep::Index(2),
-        ValuePathStep::Index(0),
-        ValuePathStep::Field("a".to_owned()),
-        ValuePathStep::Index(2),
-    ];
+    let steps = || {
+        vec![
+            ValuePathStep::Field("a".to_owned()),
+            ValuePathStep::Index(2),
+            ValuePathStep::Index(0),
+            ValuePathStep::Field("a".to_owned()),
+            ValuePathStep::Index(2),
+        ]
+    };
     let expected_steps = steps();
     let mut result = Sentinel::new(
         "long",

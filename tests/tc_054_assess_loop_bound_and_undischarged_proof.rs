@@ -17,7 +17,12 @@ use filament_protocol::dynamics::{
 use ix_trace_rs::trace;
 use support::dynamic::{at, workflow, Dynamic};
 
-fn run(dynamic: &Dynamic, control: &str, iterations: usize, exit: bool) -> LoopAssessment {
+fn run<'a>(
+    dynamic: &'a Dynamic,
+    control: &str,
+    iterations: usize,
+    exit: bool,
+) -> LoopAssessment<'a> {
     let mut events = vec![LoopEvent::Iteration; iterations];
     if exit {
         events.push(LoopEvent::Exit);
@@ -33,7 +38,12 @@ fn run(dynamic: &Dynamic, control: &str, iterations: usize, exit: bool) -> LoopA
             event,
         })
         .collect();
-    let mut assessed = assess_loops(dynamic.linked().declarations(), &facts).expect("declared");
+    let mut assessed = assess_loops(
+        dynamic.linked().declarations(),
+        &facts,
+        &support::limits::context(),
+    )
+    .expect("declared");
     assert_eq!(assessed.len(), 1);
     assessed.remove(0)
 }
@@ -113,7 +123,12 @@ fn a_loop_inside_a_repeat_is_one_occurrence_for_each_iteration() {
     };
     let mut history = facts(&[0], 2);
     history.extend(facts(&[1], 3));
-    let assessed = assess_loops(dynamic.linked().declarations(), &history).expect("declared");
+    let assessed = assess_loops(
+        dynamic.linked().declarations(),
+        &history,
+        &support::limits::context(),
+    )
+    .expect("declared");
     // Inner's maximum is 2: iteration 0 of Outer stays within it, iteration 1
     // exceeds it. Merged, one occurrence of five iterations would report one
     // violation that belongs to neither.
@@ -123,7 +138,11 @@ fn a_loop_inside_a_repeat_is_one_occurrence_for_each_iteration() {
         .collect();
     assert_eq!(counts, [(2, false), (3, true)]);
     assert!(matches!(
-        assess_loops(dynamic.linked().declarations(), &facts(&[2], 1)),
+        assess_loops(
+            dynamic.linked().declarations(),
+            &facts(&[2], 1),
+            &support::limits::context(),
+        ),
         Err(HistoryRefusal::Occurrence(
             OccurrenceKeyError::RepeatOrdinal { .. }
         ))
@@ -241,7 +260,11 @@ fn a_fact_naming_no_declared_loop_refuses_the_history() {
         event: LoopEvent::Iteration,
     };
     assert_eq!(
-        assess_loops(dynamic.linked().declarations(), &[fact]),
+        assess_loops(
+            dynamic.linked().declarations(),
+            &[fact],
+            &support::limits::context(),
+        ),
         Err(HistoryRefusal::UndeclaredSubject { node: join })
     );
 }
@@ -257,11 +280,16 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         let fact = LoopFact {
             at: at(1),
             control: dynamic.named("control", "Free"),
-            workflow: WorkflowInstanceId::new(identity, "w"),
+            workflow: WorkflowInstanceId::new(identity, "w", &support::limits::context())
+                .expect("workflow identity fits"),
             repeat_ordinals: Vec::new(),
             event: LoopEvent::Iteration,
         };
-        assess_loops(dynamic.linked().declarations(), &[fact])
+        assess_loops(
+            dynamic.linked().declarations(),
+            &[fact],
+            &support::limits::context(),
+        )
     };
     assert_eq!(
         refused(b"\xff\xfe"),
