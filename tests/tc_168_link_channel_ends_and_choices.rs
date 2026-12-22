@@ -103,13 +103,15 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         ProtocolClaimKind::Realizability,
         &["Head", "Reject"],
     );
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let mut context = owner.context();
     dispatch(
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut context,
     );
     let received = calls.all();
     let [call] = received.as_slice() else {

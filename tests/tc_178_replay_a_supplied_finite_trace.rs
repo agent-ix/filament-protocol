@@ -167,7 +167,7 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
         &[asked.package.checker_record().source().clone()],
         &asked.binding,
         &asked.limits,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     settle_run(
         AnalyzeRun {
@@ -345,7 +345,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert_eq!(refused_with(outcome), inapplicable);
     // A realizability claim, a finite-replay request.
@@ -374,7 +374,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_inapplicable_kind() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert_eq!(refused_with(outcome), inapplicable);
 }
@@ -390,7 +390,7 @@ fn an_empty_registry_settles_a_finite_replay_claim_unsupported() {
         &replay_claim(&fixture),
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(
@@ -556,7 +556,7 @@ fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::stand
         &request(&dynamic, ProtocolClaimKind::FiniteReplay, &["Head"]),
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
 }
 

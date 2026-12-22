@@ -29,7 +29,8 @@ use serde_json::Value;
 use support::handoff::{request, written, written_request, written_source, Handoff};
 
 fn link(package: &CheckedPackageV2, clause: &CheckedNodeId) -> Result<LinkedProtocol, LinkRefusal> {
-    filament_protocol::link::link(package, clause, &support::limits::context())
+    let owner = support::limits::Owner::new(Cancel::new());
+    filament_protocol::link::link(package, clause, &owner.context())
 }
 
 fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
@@ -39,11 +40,12 @@ fn admitted(handoff: &Handoff, bytes: &[u8]) -> Box<CheckedPackageV2> {
         identities: &handoff.files["identities.json"],
         equality: &handoff.files["equality.json"],
     };
+    let owner = support::limits::Owner::new(Cancel::new());
     match admit(
         &files,
         &handoff.evidence,
         CheckedPackageReadLimits::bounded(),
-        &mut support::limits::context(),
+        &owner.context(),
     ) {
         Ok(admitted) => Box::new(admitted.package().clone()),
         Err(refusal) => panic!("recipe R refused: {refusal}"),
@@ -262,8 +264,9 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // `protocol_reference`.
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    let bounds = support::limits::bounds();
-    let storage = support::limits::storage();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let bounds = owner.bounds();
+    let storage = owner.storage();
     let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, &storage);
     fsl_package::wire_id::resolve_operand_slots(
         &mut json,
@@ -746,8 +749,9 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
         .expect("recipe R includes a choice control");
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
-    let bounds = support::limits::bounds();
-    let storage = support::limits::storage();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let bounds = owner.bounds();
+    let storage = owner.storage();
     let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, &storage);
     fsl_package::wire_id::resolve_operand_slots(
         &mut json,

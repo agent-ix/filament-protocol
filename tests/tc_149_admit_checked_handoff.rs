@@ -73,7 +73,7 @@ fn the_three_packages_of_recipe_r_are_admitted_unchanged() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             bounded(),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .unwrap_or_else(|refusal| panic!("{kind}: {refusal}"));
         let CheckedPackageDispatchResult::AdmittedV2(read) =
@@ -129,7 +129,7 @@ fn the_standard_corpus_gets_each_cases_declared_refusal() {
                 &files_of(&handoff, bytes),
                 &handoff.evidence,
                 bounded(),
-                &support::limits::context(),
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
             );
             match case["stage"].as_str().expect("stage") {
                 "reader" => {
@@ -207,7 +207,7 @@ fn a_changed_selection_identity_over_unchanged_bytes_is_refused() {
         &files,
         &handoff.evidence,
         bounded(),
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ) {
         Err(Refusal::Selection(refusal)) => refusal,
         other => panic!("expected a selection refusal, got {other:?}"),
@@ -280,7 +280,7 @@ fn retired_format_bytes_are_refused_and_never_upgraded() {
             &files_of(&handoff, &bytes),
             &handoff.evidence,
             bounded(),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ));
         assert_eq!(
             refusal.code,
@@ -315,7 +315,7 @@ fn numeric_defects_are_the_readers_refusals() {
             &files_of(&handoff, &bytes),
             &handoff.evidence,
             bounded(),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ));
         assert_eq!(
             refusal.code,
@@ -341,7 +341,7 @@ fn numeric_defects_are_the_readers_refusals() {
         &files_of(&fixed, &bytes),
         &fixed.evidence,
         bounded(),
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ));
     assert_eq!(refusal.code, CheckedPackageRefusalCode::MalformedWire);
     let CheckedPackageDispatchResult::Refused(owner) = direct(&bytes, bounded(), &fixed.evidence)
@@ -397,7 +397,7 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
                 &files_of(&handoff, bytes),
                 &handoff.evidence,
                 with_limit(limit, middle),
-                &support::limits::context(),
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
             )
             .is_ok()
             {
@@ -415,7 +415,7 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             with_limit(limit, usage - 1),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ) {
             Err(Refusal::Incomplete(incomplete)) => {
                 assert_eq!(incomplete.limit_kind, limit);
@@ -427,7 +427,7 @@ fn a_limit_one_below_usage_is_incomplete_and_the_exact_limit_admits() {
             &files_of(&handoff, bytes),
             &handoff.evidence,
             with_limit(limit, usage),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .is_ok());
     }
@@ -456,7 +456,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
         &files,
         &handoff.evidence,
         bounded(),
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ) {
         Err(Refusal::Identities(IdentityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.identities/2");
@@ -476,7 +476,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
             &retired_files,
             &handoff.evidence,
             bounded(),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ) {
             Err(Refusal::Identities(IdentityFileRefusal::Format(format))) => {
                 assert_eq!(format, retired);
@@ -493,7 +493,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
         &files,
         &handoff.evidence,
         bounded(),
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ) {
         Err(Refusal::Identities(IdentityFileRefusal::Unjoined { index: 0, .. })) => {}
         other => panic!("expected an unjoined identity row, got {other:?}"),
@@ -509,7 +509,7 @@ fn identity_and_equality_files_are_refused_with_their_owners_refusals() {
         &files,
         &handoff.evidence,
         bounded(),
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ) {
         Err(Refusal::Equality(EqualityFileRefusal::Format(format))) => {
             assert_eq!(format, "filament.checked-handoff.equality/2");

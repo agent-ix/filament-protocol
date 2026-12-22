@@ -174,7 +174,7 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = record_of(&requests, dispositions).expect("every component is retained");
     assert_eq!(record.contract, INTAKE_CONTRACT);
@@ -207,7 +207,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let alone = record_of(&requests, dispositions).expect("composes");
     let (requests, dispositions) = dispatch_projections(
@@ -218,7 +218,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let together = record_of(&requests, dispositions).expect("composes");
     let (alone, together) = (identities(&alone), identities(&together));
@@ -244,7 +244,7 @@ fn the_axes_of_one_claim_do_not_change_with_another_claim() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let satisfied = record_of(&requests, dispositions).expect("composes");
     let satisfied = identities(&satisfied);
@@ -268,7 +268,7 @@ fn two_claims_of_one_kind_and_axes_are_told_apart_by_position() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = record_of(&requests, dispositions).expect("composes");
     let identities = identities(&record);
@@ -296,7 +296,7 @@ fn a_refused_claim_keeps_its_kind() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert!(matches!(
         &dispositions[0],
@@ -331,7 +331,7 @@ fn a_refused_claim_keeps_its_kind() {
         std::slice::from_ref(&composition),
         &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ClaimDisposition::Composition(refused) = &dispositions[0] else {
         panic!("a composition disposition");
@@ -396,7 +396,9 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         },
         replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
-        value: *support::limits::bounds().limits(),
+        value: *support::limits::Owner::new(filament_exact::Cancel::new())
+            .bounds()
+            .limits(),
     }
 }
 
@@ -469,7 +471,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker decides the claim");
     let disposition_result = conformance_result(
@@ -477,7 +479,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker decides the same claim again");
     let record = compose_conformance(
@@ -500,7 +502,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker settles a record");
     let disposition_result = conformance_result(
@@ -508,7 +510,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("the checker settles the same record again");
     let record = compose_conformance(
@@ -531,7 +533,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let record = compose_conformance(std::slice::from_ref(&request), dispositions);
     assert_eq!(
@@ -558,7 +560,7 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
                 projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
-            &mut support::limits::context(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         );
         compose(
             &Scenario {
@@ -613,7 +615,7 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     dispositions.clear();
     assert_eq!(

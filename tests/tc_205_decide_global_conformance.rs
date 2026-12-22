@@ -50,7 +50,8 @@ type Boundary<'p> = ProviderBoundary<'p, Asked, ConformanceResult>;
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
     let certificate_subject = fixture.subject();
-    let exec = support::limits::context();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let exec = owner.context();
     let checked_subject = ProtocolCheckSubject {
         model: checked_model_subject(&certificate_subject.model, &exec)
             .expect("the checked subject copies within its owner")
@@ -89,7 +90,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         },
         replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
-        value: *support::limits::bounds().limits(),
+        value: *owner.bounds().limits(),
     }
 }
 
@@ -342,7 +343,7 @@ fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
         &claim(&fixture),
         &mut output_admission,
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert_eq!(outcome.truth(), Truth::Unavailable);
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Unsupported(found))) =
@@ -386,7 +387,7 @@ fn an_unbounded_quantity_root_is_reported_requires_bound_by_the_real_checker_as_
     // FSL's typed requires-bound outcome names the unbounded integer roots;
     // no bound is chosen here.
     let Err(ModelCheckRefusal::RequiresBound(direct)) =
-        check_protocol(item(&fixture).request, &mut support::limits::context())
+        check_protocol(item(&fixture).request, &mut support::limits::Owner::new(filament_exact::Cancel::new()).context())
     else {
         panic!("the checker reports the unbounded roots");
     };

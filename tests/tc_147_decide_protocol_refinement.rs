@@ -75,7 +75,7 @@ fn side(of: &Realizability, fragment: &Fragment, max_states: usize) -> Side {
             &of.subject(),
             fragment,
             max_states,
-            &mut support::limits::context(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ),
     }
 }
@@ -123,7 +123,7 @@ fn outcome(
     decide(
         &components(implementation, specification),
         request,
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
 }
 
@@ -154,7 +154,7 @@ fn settle(
         &requests,
         &mut admission,
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
 }
 
@@ -523,7 +523,7 @@ fn only_sends_and_receives_on_the_fragments_channels_are_observable() {
         &fixture.subject(),
         &narrowed,
         4096,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let labels = |system: &filament_protocol::refinement::TransitionSystem| {
         system
@@ -561,7 +561,7 @@ fn a_send_and_a_receive_on_one_channel_are_different_actions() {
         &fixture.subject(),
         &order,
         4096,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let kinds: std::collections::BTreeSet<_> = system
         .transitions()
@@ -766,7 +766,7 @@ fn the_precedence_does_not_depend_on_the_order_of_the_findings() {
             narrow_spec.linked().declarations(),
         ],
         &request,
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),

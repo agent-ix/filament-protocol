@@ -1,22 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite value bounds and a fresh execution context for slot tests.
 
-use std::sync::OnceLock;
-
 use filament_eval::StorageLimits;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
 
-static BOUNDS: OnceLock<Bounds> = OnceLock::new();
-
-/// Shared finite semantic value limits for fixture evaluations.
-pub fn bounds() -> &'static Bounds {
-    BOUNDS.get_or_init(|| bounds_with_cancel(Cancel::new()))
+/// The finite owner for one fixture request. It keeps the cancellation-bearing
+/// bounds and retained storage budget together so all subcalls can share them.
+pub struct Owner {
+    bounds: Bounds,
+    storage: StorageBudget,
 }
 
-/// Create one evaluator context for a fixture route.
-pub fn context() -> EvalContext<'static> {
-    context_for(bounds())
+impl Owner {
+    /// Create one finite request owner with the supplied cancellation handle.
+    pub fn new(cancel: Cancel) -> Self {
+        Self {
+            bounds: bounds_with_cancel(cancel),
+            storage: storage(),
+        }
+    }
+
+    /// Borrow this request's value and cancellation limits.
+    pub fn bounds(&self) -> &Bounds {
+        &self.bounds
+    }
+
+    /// Borrow this request's retained storage budget.
+    pub fn storage(&self) -> &StorageBudget {
+        &self.storage
+    }
+
+    /// Create an evaluator context over this request's owner.
+    pub fn context(&self) -> EvalContext<'_> {
+        context_for(&self.bounds)
+    }
 }
 
 /// Create finite value bounds over the supplied cancellation handle.

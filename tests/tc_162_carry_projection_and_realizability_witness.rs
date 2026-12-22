@@ -181,7 +181,7 @@ fn a_non_minimal_witness_is_carried_with_every_step_in_order() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");
@@ -233,7 +233,7 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let alone: Vec<ClaimDisposition<&str, _, _, _>> = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
@@ -244,7 +244,7 @@ fn a_decisive_result_with_no_source_identity_is_refused_alone() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     assert!(matches!(
         &together[0],
@@ -276,7 +276,7 @@ fn a_projected_local_artifact_is_carried_unchanged() {
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result {
         result: carried, ..
@@ -324,7 +324,7 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
                 projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
-            &mut support::limits::context(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         );
         assert!(matches!(
             outcome,
@@ -350,7 +350,7 @@ fn a_decisive_realizability_result_needs_a_positioned_witness_and_a_projection_d
             projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &mut support::limits::context(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) = outcome else {
         panic!("{outcome:?}");

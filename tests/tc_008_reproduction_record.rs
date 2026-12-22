@@ -28,7 +28,7 @@ fn toolchain() -> ToolchainIdentity {
     ToolchainIdentity::new(
         TOOLCHAIN_BYTES,
         "rustc 1.98.0 (x86_64-unknown-linux-gnu)",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("toolchain identity")
 }
@@ -37,7 +37,7 @@ fn corpus() -> CorpusIdentity {
     CorpusIdentity::new(
         CORPUS_BYTES,
         "protocol corpus 9f2c1ad4",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("corpus identity")
 }
@@ -132,7 +132,7 @@ fn tc_008_seed_toolchain_corpus_are_typed_fields() {
     let padded = ToolchainIdentity::new(
         b"  rustc-1.98.0  ",
         "rustc 1.98.0",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("padded toolchain identity");
     assert_eq!(padded.bytes(), b"  rustc-1.98.0  ");
@@ -200,7 +200,7 @@ fn tc_008_empty_toolchain_identity_refuses_distinctly_from_absent() {
     let refusal = ReproductionInputs::nothing_offered()
         .with_seed(Seed::new(7))
         .with_toolchain(
-            ToolchainIdentity::new(b"", "rustc (unknown)", &support::limits::context())
+            ToolchainIdentity::new(b"", "rustc (unknown)", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("empty identity is still constructible"),
         )
         .with_corpus(corpus())
@@ -227,7 +227,7 @@ fn tc_008_empty_corpus_identity_refuses_distinctly_from_absent() {
         .with_seed(Seed::new(7))
         .with_toolchain(toolchain())
         .with_corpus(
-            CorpusIdentity::new(b"", "corpus (unknown)", &support::limits::context())
+            CorpusIdentity::new(b"", "corpus (unknown)", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("empty identity is still constructible"),
         )
         .record()
@@ -301,7 +301,7 @@ fn tc_008_two_different_identities_never_compare_equal() {
                     ToolchainIdentity::new(
                         b"rustc-1.99.0-x86_64-unknown-linux-gnu",
                         "rustc 1.98.0 (x86_64-unknown-linux-gnu)",
-                        &support::limits::context(),
+                        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
                     )
                     .expect("toolchain mutant"),
                 )
@@ -318,7 +318,7 @@ fn tc_008_two_different_identities_never_compare_equal() {
                     CorpusIdentity::new(
                         b"corpus:9f2c1ad5",
                         "protocol corpus 9f2c1ad4",
-                        &support::limits::context(),
+                        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
                     )
                     .expect("corpus mutant"),
                 )
@@ -359,12 +359,12 @@ fn tc_008_two_different_identities_never_compare_equal() {
 fn tc_008_display_text_is_not_identity() {
     // Equal bytes, different display text: the same toolchain.
     let rendered_one =
-        ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0", &support::limits::context())
+        ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("rendered toolchain");
     let rendered_two = ToolchainIdentity::new(
         TOOLCHAIN_BYTES,
         "Rust 1.98 (release build)",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("second rendered toolchain");
     assert_eq!(rendered_one, rendered_two);
@@ -375,13 +375,13 @@ fn tc_008_display_text_is_not_identity() {
     let bytes_one = CorpusIdentity::new(
         b"corpus:aaaa",
         "protocol corpus",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("first corpus");
     let bytes_two = CorpusIdentity::new(
         b"corpus:bbbb",
         "protocol corpus",
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("second corpus");
     assert_ne!(bytes_one, bytes_two);
@@ -395,7 +395,7 @@ fn tc_008_display_text_is_not_identity() {
             CorpusIdentity::new(
                 CORPUS_BYTES,
                 "a different rendering",
-                &support::limits::context(),
+                &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
             )
             .expect("alternate corpus rendering"),
         )

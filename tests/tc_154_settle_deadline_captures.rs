@@ -19,7 +19,7 @@ mod observation_owner;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_exact::{FieldValue, Integer, NodeKey, Value, ValueType};
+use filament_exact::{Cancel, FieldValue, Integer, NodeKey, Value, ValueType};
 use filament_observation::authority::{observation, TemporalBoundary};
 use filament_observation::{
     Anchor, ClockRange, QualifiedSubject, Relationship, RelationshipIdentity, SubjectIdentity,
@@ -47,8 +47,8 @@ use fsl_package::{BarePackage, BareSupply, ProtocolSlotDescriptor};
 use ix_trace_rs::trace;
 
 use awaiting::Awaiting;
-use handoff::{join_budget, written};
-use limits::context;
+use handoff::written;
+use limits::Owner;
 use observation_owner::{
     admitted_producer, after_observation, qualified_subject, scope_views, ScopeViews,
 };
@@ -95,12 +95,15 @@ fn control() -> CheckedNodeId {
 
 /// The wait of the workflow instance the observations tagged `who` are of: the
 /// subject of those records is `order:{who}`.
-fn key(who: &str) -> WaitKey {
+fn key(who: &str, owner: &Owner) -> WaitKey<'static> {
+    let context = owner.context();
     WaitKey::new(
         awaiting().linked().declarations(),
         &control(),
-        WorkflowInstanceId::new(format!("order:{who}").as_bytes(), who),
-        Vec::new(),
+        WorkflowInstanceId::new(format!("order:{who}").as_bytes(), who, &context)
+            .expect("workflow identity fits"),
+        &[],
+        &context,
     )
     .expect("a declared await keys a wait")
 }
@@ -176,15 +179,60 @@ fn deadline() -> Deadline {
         .expect("the window fits")
 }
 
-fn wait_in(family: ClockFamily, who: &str, declaration: &AwaitDeclaration, clock: &str) -> Wait {
-    Wait::new(pure(), key(who), declaration, &link(who), clock, family).expect("a declared await")
+fn wait_in(
+    family: ClockFamily,
+    who: &str,
+    declaration: &AwaitDeclaration,
+    clock: &str,
+) -> OwnedWait {
+    let owner = Owner::new(Cancel::new());
+    let key = key(who, &owner);
+    let wait = Wait::new(pure(), key, declaration, &link(who), clock, family)
+        .expect("a declared await");
+    OwnedWait { wait, owner }
 }
 
-fn wait_on(who: &str, declaration: &AwaitDeclaration, clock: &str) -> Wait {
+fn owned_wait(owner: Owner, wait: Wait<'static>) -> OwnedWait {
+    OwnedWait { wait, owner }
+}
+
+struct OwnedWait {
+    wait: Wait<'static>,
+    owner: Owner,
+}
+
+impl OwnedWait {
+    fn admit(
+        &mut self,
+        fact: WaitFact,
+    ) -> Result<Option<&filament_protocol::deadline::Supersession<'_>>, WaitRefusal> {
+        let context = self.owner.context();
+        self.wait.admit(fact, &context)
+    }
+
+    fn current(&self) -> Option<&filament_protocol::deadline::SettledResult<'_>> {
+        self.wait.current()
+    }
+
+    fn finish(self) -> WaitAssessment<'static> {
+        self.wait.finish()
+    }
+}
+
+impl Clone for OwnedWait {
+    fn clone(&self) -> Self {
+        Self {
+            wait: self.wait.clone(),
+            owner: Owner::new(Cancel::new()),
+        }
+    }
+}
+
+fn wait_on(who: &str, declaration: &AwaitDeclaration, clock: &str) -> OwnedWait {
     wait_in(ClockFamily::Timestamped, who, declaration, clock)
 }
 /// A wait whose `after` observation, at position 0 and instant 0, is admitted.
-fn anchored_wait() -> Wait {
+fn anchored_wait() -> OwnedWait {
     let mut wait = wait_on(TAG, declaration(), &clock());
     wait.admit(after_fact(0, 0))
         .expect("the anchor opens the window");
@@ -227,26 +275,32 @@ fn response(position: u64, observed: i128) -> WaitFact {
 }
 
 /// The facts, with the `after` observation at position 0 and instant 0.
-fn settle(who: &str, facts: &[WaitFact]) -> WaitAssessment {
+fn settle(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
     let mut anchored = vec![after_fact_on(who, 0, 0)];
     anchored.extend_from_slice(facts);
     settle_unanchored(who, &anchored)
 }
 
-fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment {
+fn settle_unanchored(who: &str, facts: &[WaitFact]) -> WaitAssessment<'static> {
+    let owner = Owner::new(Cancel::new());
+    let request_key = key(who, &owner);
+    let context = owner.context();
     assess(
         pure(),
-        key(who),
+        request_key,
         declaration(),
         &link(who),
         &clock_of(who),
         ClockFamily::Timestamped,
         facts,
+        &context,
     )
     .expect("settles")
 }
 
-fn current(assessment: &WaitAssessment) -> &filament_protocol::deadline::Settlement {
+fn current<'a>(
+    assessment: &'a WaitAssessment<'_>,
+) -> &'a filament_protocol::deadline::Settlement {
     assessment.results().last().expect("a result").settlement()
 }
 
@@ -1068,15 +1122,18 @@ fn an_unlinked_observation_is_unavailable_as_the_after_observation() {
         ),
     ];
     for (mapping, cause) in cases {
-        let mut wait = Wait::new(
+        let owner = Owner::new(Cancel::new());
+        let request_key = key(TAG, &owner);
+        let wait = Wait::new(
             pure(),
-            key(TAG),
+            request_key,
             declaration(),
             &Link::new(mapping, subject(TAG)),
             &clock(),
             ClockFamily::Timestamped,
         )
         .expect("a declared await");
+        let mut wait = owned_wait(owner, wait);
         assert_eq!(
             wait.admit(after_fact_on(other, 1, 0)).err(),
             Some(WaitRefusal::ObservationUnlinked(cause))
@@ -1092,6 +1149,7 @@ fn an_unlinked_observation_is_unavailable_as_the_after_observation() {
 #[trace("TC-154", "FR-100-AC-24")]
 #[test]
 fn the_subject_key_is_compared_whole() {
+    let owner = Owner::new(Cancel::new());
     let producer = admitted_producer();
     let kind = SubjectKind::new(b"ix://example/other-kind".to_vec()).expect("a kind");
     let same_bytes = QualifiedSubject::new(
@@ -1099,15 +1157,16 @@ fn the_subject_key_is_compared_whole() {
         kind.clone(),
         SubjectIdentity::new(format!("order:{TAG}").into_bytes()).expect("an identity"),
     );
-    let mut wait = Wait::new(
+    let wait = Wait::new(
         pure(),
-        key(TAG),
+        key(TAG, &owner),
         declaration(),
         &Link::new(mapping(TAG), same_bytes),
         &clock(),
         ClockFamily::Timestamped,
     )
     .expect("the identity bytes are the instance's");
+    let mut wait = owned_wait(owner, wait);
     assert_eq!(
         wait.admit(after_fact(1, 0)).err(),
         Some(WaitRefusal::ObservationUnlinked(Unlinked::OtherInstance))
@@ -1117,10 +1176,11 @@ fn the_subject_key_is_compared_whole() {
         kind,
         SubjectIdentity::new(b"another".to_vec()).expect("an identity"),
     );
+    let owner = Owner::new(Cancel::new());
     assert_eq!(
         Wait::new(
             pure(),
-            key(TAG),
+            key(TAG, &owner),
             declaration(),
             &Link::new(mapping(TAG), foreign),
             &clock(),
@@ -1167,26 +1227,36 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
         )
         .expect("the declared relationship resolves");
 
-        let mut wait = Wait::new(
+        let owner = Owner::new(Cancel::new());
+        let wait = Wait::new(
             pure(),
-            key(TAG),
+            key(TAG, &owner),
             declaration(),
             &Link::new(mapping(TAG), relationship.source().clone()),
             &clock(),
             ClockFamily::Timestamped,
         )
         .expect("the order's wait");
+        let mut wait = owned_wait(owner, wait);
         wait.admit(after_fact(1, 0))
             .expect("the order's observation links to the order's wait");
 
+        let related_owner = Owner::new(Cancel::new());
+        let related_context = related_owner.context();
         let related_key = WaitKey::new(
             declarations,
             &control(),
-            WorkflowInstanceId::new(relationship.target().identity().as_bytes(), "r1"),
-            Vec::new(),
+            WorkflowInstanceId::new(
+                relationship.target().identity().as_bytes(),
+                "r1",
+                &related_context,
+            )
+            .expect("related workflow identity fits"),
+            &[],
+            &related_context,
         )
         .expect("the related instance keys its own wait");
-        let mut related_wait = Wait::new(
+        let related_wait = Wait::new(
             pure(),
             related_key,
             declaration(),
@@ -1195,6 +1265,7 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
             ClockFamily::Timestamped,
         )
         .expect("the related instance's wait");
+        let mut related_wait = owned_wait(related_owner, related_wait);
         assert_eq!(
             related_wait.admit(after_fact(1, 0)).err(),
             Some(WaitRefusal::ObservationUnlinked(Unlinked::OtherInstance))
@@ -1207,13 +1278,15 @@ fn a_payment_attempt_or_refund_of_an_order_is_another_instance() {
 #[trace("TC-154", "FR-100-AC-12")]
 #[test]
 fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     // A wait is built only for the declaration its key names.
     let mut elsewhere_declaration = declaration().clone();
     elsewhere_declaration.control = node("NotAnAwait");
     assert!(matches!(
         Wait::new(
             pure(),
-            key(TAG),
+            key(TAG, &owner),
             &elsewhere_declaration,
             &link(TAG),
             &clock(),
@@ -1222,10 +1295,12 @@ fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
         Err(WaitRefusal::UndeclaredAwait { .. })
     ));
     let declarations = awaiting().linked().declarations();
-    let workflow = |bytes: &[u8]| WorkflowInstanceId::new(bytes, "w");
+    let workflow = |bytes: &[u8]| {
+        WorkflowInstanceId::new(bytes, "w", &context).expect("workflow identity fits")
+    };
     let elsewhere = node("NotAnAwait");
     assert!(matches!(
-        WaitKey::new(declarations, &elsewhere, workflow(b"w"), Vec::new()),
+        WaitKey::new(declarations, &elsewhere, workflow(b"w"), &[], &context),
         Err(WaitRefusal::UndeclaredAwait { .. })
     ));
     assert!(matches!(
@@ -1233,7 +1308,8 @@ fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
             declarations,
             awaiting().clause(),
             workflow(b"w"),
-            Vec::new()
+            &[],
+            &context,
         ),
         Err(WaitRefusal::UndeclaredAwait { .. })
     ));
@@ -1243,12 +1319,14 @@ fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
             &control(),
             workflow(b"w"),
             vec![Integer::from(0i64)]
+                .as_slice(),
+            &context,
         ),
         Err(WaitRefusal::Key(_))
     ));
     // FSL keys a workflow by non-empty UTF-8 of at most 4096 bytes.
     for bytes in [Vec::new(), vec![0xff, 0xfe], vec![b'a'; 4097]] {
-        let refused = WaitKey::new(declarations, &control(), workflow(&bytes), Vec::new());
+        let refused = WaitKey::new(declarations, &control(), workflow(&bytes), &[], &context);
         assert!(
             matches!(refused, Err(WaitRefusal::Key(_))),
             "{}",
@@ -1259,7 +1337,8 @@ fn the_wait_is_keyed_through_fsl_s_occurrence_schema() {
         declarations,
         &control(),
         workflow(&[b'a'; 4096]),
-        Vec::new()
+        &[],
+        &context,
     )
     .is_ok());
 }
@@ -1278,11 +1357,14 @@ fn boundary(upper: i128) -> TemporalBoundary {
 }
 
 fn activation(trigger: &str) -> Binding {
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     let id = |name: &str| name.as_bytes().to_vec().into_boxed_slice();
     Binding {
-        workflow: WorkflowInstanceId::new(b"w", "w"),
-        role: RoleInstanceId::new(b"r", "r"),
-        effect: EffectId::new(b"e", "e"),
+        workflow: WorkflowInstanceId::new(b"w", "w", &context)
+            .expect("workflow identity fits"),
+        role: RoleInstanceId::new(b"r", "r", &context).expect("role identity fits"),
+        effect: EffectId::new(b"e", "e", &context).expect("effect identity fits"),
         predicate: id("p"),
         capture: id("c"),
         anchor: id("a"),
@@ -1397,6 +1479,7 @@ fn identical_captures_are_distinct_occurrences() {
 
 fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
     let admitted = admitted();
+    let owner = Owner::new(Cancel::new());
     let bare = BarePackage::new(admitted.package())
         .with_canonical_bytes(admitted.canonical_bytes())
         .with_supply(
@@ -1404,7 +1487,8 @@ fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
                 identities: admitted.identities(),
                 equality: Some(admitted.equality()),
             },
-            &mut join_budget(),
+            owner.bounds(),
+            owner.storage(),
         )
         .expect("the supply joins");
     let package = admitted.package();
@@ -1471,7 +1555,8 @@ fn guard_outcome(ready: Option<bool>) -> SlotOutcome {
         )],
         observation: None,
     };
-    evaluate(&bare, &slot, &supply, &mut context())
+    let mut context = owner.context();
+    evaluate(&bare, &slot, &supply, &mut context)
         .expect("the guard evaluates")
         .outcome
 }
@@ -1643,12 +1728,20 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
     use std::num::NonZeroU32;
 
     let views = scope_views(TAG);
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     let closed = authority(&views, 2, Progress::Closed, Completeness::Complete);
     let answered = settle(TAG, &[response(1, 29), closed.clone()]);
     let unanswered = settle(TAG, &[closed]);
-    let order = EffectId::new(b"effect:order", "order established");
+    let order = EffectId::new(b"effect:order", "order established", &context)
+        .expect("order identity fits");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:refund", "refund compensation"),
+        identity: DefinitionId::new(
+            b"definition:refund",
+            "refund compensation",
+            &context,
+        )
+        .expect("definition identity fits"),
         paired_forward_effect: order.clone(),
         retry_bound: NonZeroU32::new(2),
     };
@@ -1664,6 +1757,7 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
                     pure(),
                     std::slice::from_ref(&definition),
                     &ForwardFact::EstablishedEffect(order.clone()),
+                    &context,
                 )
                 .expect("bounded registration");
         } else {
@@ -1680,6 +1774,7 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
             pure(),
             &[definition],
             &ForwardFact::EstablishedEffect(order),
+            &context,
         )
         .expect("bounded registration");
     assert!(
@@ -1687,9 +1782,10 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
         "a replay creates no second registration"
     );
 
-    let refund = EffectId::new(b"effect:refund", "refund established");
+    let refund = EffectId::new(b"effect:refund", "refund established", &context)
+        .expect("refund identity fits");
     let attempt = |name: &str, outcome, effect: Option<EffectId>| AttemptFact {
-        attempt: AttemptId::new(name.as_bytes(), name),
+        attempt: AttemptId::new(name.as_bytes(), name, &context).expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: effect,
         outcome: Some(outcome),
@@ -1697,7 +1793,11 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
     let mut ledger =
         AttemptLedger::new(registration.clone(), AlgebraLimits::owner_max()).expect("ledger");
     assert!(matches!(
-        ledger.admit(pure(), attempt("attempt:1", AttemptOutcome::Failed, None)),
+        ledger.admit(
+            pure(),
+            attempt("attempt:1", AttemptOutcome::Failed, None),
+            &context,
+        ),
         AttemptAdmission::Admitted { position: 1, .. }
     ));
     assert!(matches!(
@@ -1707,14 +1807,16 @@ fn a_refund_unanswered_by_its_deadline_is_compensated_by_a_retried_refund() {
                 "attempt:2",
                 AttemptOutcome::Successful,
                 Some(refund.clone())
-            )
+            ),
+            &context,
         ),
         AttemptAdmission::Admitted { position: 2, .. }
     ));
     assert!(matches!(
         ledger.admit(
             pure(),
-            attempt("attempt:3", AttemptOutcome::Successful, None)
+            attempt("attempt:3", AttemptOutcome::Successful, None),
+            &context,
         ),
         AttemptAdmission::RetryBoundExceeded { .. }
     ));

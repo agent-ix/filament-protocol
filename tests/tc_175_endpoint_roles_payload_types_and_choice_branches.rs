@@ -130,10 +130,11 @@ fn a_channel_end_that_is_no_declared_role_is_refused_before_it_can_be_linked() {
             "{end}: {outcome:?}"
         );
     }
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
     assert!(link(
         fixture.package(),
         fixture.clause(),
-        &support::limits::context(),
+        &owner.context(),
     )
     .is_ok());
 }

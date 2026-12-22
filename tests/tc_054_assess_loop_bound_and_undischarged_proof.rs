@@ -41,7 +41,7 @@ fn run<'a>(
     let mut assessed = assess_loops(
         dynamic.linked().declarations(),
         &facts,
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("declared");
     assert_eq!(assessed.len(), 1);
@@ -126,7 +126,7 @@ fn a_loop_inside_a_repeat_is_one_occurrence_for_each_iteration() {
     let assessed = assess_loops(
         dynamic.linked().declarations(),
         &history,
-        &support::limits::context(),
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("declared");
     // Inner's maximum is 2: iteration 0 of Outer stays within it, iteration 1
@@ -141,7 +141,7 @@ fn a_loop_inside_a_repeat_is_one_occurrence_for_each_iteration() {
         assess_loops(
             dynamic.linked().declarations(),
             &facts(&[2], 1),
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ),
         Err(HistoryRefusal::Occurrence(
             OccurrenceKeyError::RepeatOrdinal { .. }
@@ -263,7 +263,7 @@ fn a_fact_naming_no_declared_loop_refuses_the_history() {
         assess_loops(
             dynamic.linked().declarations(),
             &[fact],
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         ),
         Err(HistoryRefusal::UndeclaredSubject { node: join })
     );
@@ -280,7 +280,7 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         let fact = LoopFact {
             at: at(1),
             control: dynamic.named("control", "Free"),
-            workflow: WorkflowInstanceId::new(identity, "w", &support::limits::context())
+            workflow: WorkflowInstanceId::new(identity, "w", &support::limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("workflow identity fits"),
             repeat_ordinals: Vec::new(),
             event: LoopEvent::Iteration,
@@ -288,7 +288,7 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         assess_loops(
             dynamic.linked().declarations(),
             &[fact],
-            &support::limits::context(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
     };
     assert_eq!(

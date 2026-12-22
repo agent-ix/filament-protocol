@@ -10,6 +10,7 @@ use filament_protocol::compensation::algebra::{
 };
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId};
+use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]
@@ -27,16 +28,18 @@ fn pure() -> PureAssessment {
     PureAssessment::checked(&Pure).expect("empty capability surface")
 }
 
-fn effect(name: &str) -> EffectId {
-    EffectId::new(name.as_bytes(), name, &limits::context()).expect("effect identity fits")
+fn effect(name: &str, context: &fsl_eval::context::EvalContext<'_>) -> EffectId {
+    EffectId::new(name.as_bytes(), name, context).expect("effect identity fits")
 }
 
 /// A ledger whose attempts, in order, establish `effects` (`None` for an
 /// attempt that established none).
 fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
-    let forward = effect("effect:forward");
+    let owner = limits::Owner::new(Cancel::new());
+    let context = owner.context();
+    let forward = effect("effect:forward", &context);
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:refund", "refund", &limits::context())
+        identity: DefinitionId::new(b"definition:refund", "refund", &context)
             .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: NonZeroU32::new(8),
@@ -46,7 +49,7 @@ fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
             pure(),
             &[definition],
             &ForwardFact::EstablishedEffect(forward),
-            &limits::context(),
+            &context,
         )
         .expect("bounded registration");
     let registration = events[0].registration.clone();
@@ -58,11 +61,11 @@ fn ledger(effects: &[Option<&str>]) -> AttemptLedger {
                 attempt: AttemptId::new(
                     format!("attempt:{number}").as_bytes(),
                     "attempt",
-                    &limits::context(),
+                    &context,
                 )
                 .expect("attempt identity fits"),
                 registration: registration.identity.clone(),
-                established_effect: established.map(effect),
+                established_effect: established.map(|name| effect(name, &context)),
                 outcome: Some(AttemptOutcome::Successful),
             },
         );

@@ -90,10 +90,11 @@ fn the_authored_bound_is_carried_exactly() {
 #[trace("TC-050", "FR-050-AC-3")]
 fn linking_twice_is_equal_and_mints_no_instance() {
     let dynamic = Dynamic::with("workflow", 3);
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
     let again = link(
         dynamic.package(),
         dynamic.clause(),
-        &support::limits::context(),
+        &owner.context(),
     )
     .expect("links again");
     assert_eq!(dynamic.linked().declarations(), again.declarations());

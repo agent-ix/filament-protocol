@@ -13,6 +13,7 @@ use filament_protocol::compensation::recovery::{
     InvalidInput, Limits as RecoveryLimits, PopulationRequirement, Refusal, RelationSelection,
 };
 use filament_protocol::ids::{AttemptId, DefinitionId, EffectId, RecoveryId};
+use filament_exact::Cancel;
 use ix_trace_rs::trace;
 
 #[path = "support/limits.rs"]
@@ -30,17 +31,19 @@ fn pure() -> PureAssessment {
     PureAssessment::checked(&Pure).expect("empty capability surface")
 }
 
-fn effect(name: &str) -> EffectId {
-    EffectId::new(name.as_bytes(), name, &limits::context()).expect("effect identity fits")
+fn effect(name: &str, context: &fsl_eval::context::EvalContext<'_>) -> EffectId {
+    EffectId::new(name.as_bytes(), name, context).expect("effect identity fits")
 }
 
 /// A ledger declaring `members` as its population (none when empty) whose
 /// attempts, in order, establish `effects` (`None` for an attempt that
 /// established none).
 fn ledger(effects: &[Option<&str>], members: &[&str]) -> AttemptLedger {
-    let forward = effect("effect:forward");
+    let owner = limits::Owner::new(Cancel::new());
+    let context = owner.context();
+    let forward = effect("effect:forward", &context);
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:refund", "refund", &limits::context())
+        identity: DefinitionId::new(b"definition:refund", "refund", &context)
             .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: NonZeroU32::new(8),
@@ -50,7 +53,7 @@ fn ledger(effects: &[Option<&str>], members: &[&str]) -> AttemptLedger {
             pure(),
             &[definition],
             &ForwardFact::EstablishedEffect(forward),
-            &limits::context(),
+            &context,
         )
         .expect("bounded registration");
     let registration = events[0].registration.clone();
@@ -60,12 +63,16 @@ fn ledger(effects: &[Option<&str>], members: &[&str]) -> AttemptLedger {
             "population:partial-refunds",
             "membership-rule:refund-parts",
             "digest:refund-parts",
-            members.iter().copied().map(effect).collect(),
+            members
+                .iter()
+                .copied()
+                .map(|name| effect(name, &context))
+                .collect(),
             RecoveryLimits::owner_max(),
         )
         .expect("declared population");
         let relation = RelationSelection::new(
-            RecoveryId::new(b"recovery:refund", "recovery", &limits::context())
+            RecoveryId::new(b"recovery:refund", "recovery", &context)
                 .expect("recovery identity fits"),
             registration.identity.clone(),
             b"target:refund".as_slice(),
@@ -84,11 +91,11 @@ fn ledger(effects: &[Option<&str>], members: &[&str]) -> AttemptLedger {
                 attempt: AttemptId::new(
                     format!("attempt:{number}").as_bytes(),
                     "attempt",
-                    &limits::context(),
+                &context,
                 )
                 .expect("attempt identity fits"),
                 registration: registration.identity.clone(),
-                established_effect: established.map(effect),
+                established_effect: established.map(|name| effect(name, &context)),
                 outcome: Some(AttemptOutcome::Successful),
             },
         );
@@ -137,6 +144,8 @@ fn a_member_named_twice_is_replay_and_retained_once() {
 #[test]
 #[trace("TC-176", "FR-023-AC-7")]
 fn effects_outside_the_population_are_recorded_as_outside_never_as_members() {
+    let owner = limits::Owner::new(Cancel::new());
+    let context = owner.context();
     let facts = ledger(
         &[
             Some("refund-1"),
@@ -158,16 +167,18 @@ fn effects_outside_the_population_are_recorded_as_outside_never_as_members() {
         ],
         "membership is unknown for a stray: it is never a member and never a duplicate"
     );
-    assert_eq!(facts[1].effect, effect("stray-1"));
+    assert_eq!(facts[1].effect, effect("stray-1", &context));
 }
 
 #[test]
 #[trace("TC-176", "FR-023-AC-7")]
 fn a_population_with_no_member_or_a_repeated_member_is_refused() {
+    let owner = limits::Owner::new(Cancel::new());
+    let context = owner.context();
     let cases = [
         (vec![], InvalidInput::EmptyValue),
         (
-            vec![effect("refund-1"), effect("refund-1")],
+            vec![effect("refund-1", &context), effect("refund-1", &context)],
             InvalidInput::DuplicatePopulationMember,
         ),
     ];

@@ -75,7 +75,8 @@ fn asked(
         roles: Vec::new(),
     };
     let draft = assessed_root();
-    let mut context = support::limits::context();
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let mut context = owner.context();
     RefinementRequest {
         implementation: side(implementation, &fragment, &mut context),
         specification: side(specification, &fragment, &mut context),
@@ -95,7 +96,7 @@ fn decided_over(components: &[&Realizability], request: &RefinementRequest) -> R
         .iter()
         .map(|component| component.linked().declarations())
         .collect();
-    match decide(&declarations, request, &support::limits::context()) {
+    match decide(&declarations, request, &support::limits::Owner::new(filament_exact::Cancel::new()).context()) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }

@@ -98,10 +98,21 @@ fn fragment(of: &Realizability, names: &[&str]) -> Fragment {
     }
 }
 
-fn side(of: &Realizability, fragment: &Fragment) -> Side {
+fn side(
+    of: &Realizability,
+    fragment: &Fragment,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> Side {
     Side {
         node: of.clause().clone(),
-        system: step_system(of.package(), of.clause(), &of.subject(), fragment, 4096),
+        system: step_system(
+            of.package(),
+            of.clause(),
+            &of.subject(),
+            fragment,
+            4096,
+            context,
+        ),
     }
 }
 
@@ -112,9 +123,11 @@ fn asked_over(
 ) -> RefinementRequest {
     let fragment = fragment(implementation, names);
     let draft = assessed_root();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let mut context = owner.context();
     RefinementRequest {
-        implementation: side(implementation, &fragment),
-        specification: side(specification, &fragment),
+        implementation: side(implementation, &fragment, &mut context),
+        specification: side(specification, &fragment, &mut context),
         fragment,
         assumptions: Vec::new(),
         sources: vec![implementation.clause().clone()],
@@ -250,7 +263,9 @@ fn decided(
     specification: &Realizability,
     request: &RefinementRequest,
 ) -> Refinement {
-    match decide(&components(implementation, specification), request) {
+    let owner = support::limits::Owner::new(Cancel::new());
+    let context = owner.context();
+    match decide(&components(implementation, specification), request, &context) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }
@@ -266,6 +281,8 @@ fn assert_dispatched_matches(
     admission: &mut OutputAdmission,
     cancel: &Cancel,
 ) {
+    let owner = support::limits::Owner::new(cancel.clone());
+    let mut context = owner.context();
     let settled: Vec<Settled> = dispatch_claims(
         &mut Boundary::new(),
         implementation.linked().declarations(),
@@ -276,7 +293,7 @@ fn assert_dispatched_matches(
         ],
         admission,
         fsl_replay::CertificationPolicy::AdmitAny,
-        cancel,
+        &mut context,
     );
     assert!(matches!(
         &settled[0],
@@ -551,10 +568,11 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
             "{}",
             case.name
         );
-        let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-            panic!("{}: a realizability result", case.name);
-        };
-        match (&found.outcome, case.truth, case.environment_defeat) {
+        let found = result
+            .artifact()
+            .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+            .expect("a realizability result");
+        match (found, case.truth, case.environment_defeat) {
             (AnalysisOutcome::Proved(_), Truth::Satisfied, _) => {
                 assert!(result.witness().is_none(), "{}", case.name);
             }
@@ -578,10 +596,16 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
                     projected_nodes: 1_000_000,
                 });
                 assert!(
+                    let owner = support::limits::Owner::new(Cancel::new());
                     result
                         .run_record()
                         .expect("the protocol record")
-                        .witness_is(separating_witness, &mut admission)
+                        .witness_is(
+                            separating_witness,
+                            &mut admission,
+                            owner.bounds(),
+                            owner.storage(),
+                        )
                         .expect("witness comparison is admitted"),
                     "{}",
                     case.name
@@ -718,6 +742,8 @@ impl Components {
             self.b.linked().declarations(),
             self.c.linked().declarations(),
         ];
+        let owner = support::limits::Owner::new(cancel.clone());
+        let mut context = owner.context();
         let settled: Vec<Settled> = dispatch_claims(
             &mut Boundary::new(),
             self.a.linked().declarations(),
@@ -725,7 +751,7 @@ impl Components {
             &[Claims::Composition(asked.clone())],
             admission,
             fsl_replay::CertificationPolicy::AdmitAny,
-            cancel,
+            &mut context,
         );
         match settled.into_iter().next() {
             Some(ClaimDisposition::Composition(CompositionOutcome::Decided(found))) => found,

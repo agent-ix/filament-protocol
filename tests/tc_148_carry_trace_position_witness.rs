@@ -184,7 +184,7 @@ fn a_witness_that_is_not_the_records_is_refused_not_repaired() {
     quantified.quantifier = Some(
         filament_semantic_value::provenance::OccurrenceKey::generated(
             other.key(other.clause()),
-            &support::limits::bounds(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).bounds(),
             &support::limits::storage(),
         ),
     );

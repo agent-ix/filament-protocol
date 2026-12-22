@@ -77,7 +77,7 @@ fn pure(surface: &Surface) -> PureAssessment {
 }
 
 fn effect(value: &str) -> EffectId {
-    EffectId::new(value.as_bytes(), value, &limits::context()).expect("effect identity fits")
+    EffectId::new(value.as_bytes(), value, &limits::Owner::new(filament_exact::Cancel::new()).context()).expect("effect identity fits")
 }
 
 fn node(name: &str) -> CheckedNodeId {
@@ -104,7 +104,7 @@ fn recipe_choice() -> &'static ChoiceVisibilityEvidence {
             &files,
             &handoff.evidence,
             CheckedPackageReadLimits::bounded(),
-            &mut limits::context(),
+            &mut limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("recipe R admitted");
         let choice = admitted
@@ -133,9 +133,9 @@ fn evidence_of(
 
 fn binding(views: &ScopeViews) -> Binding {
     Binding {
-        workflow: WorkflowInstanceId::new(b"workflow:one", "workflow one", &limits::context())
+        workflow: WorkflowInstanceId::new(b"workflow:one", "workflow one", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("workflow identity fits"),
-        role: RoleInstanceId::new(b"role:one", "role one", &limits::context())
+        role: RoleInstanceId::new(b"role:one", "role one", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("role identity fits"),
         effect: effect("effect:forward"),
         predicate: b"predicate:checked".to_vec().into_boxed_slice(),
@@ -163,7 +163,7 @@ fn registered(
         identity: DefinitionId::new(
             b"definition:compensation",
             "compensation definition",
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
@@ -175,7 +175,7 @@ fn registered(
             pure(surface),
             &[definition],
             &ForwardFact::EstablishedEffect(forward),
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("bounded registration")[0]
         .registration
@@ -289,11 +289,11 @@ fn tc_003_activation_refuses_each_identity_substitution() {
         match axis {
             IdentityAxis::Workflow => {
                 offered.workflow =
-                    WorkflowInstanceId::new(b"workflow:other", "other", &limits::context())
+                    WorkflowInstanceId::new(b"workflow:other", "other", &limits::Owner::new(filament_exact::Cancel::new()).context())
                         .expect("workflow identity fits")
             }
             IdentityAxis::Role => {
-                offered.role = RoleInstanceId::new(b"role:other", "other", &limits::context())
+                offered.role = RoleInstanceId::new(b"role:other", "other", &limits::Owner::new(filament_exact::Cancel::new()).context())
                     .expect("role identity fits")
             }
             IdentityAxis::Effect => offered.effect = effect("effect:other"),
@@ -403,7 +403,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
     let surface = Surface::default();
     let forward = effect("effect:forward");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:one", "definition one", &limits::context())
+        identity: DefinitionId::new(b"definition:one", "definition one", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: NonZeroU32::new(2),
@@ -411,18 +411,18 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
     let mut registry = Registry::default();
     for fact in [
         ForwardFact::Send(
-            SendId::new(b"send:one", "send", &limits::context()).expect("send identity fits"),
+            SendId::new(b"send:one", "send", &limits::Owner::new(filament_exact::Cancel::new()).context()).expect("send identity fits"),
         ),
         ForwardFact::Receive(
-            ReceiveId::new(b"receive:one", "receive", &limits::context())
+            ReceiveId::new(b"receive:one", "receive", &limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("receive identity fits"),
         ),
         ForwardFact::Delivery(
-            DeliveryId::new(b"delivery:duplicate", "duplicate", &limits::context())
+            DeliveryId::new(b"delivery:duplicate", "duplicate", &limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("delivery identity fits"),
         ),
         ForwardFact::Attempt(
-            AttemptId::new(b"attempt:failed", "failed", &limits::context())
+            AttemptId::new(b"attempt:failed", "failed", &limits::Owner::new(filament_exact::Cancel::new()).context())
                 .expect("attempt identity fits"),
         ),
     ] {
@@ -431,7 +431,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
                 pure(&surface),
                 std::slice::from_ref(&definition),
                 &fact,
-                &limits::context(),
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
             )
             .expect("bounded non-effect")
             .is_empty());
@@ -442,7 +442,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             std::slice::from_ref(&definition),
             &ForwardFact::EstablishedEffect(forward.clone()),
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("first effect");
     assert_eq!(created.len(), 1);
@@ -455,7 +455,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             std::slice::from_ref(&definition),
             &ForwardFact::EstablishedEffect(effect("effect:forward")),
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("replayed effect");
     assert_eq!(replayed.len(), 1);
@@ -475,7 +475,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
                 pure(&surface),
                 std::slice::from_ref(&definition),
                 &ForwardFact::EstablishedEffect(effect("effect:forward")),
-                &limits::context(),
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
             )
             .expect("exact limit")
             .len(),
@@ -486,7 +486,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             &[definition.clone(), definition],
             &ForwardFact::EstablishedEffect(effect("effect:forward")),
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect_err("one-over definition population");
     assert!(matches!(
@@ -526,7 +526,7 @@ fn tc_003_commit_violations_follow_only_authored_causal_order() {
     let surface = Surface::default();
     let registration = registered(&surface, NonZeroU32::new(2));
     let compensation = effect("effect:compensation");
-    let commit = CommitId::new(b"commit:one", "commit one", &limits::context())
+    let commit = CommitId::new(b"commit:one", "commit one", &limits::Owner::new(filament_exact::Cancel::new()).context())
         .expect("commit identity fits");
     let nodes = vec![
         Milestone::ForwardEffect(registration.forward_effect.clone()),
@@ -648,7 +648,7 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
     let mut ledger =
         AttemptLedger::new(registration.clone(), AlgebraLimits::owner_max()).expect("ledger");
     let failed = AttemptFact {
-        attempt: AttemptId::new(b"attempt:failed", "failed attempt", &limits::context())
+        attempt: AttemptId::new(b"attempt:failed", "failed attempt", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: None,
@@ -658,7 +658,7 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
         attempt: AttemptId::new(
             b"attempt:successful",
             "successful attempt",
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("attempt identity fits"),
         registration: registration.identity.clone(),
@@ -680,7 +680,7 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
     );
 
     let over = AttemptFact {
-        attempt: AttemptId::new(b"attempt:over", "over-bound attempt", &limits::context())
+        attempt: AttemptId::new(b"attempt:over", "over-bound attempt", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: Some(effect("effect:over")),
@@ -721,7 +721,7 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
         ["failed", "timed-out", "pending", "successful"]
     );
     let absent = AttemptFact {
-        attempt: AttemptId::new(b"attempt:unknown", "unknown outcome", &limits::context())
+        attempt: AttemptId::new(b"attempt:unknown", "unknown outcome", &limits::Owner::new(filament_exact::Cancel::new()).context())
             .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: None,
@@ -737,7 +737,7 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
         absent_ledger.admit(
             pure(&surface),
             AttemptFact {
-                attempt: AttemptId::new(b"attempt:no-bound", "no bound", &limits::context())
+                attempt: AttemptId::new(b"attempt:no-bound", "no bound", &limits::Owner::new(filament_exact::Cancel::new()).context())
                     .expect("attempt identity fits"),
                 registration: absent_registration.identity,
                 established_effect: None,
@@ -822,7 +822,7 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     .expect("triggered activation");
     let registration = registered(&surface, NonZeroU32::new(2));
     let compensation = effect("effect:aggregate-compensation");
-    let commit = CommitId::new(b"commit:aggregate", "aggregate commit", &limits::context())
+    let commit = CommitId::new(b"commit:aggregate", "aggregate commit", &limits::Owner::new(filament_exact::Cancel::new()).context())
         .expect("commit identity fits");
     let nodes = vec![
         Milestone::ForwardEffect(registration.forward_effect.clone()),
@@ -845,7 +845,7 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
         attempt: AttemptId::new(
             b"attempt:aggregate",
             "aggregate attempt",
-            &limits::context(),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("attempt identity fits"),
         registration: registration.identity.clone(),
@@ -860,7 +860,7 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     let recovery = RecoveryId::new(
         b"recovery:aggregate-pair",
         "aggregate recovery pair",
-        &limits::context(),
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("recovery identity fits");
     let recoveries = vec![
@@ -1021,18 +1021,18 @@ fn tc_003_purity_boundary_rejects_every_capability_before_assessment() {
 #[trace("TC-003", "FR-003-AC-4", "FR-023-AC-3")]
 #[test]
 fn tc_003_registration_identity_is_not_an_attempt_or_effect_identity() {
-    let registration = RegistrationId::new(b"registration:one", "registration", &limits::context())
+    let registration = RegistrationId::new(b"registration:one", "registration", &limits::Owner::new(filament_exact::Cancel::new()).context())
         .expect("registration identity fits");
     let attempt = AttemptId::new(
         b"registration:one",
         "same display bytes",
-        &limits::context(),
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("attempt identity fits");
     let effect = EffectId::new(
         b"registration:one",
         "same display bytes",
-        &limits::context(),
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("effect identity fits");
     assert_eq!(registration.identity_bytes(), attempt.identity_bytes());
