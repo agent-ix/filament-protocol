@@ -200,6 +200,8 @@ fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value()
     };
     use support::dynamic::{at, message, workflow};
     let dynamic = Dynamic::with("workflow", 3);
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let context = owner.context();
     let channels = assess_channels(
         dynamic.linked().declarations(),
         &[ChannelFact {
@@ -231,6 +233,7 @@ fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value()
             event: JoinEvent::Settled,
         }],
         |node| dynamic.construct(node),
+        &context,
     )
     .expect("declared");
     assert!(matches!(
@@ -467,6 +470,7 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
             .filter_map(|settlement| match settlement {
                 ClaimSettlement::Result { result, premises } => Some((*result, *premises)),
                 ClaimSettlement::Disposition(_) => None,
+                ClaimSettlement::Stopped { .. } => None,
             })
             .collect::<Vec<_>>()
     };
