@@ -39,19 +39,21 @@ impl Owner {
 
 /// Create finite value bounds over the supplied cancellation handle.
 pub fn bounds_with_cancel(cancel: Cancel) -> Bounds {
-    Bounds::new(
-        ValueLimits {
-            integer_bits: 1 << 20,
-            decimal_digits: 1 << 20,
-            scale_expansion: 1 << 20,
-            text_input_bytes: 1 << 20,
-            text_scalars: 1 << 20,
-            normalized_scalars: 1 << 20,
-            unit_edges: 1 << 20,
-            value_occurrences: 1 << 20,
-        },
-        cancel,
-    )
+    Bounds::new(value_limits(), cancel)
+}
+
+/// Finite value limits shared by each request owner.
+pub fn value_limits() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 1 << 20,
+        decimal_digits: 1 << 20,
+        scale_expansion: 1 << 20,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 20,
+        value_occurrences: 1 << 20,
+    }
 }
 
 /// Create an evaluator context borrowing caller-owned bounds.

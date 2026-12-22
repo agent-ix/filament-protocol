@@ -31,12 +31,13 @@ use fsl_replay::Cancel;
 use fsl_replay::{
     Certification, CertificationPolicy, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ModelCheckRecord, OwnedCheckItem, ProofBasis, ProtocolCertificateRequest, ProtocolCheckSubject,
-    ReplayRefusal, TerminalValue, Truth,
+    ReplayRefusal, SettlementClockSelection, TerminalValue, Truth,
 };
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use support::projection::{claim_of, Asked, CANCELLED};
 use support::realizability::{channel, Realizability};
+use support::limits::Owner;
 
 /// The ship branch sends twice on `Cap`, which blocks when full and which
 /// nothing receives from: a deadlock at capacity one, none at capacity two.
@@ -57,8 +58,12 @@ fn symbolic() -> Realizability {
 fn item(fixture: &Realizability) -> ProtocolItem<'_> {
     let subject = fixture.subject();
     let certificate_subject = fixture.subject();
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     let checked_subject = ProtocolCheckSubject {
-        model: checked_model_subject(&certificate_subject.model).expect("a checked model subject"),
+        model: checked_model_subject(&certificate_subject.model, &context)
+            .expect("the checked subject is admitted")
+            .expect("a checked model subject"),
         protocol: certificate_subject.protocol,
         over: certificate_subject.over,
         roles: certificate_subject.roles,
@@ -66,6 +71,7 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
         memory: certificate_subject.memory,
     };
     ProtocolItem {
+        clocks: SettlementClockSelection::RetainedNative,
         request: ProtocolCheckRequest {
             subject,
             workers: 1,
@@ -90,8 +96,9 @@ fn item(fixture: &Realizability) -> ProtocolItem<'_> {
             max_messages: None,
             max_live_instances: None,
         },
-        replay: Box::new(|_, _| Err(ReplayRefusal::SourceCount(0))),
+        replay: Err(ReplayRefusal::SourceCount(0)),
         engines: EngineBounds::default(),
+        value: support::limits::value_limits(),
     }
 }
 
@@ -99,33 +106,33 @@ fn assert_same_record<D>(
     actual: &ModelCheckRecord<ProtocolTransition, D>,
     expected: &ModelCheckRecord<ProtocolTransition>,
 ) {
-    assert_eq!(actual.label, expected.label);
-    assert_eq!(actual.basis, expected.basis);
-    assert_eq!(actual.execution, expected.execution);
-    assert_eq!(actual.truth, expected.truth);
-    assert_eq!(actual.method, expected.method);
-    assert_eq!(actual.depth, expected.depth);
-    assert_eq!(actual.limits, expected.limits);
-    assert_eq!(actual.limit_reached, expected.limit_reached);
-    assert_eq!(actual.memory_bound, expected.memory_bound);
-    assert_eq!(actual.instance_bound, expected.instance_bound);
-    assert_eq!(actual.exploration, expected.exploration);
-    assert_eq!(actual.checker, expected.checker);
-    assert_eq!(actual.hints, expected.hints);
-    assert!(actual.canonical_refusal.is_none());
-    assert!(expected.canonical_refusal.is_none());
-    assert!(actual.counterexample.is_none());
-    assert!(expected.counterexample.is_none());
-    assert!(actual.warnings.is_empty());
-    assert!(expected.warnings.is_empty());
-    let (actual_basis, actual_certification) = match &actual.value {
+    assert_eq!(actual.label(), expected.label());
+    assert_eq!(actual.basis(), expected.basis());
+    assert_eq!(actual.execution(), expected.execution());
+    assert_eq!(actual.truth(), expected.truth());
+    assert_eq!(actual.method(), expected.method());
+    assert_eq!(actual.depth(), expected.depth());
+    assert_eq!(actual.limits(), expected.limits());
+    assert_eq!(actual.limit_reached(), expected.limit_reached());
+    assert_eq!(actual.memory_bound(), expected.memory_bound());
+    assert_eq!(actual.instance_bound(), expected.instance_bound());
+    assert_eq!(actual.exploration(), expected.exploration());
+    assert_eq!(actual.checker(), expected.checker());
+    assert_eq!(actual.hints(), expected.hints());
+    assert!(actual.canonical_refusal().is_none());
+    assert!(expected.canonical_refusal().is_none());
+    assert!(actual.counterexample().is_none());
+    assert!(expected.counterexample().is_none());
+    assert!(actual.warnings().is_empty());
+    assert!(expected.warnings().is_empty());
+    let (actual_basis, actual_certification) = match actual.value() {
         TerminalValue::Proved {
             basis,
             certification,
         } => (basis, certification),
         other => panic!("expected FSL's proved terminal value: {other:?}"),
     };
-    let (expected_basis, expected_certification) = match &expected.value {
+    let (expected_basis, expected_certification) = match expected.value() {
         TerminalValue::Proved {
             basis,
             certification,
@@ -144,6 +151,8 @@ fn conformance(
     certification: CertificationPolicy,
     cancel: &Cancel,
 ) -> ProtocolOutcome<ConformanceResult, Binding<()>> {
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
     let mut boundary: ProviderBoundary<'_, Asked, ConformanceResult> = ProviderBoundary::new();
     boundary
         .register(
@@ -164,7 +173,7 @@ fn conformance(
         &asked,
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }
 
@@ -174,6 +183,8 @@ fn realizability(
     certification: CertificationPolicy,
     cancel: &Cancel,
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
     let mut boundary: ProviderBoundary<'_, Asked, EngineResult> = ProviderBoundary::new();
     let engine = FslEngine::new(fixture.package(), |_: &Binding<()>| {
         EngineRequest::Realizability(Box::new(fixture.request()))
@@ -198,7 +209,7 @@ fn realizability(
         &asked,
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }
 
@@ -207,7 +218,9 @@ fn direct(
     fixture: &Realizability,
     cancel: &Cancel,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
-    check_protocol(item(fixture).request, cancel)
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
+    check_protocol(item(fixture).request, &mut context)
 }
 
 fn unbound_bound() -> Vec<UnboundCapacity> {
@@ -327,14 +340,19 @@ fn a_bound_symbolic_capacity_is_decided_by_fsl_with_the_bound_and_its_record_car
         projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
-    let outcome = check_protocol(direct_item.request, &cancel).expect("checks");
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
+    let outcome = check_protocol(direct_item.request, &mut context).expect("checks");
     let settled = fsl_replay::settle_protocol_check(
         outcome,
-        &limits,
-        &direct_item.certificate,
+        fsl_replay::ProtocolSettlementRequest {
+            limits: &limits,
+            certificate: &direct_item.certificate,
+            clocks: direct_item.clocks,
+            replay: direct_item.replay,
+        },
         &mut output_admission,
-        &cancel,
-        direct_item.replay,
+        &mut context,
     )
     .expect("the protocol outcome settles");
     assert_same_record(result.record(), &settled);
@@ -392,11 +410,14 @@ fn assert_unsupported_symbolic_queue_capacity(
         panic!("FSL settles the item");
     };
     assert_eq!(result.truth(), Truth::Unavailable);
-    let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
+    let Some(found) = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+    else {
         panic!("a realizability result");
     };
-    let AnalysisOutcome::Unsupported(cause) = &found.outcome else {
-        panic!("FSL's unsupported outcome: {:?}", found.outcome);
+    let AnalysisOutcome::Unsupported(cause) = found else {
+        panic!("FSL's unsupported outcome: {found:?}");
     };
     assert_eq!(cause.slug, UnsupportedSlug::SymbolicQueueCapacity);
     assert_eq!(cause.detail.as_deref(), Some("Bound"));

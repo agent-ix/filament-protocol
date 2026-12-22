@@ -11,9 +11,7 @@ mod support {
 use filament_protocol::disposition::{
     request_discharge, DischargeStatus, LoopProof, UnsupportedCause,
 };
-use filament_protocol::dynamics::{
-    assess_loops, LoopBoundViolation, LoopEvent, LoopFact,
-};
+use filament_protocol::dynamics::{assess_loops, LoopBoundViolation, LoopEvent, LoopFact};
 use ix_trace_rs::trace;
 use support::dynamic::{at, workflow, Dynamic};
 
@@ -26,12 +24,7 @@ struct Summary {
     violation: Option<LoopBoundViolation>,
 }
 
-fn run(
-    dynamic: &Dynamic,
-    control: &str,
-    iterations: usize,
-    exit: bool,
-) -> Summary {
+fn run(dynamic: &Dynamic, control: &str, iterations: usize, exit: bool) -> Summary {
     let mut events = vec![LoopEvent::Iteration; iterations];
     if exit {
         events.push(LoopEvent::Exit);
@@ -49,12 +42,8 @@ fn run(
         .collect();
     let owner = support::limits::Owner::new(filament_exact::Cancel::new());
     let context = owner.context();
-    let mut assessed = assess_loops(
-        dynamic.linked().declarations(),
-        &facts,
-        &context,
-    )
-    .expect("declared");
+    let mut assessed =
+        assess_loops(dynamic.linked().declarations(), &facts, &context).expect("declared");
     assert_eq!(assessed.len(), 1);
     let assessment = assessed.remove(0);
     Summary {
@@ -230,7 +219,7 @@ fn a_loop_that_exits_within_its_maximum_is_still_undischarged() {
     let declaration = dynamic
         .linked()
         .declarations()
-        .loop_at(&assessment.control)
+        .loop_at(&dynamic.named("control", "Bounded"))
         .expect("declared");
     assert_eq!(
         LoopProof::of(declaration).status,
@@ -297,20 +286,12 @@ fn a_workflow_identity_fsl_cannot_key_refuses_the_history() {
         let fact = LoopFact {
             at: at(1),
             control: dynamic.named("control", "Free"),
-            workflow: WorkflowInstanceId::new(
-                identity,
-                "w",
-                &context,
-            )
-            .expect("workflow identity fits"),
+            workflow: WorkflowInstanceId::new(identity, "w", &context)
+                .expect("workflow identity fits"),
             repeat_ordinals: Vec::new(),
             event: LoopEvent::Iteration,
         };
-        assess_loops(
-            dynamic.linked().declarations(),
-            &[fact],
-            &context,
-        ).map(|_| ())
+        assess_loops(dynamic.linked().declarations(), &[fact], &context).map(|_| ())
     };
     assert_eq!(
         refused(b"\xff\xfe"),
