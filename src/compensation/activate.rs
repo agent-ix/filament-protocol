@@ -2,8 +2,8 @@
 //! Exact trigger/capture/anchor activation over FObs owner facts.
 
 use filament_contract_model::{CheckedNodeId, CheckedSemanticNodeV2};
-use filament_observation::authority::{OpenClosed, completeness, observation};
-use fsl_package::protocol_view::{ChoiceVisibility, ViewRefusal, choice_visibility};
+use filament_observation::authority::{completeness, observation, OpenClosed};
+use fsl_package::protocol_view::{choice_visibility, ChoiceVisibility, ViewRefusal};
 
 use crate::ids::{EffectId, RoleInstanceId, WorkflowInstanceId};
 

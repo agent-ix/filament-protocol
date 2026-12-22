@@ -17,15 +17,15 @@ use filament_exact::NodeKey;
 use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
 use fsl_eval::context::EvalContext;
 use fsl_package::protocol_view::{
-    ControlOperation, Delivery, ProtocolView, QueueCapacity, await_anchor, channel_endpoints,
-    choice_visibility, control_operation, delivery, queue_capacity,
+    await_anchor, channel_endpoints, choice_visibility, control_operation, delivery,
+    queue_capacity, ControlOperation, Delivery, ProtocolView, QueueCapacity,
 };
 use fsl_package::wire_id::WireGraph;
 use fsl_package::{
-    ProtocolOccurrenceSchema, RoleReplication, protocol_occurrence_schemas_from_read,
+    protocol_occurrence_schemas_from_read, ProtocolOccurrenceSchema, RoleReplication,
 };
 
-use crate::link::{LinkRefusal, argument, node, reference};
+use crate::link::{argument, node, reference, LinkRefusal};
 
 /// One authored role. The replication is FSL's own `RoleReplication`, read
 /// through its occurrence schema: a static role is [`RoleReplication::Static`]

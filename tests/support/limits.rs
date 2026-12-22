@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use filament_eval::StorageLimits;
-use filament_exact::{Bounds, Cancel, ValueLimits};
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
 
 static BOUNDS: OnceLock<Bounds> = OnceLock::new();
@@ -46,4 +46,9 @@ pub fn context_for(bounds: &Bounds) -> EvalContext<'_> {
             pending: "storage.pending_bytes",
         },
     )
+}
+
+/// One caller-owned budget for temporary fixture construction.
+pub fn storage() -> StorageBudget {
+    StorageBudget::new(StorageClass::Builder, 1 << 20)
 }

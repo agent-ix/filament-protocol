@@ -464,14 +464,7 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
         asked
     };
     let record = |entry| {
-        assess(
-            &evidence,
-            &producer,
-            clause,
-            &asked(entry),
-            &mut context(),
-        )
-        .expect("record")
+        assess(&evidence, &producer, clause, &asked(entry), &mut context()).expect("record")
     };
     let held = record(Some(Valuation::True));
     let broken = record(Some(Valuation::False));

@@ -382,9 +382,7 @@ fn an_empty_registry_settles_a_finite_replay_claim_unsupported() {
         &mut boundary,
         fixture.linked().declarations(),
         &replay_claim(&fixture),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -550,9 +548,7 @@ fn standin_outcome(result: Sentinel) -> ProtocolOutcome<Sentinel, support::stand
         &mut boundary,
         dynamic.linked().declarations(),
         &request(&dynamic, ProtocolClaimKind::FiniteReplay, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     )

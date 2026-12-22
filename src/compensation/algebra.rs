@@ -9,10 +9,10 @@ use std::num::NonZeroU32;
 use filament_exact::Stop;
 use fsl_eval::context::EvalContext;
 
-use crate::ByteDigest;
 use crate::ids::{
     AttemptId, CommitId, DefinitionId, DeliveryId, EffectId, ReceiveId, RegistrationId, SendId,
 };
+use crate::ByteDigest;
 
 use super::purity::PureAssessment;
 use super::recovery::{PopulationRequirement, RelationSelection};
@@ -74,7 +74,11 @@ impl Default for Limits {
 }
 
 const fn min(left: usize, right: usize) -> usize {
-    if left < right { left } else { right }
+    if left < right {
+        left
+    } else {
+        right
+    }
 }
 
 /// Resource dimension refused before the next retained allocation.

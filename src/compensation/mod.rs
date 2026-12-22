@@ -80,7 +80,11 @@ impl Default for Limits {
 }
 
 const fn min(left: usize, right: usize) -> usize {
-    if left < right { left } else { right }
+    if left < right {
+        left
+    } else {
+        right
+    }
 }
 
 /// One already-assessed atomic fact set offered to the aggregate boundary.

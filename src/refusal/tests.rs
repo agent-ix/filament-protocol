@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-011: shared operation/claim outcomes and typed refusal foundations.
 
-use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use super::cause::EmptySourceContractField;
 use crate::refusal::catalog::{
-    CatalogDigest, CatalogDigestUnavailable, CatalogSelection, REGISTRY, RetainedBytes,
-    UNREGISTERED_CODE, UNSUPPORTED_SOURCE_CONTRACT, audit, lookup,
+    audit, lookup, CatalogDigest, CatalogDigestUnavailable, CatalogSelection, RetainedBytes,
+    REGISTRY, UNREGISTERED_CODE, UNSUPPORTED_SOURCE_CONTRACT,
 };
 use crate::refusal::{
-    AffectedIdentity, CONTRACT as REFUSAL_CONTRACT, CauseDetail, InvertedSpan, Location,
-    PartialOutput, Prerequisite, PrerequisiteState, ProtocolCause, ProtocolCauseKind,
-    ProtocolRefusal, ProtocolStage, RefusalAxis, RefusalCause, RefusalDomain, Rendering,
-    SourceCause, SourceContract, SourceField, SourceLocation, StageDomainMismatch, Unavailability,
-    UnsupportedSourceContract,
+    AffectedIdentity, CauseDetail, InvertedSpan, Location, PartialOutput, Prerequisite,
+    PrerequisiteState, ProtocolCause, ProtocolCauseKind, ProtocolRefusal, ProtocolStage,
+    RefusalAxis, RefusalCause, RefusalDomain, Rendering, SourceCause, SourceContract, SourceField,
+    SourceLocation, StageDomainMismatch, Unavailability, UnsupportedSourceContract,
+    CONTRACT as REFUSAL_CONTRACT,
 };
 use crate::{ClaimOutcome, OperationOutcome};
 use ix_trace_rs::trace;
@@ -256,17 +256,15 @@ fn tc_011_source_causes_require_exact_contract_before_interpretation() {
     assert_eq!(exact.code().as_bytes(), b"owner-code");
 
     let changed = SourceContract::new(b"owner/contract", b"2").expect("changed contract");
-    assert!(
-        SourceCause::retain(
-            &selected,
-            changed,
-            b"owner-code",
-            SourceField::Unavailable,
-            SourceField::Unavailable,
-            CauseDetail::NoneOffered,
-        )
-        .is_err()
-    );
+    assert!(SourceCause::retain(
+        &selected,
+        changed,
+        b"owner-code",
+        SourceField::Unavailable,
+        SourceField::Unavailable,
+        CauseDetail::NoneOffered,
+    )
+    .is_err());
 
     let unknown_contract =
         SourceContract::new(b"future/contract", b"99").expect("well-formed unknown contract");

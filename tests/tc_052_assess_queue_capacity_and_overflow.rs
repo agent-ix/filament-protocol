@@ -416,9 +416,7 @@ fn a_symbolic_capacity_is_carried_unchanged_through_link_and_dispatch_not_steppe
         &mut boundary,
         declarations,
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );

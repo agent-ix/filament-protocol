@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 
 use filament_protocol::bounds::inventory::{
     production_entries, production_inventory, production_sources, AccountingFault, BoundaryCase,
-    Budget, BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory,
-    InventoryEntry, InventoryError, LimitAuthority, OperationOutcome, ResourceAccountant,
-    SourceSite, Termination,
+    Budget, BudgetDimension, BudgetError, ChargeError, IncompleteCode, Inventory, InventoryEntry,
+    InventoryError, LimitAuthority, OperationOutcome, ResourceAccountant, SourceSite, Termination,
 };
 use filament_protocol::bounds::{Clock, Phase, SiteId, SiteKind};
 use filament_protocol::repro::ToolchainIdentity;

@@ -36,8 +36,8 @@ use filament_contract_model::{
 use fsl_eval::context::EvalContext;
 use fsl_package::checked_views::temporal_subject;
 use fsl_package::protocol_view::{
-    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal, causal_relation,
-    control_operation, delivery, locus, protocol_view, temporal_binding,
+    causal_relation, control_operation, delivery, locus, protocol_view, temporal_binding,
+    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal,
 };
 
 /// A consumer-owned refusal produced while linking an admitted protocol.
@@ -142,13 +142,11 @@ fn integer(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
-    let [
-        CheckedTerm::Literal {
-            value_kind: LiteralKind::Integer,
-            value,
-            ..
-        },
-    ] = members.as_slice()
+    let [CheckedTerm::Literal {
+        value_kind: LiteralKind::Integer,
+        value,
+        ..
+    }] = members.as_slice()
     else {
         return None;
     };

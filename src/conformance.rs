@@ -19,7 +19,7 @@
 use filament_checked::model::capability::Capability;
 use filament_exact::Stop;
 use fsl_analyze::analyze::{
-    Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items, derived_protocol_item,
+    analyze_items, derived_protocol_item, Engines, ProtocolDiagnosticSource, ProtocolItem,
 };
 use fsl_analyze::model_check::manifest::descriptor;
 use fsl_analyze::zone_check::manifest as zone_manifest;

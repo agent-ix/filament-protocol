@@ -14,8 +14,8 @@ use std::path::Path;
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_eval::CallFailure;
 use filament_exact::{
-    from_admitted, CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer,
-    NodeKey, Quantity, Rational, Value, ValueType,
+    from_admitted, CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer, NodeKey,
+    Quantity, Rational, Value, ValueType,
 };
 use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
 use filament_protocol::compensation::algebra::{
@@ -445,11 +445,7 @@ fn no_source_names_the_retired_state_module() {
     );
     assert!(files.len() > 10);
     for (path, text) in &files {
-        for retired in [
-            "StateView",
-            "EvaluationReport",
-            "state::evaluate_v2",
-        ] {
+        for retired in ["StateView", "EvaluationReport", "state::evaluate_v2"] {
             let named = text
                 .lines()
                 .filter(|line| !line.trim_start().starts_with("//"))

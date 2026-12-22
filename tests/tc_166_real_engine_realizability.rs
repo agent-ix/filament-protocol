@@ -153,9 +153,7 @@ fn a_request_of_another_kind_than_the_claim_is_refused_with_fsls_inapplicable_ki
         fixture.clause(),
         |form, name| fixture.named(form, name),
     );
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 0,
-    });
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 });
     let ProtocolOutcome::Settled(ClaimSettlement::Disposition(Disposition::Refused(refused))) =
         dispatch(
             &mut boundary,

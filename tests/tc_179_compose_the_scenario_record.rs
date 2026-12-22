@@ -14,22 +14,22 @@ use std::{cell::Cell, convert::Infallible};
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseLists};
 use filament_protocol::conformance::{
-    ConformanceResult, FslProtocolCheck, engine_descriptor as conformance_descriptor,
+    engine_descriptor as conformance_descriptor, ConformanceResult, FslProtocolCheck,
 };
 use filament_protocol::dispatch::{
-    BackendResult, Binding, ClaimDisposition, ClaimRequest, DispositionRefusal, Fragment,
-    ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch, dispatch_claims,
+    dispatch, dispatch_claims, BackendResult, Binding, ClaimDisposition, ClaimRequest,
+    DispositionRefusal, Fragment, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
 };
 use filament_protocol::disposition::ClaimSettlement;
-use filament_protocol::engine::{EngineRequest, EngineResult, FslEngine, engine_descriptor};
+use filament_protocol::engine::{engine_descriptor, EngineRequest, EngineResult, FslEngine};
 use filament_protocol::outcome::OperationOutcome;
-use filament_protocol::scenario::{Scenario, Unexecuted, compose};
+use filament_protocol::scenario::{compose, Scenario, Unexecuted};
 use filament_protocol::version_lock::{EntryKey, ManifestEntry, VersionLockManifest};
-use fsl_analyze::analyze::{EngineBounds, ProtocolItem, checked_model_subject};
+use fsl_analyze::analyze::{checked_model_subject, EngineBounds, ProtocolItem};
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::protocol_analysis::ProjectionRequest;
-use fsl_foundation::BackendId;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::BackendId;
 use fsl_replay::protocol_analysis::{ProjectionBoundsDraft, RunBudget};
 use fsl_replay::{
     Cancel, CertificationPolicy, ModelCheckItem, ModelCheckLimits, OwnedCheckItem,
@@ -38,12 +38,12 @@ use fsl_replay::{
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
-    ClaimOutcome, INTAKE_CONTRACT, Integration, ResolutionState, ScenarioEvidence,
-    write_scenario_evidence,
+    write_scenario_evidence, ClaimOutcome, Integration, ResolutionState, ScenarioEvidence,
+    INTAKE_CONTRACT,
 };
 use quoin_evidence::{EvidenceSource, MemoryEvidence};
 use support::dynamic::Dynamic;
-use support::projection::{CANCELLED, PICK, assessed_root, claim, claim_of, worked};
+use support::projection::{assessed_root, claim, claim_of, worked, CANCELLED, PICK};
 use support::realizability::Realizability;
 
 type Request = ClaimRequest<Infallible, (), CheckedNodeId>;

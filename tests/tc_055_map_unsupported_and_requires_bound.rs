@@ -105,9 +105,7 @@ fn each_adr_listed_cause_is_carried_by_its_fsl_name_with_the_constructs_node() {
         let settled = settle_claims(
             &mut standin,
             &[premises(&claim)],
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -162,9 +160,7 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
             settle_claims(
                 &mut standin,
                 &requests,
-                &mut OutputAdmission::new(OutputAdmissionLimits {
-                    output_bytes: 0,
-                }),
+                &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
                 CertificationPolicy::AdmitAny,
                 &Cancel::new(),
             ),
@@ -274,9 +270,7 @@ fn an_unrecognised_cause_is_retained_unchanged_and_mapped_to_no_known_cause() {
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -344,9 +338,7 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -389,9 +381,7 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -461,9 +451,7 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
                 calls: Vec::new(),
             },
             &claims,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         )

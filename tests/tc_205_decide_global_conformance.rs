@@ -320,9 +320,7 @@ fn a_deadlock_whose_counterexample_fsl_cannot_replay_is_not_reported_violated() 
 fn an_empty_registry_settles_the_claim_unsupported_naming_the_capability() {
     let fixture = Realizability::worked(PICK, CANCELLED);
     let mut empty = Boundary::new();
-    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits {
-        output_bytes: 0,
-    });
+    let mut output_admission = OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 });
     let outcome = dispatch(
         &mut empty,
         fixture.linked().declarations(),

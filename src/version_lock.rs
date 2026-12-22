@@ -17,7 +17,6 @@
 use core::{fmt, marker::PhantomData};
 use std::time::Duration;
 
-use crate::ByteDigest;
 use crate::bounds::inventory::{
     self, AccountingFault, Budget, BudgetDimension, BudgetError, ChargeError, ResourceAccountant,
     SourceSite,
@@ -28,6 +27,7 @@ use crate::refusal::catalog::{self, CatalogSelection, RetainedBytes};
 use crate::refusal::{
     AffectedIdentity, ProtocolCause, ProtocolRefusal, ProtocolStage, RefusalAxis, Unavailability,
 };
+use crate::ByteDigest;
 
 #[cfg(test)]
 mod tests;

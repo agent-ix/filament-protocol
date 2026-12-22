@@ -26,16 +26,16 @@ use core::ops::RangeInclusive;
 
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Integer, Stop};
-use filament_observation::Anchor;
 use filament_observation::authority::{
-    BoundaryRef, OpenClosed, completeness, observation, progress,
+    completeness, observation, progress, BoundaryRef, OpenClosed,
 };
+use filament_observation::Anchor;
 use fsl_eval::context::EvalContext;
 
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::compensation::purity::PureAssessment;
 use crate::declarations::{AwaitDeclaration, Declarations};
-use crate::dynamics::{HistoryRefusal, ObservationRef, bind_occurrence};
+use crate::dynamics::{bind_occurrence, HistoryRefusal, ObservationRef};
 use crate::ids::WorkflowInstanceId;
 use crate::observation_link::{Basis, Link, Unlinked};
 use crate::slot::SlotOutcome;

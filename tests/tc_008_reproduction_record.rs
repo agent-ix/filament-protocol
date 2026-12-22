@@ -10,9 +10,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, OperationOutcome, ResourceAccountant,
-};
 use filament_protocol::repro::{
     CorpusIdentity, ReproductionInputKind, ReproductionInputs, ReproductionRecord,
     ReproductionRefusal, Seed, ToolchainIdentity,
@@ -23,11 +20,21 @@ const TOOLCHAIN_BYTES: &[u8] = b"rustc-1.98.0-x86_64-unknown-linux-gnu";
 const CORPUS_BYTES: &[u8] = b"corpus:9f2c1ad4";
 
 fn toolchain() -> ToolchainIdentity {
-    ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0 (x86_64-unknown-linux-gnu)")
+    ToolchainIdentity::new(
+        TOOLCHAIN_BYTES,
+        "rustc 1.98.0 (x86_64-unknown-linux-gnu)",
+        &support::limits::context(),
+    )
+    .expect("toolchain identity")
 }
 
 fn corpus() -> CorpusIdentity {
-    CorpusIdentity::new(CORPUS_BYTES, "protocol corpus 9f2c1ad4")
+    CorpusIdentity::new(
+        CORPUS_BYTES,
+        "protocol corpus 9f2c1ad4",
+        &support::limits::context(),
+    )
+    .expect("corpus identity")
 }
 
 fn complete_inputs() -> ReproductionInputs {
@@ -117,7 +124,12 @@ fn tc_008_seed_toolchain_corpus_are_typed_fields() {
 
     // Identity bytes are retained unchanged — no trim, case fold or
     // normalisation on the way in.
-    let padded = ToolchainIdentity::new(b"  rustc-1.98.0  ", "rustc 1.98.0");
+    let padded = ToolchainIdentity::new(
+        b"  rustc-1.98.0  ",
+        "rustc 1.98.0",
+        &support::limits::context(),
+    )
+    .expect("padded toolchain identity");
     assert_eq!(padded.bytes(), b"  rustc-1.98.0  ");
     assert_ne!(padded.bytes(), TOOLCHAIN_BYTES);
 
@@ -182,7 +194,10 @@ fn tc_008_absent_corpus_identity_refuses_with_its_own_code() {
 fn tc_008_empty_toolchain_identity_refuses_distinctly_from_absent() {
     let refusal = ReproductionInputs::nothing_offered()
         .with_seed(Seed::new(7))
-        .with_toolchain(ToolchainIdentity::new(b"", "rustc (unknown)"))
+        .with_toolchain(
+            ToolchainIdentity::new(b"", "rustc (unknown)", &support::limits::context())
+                .expect("empty identity is still constructible"),
+        )
         .with_corpus(corpus())
         .record()
         .expect_err("a present-but-vacuous toolchain identity is not an identity");
@@ -206,7 +221,10 @@ fn tc_008_empty_corpus_identity_refuses_distinctly_from_absent() {
     let refusal = ReproductionInputs::nothing_offered()
         .with_seed(Seed::new(7))
         .with_toolchain(toolchain())
-        .with_corpus(CorpusIdentity::new(b"", "corpus (unknown)"))
+        .with_corpus(
+            CorpusIdentity::new(b"", "corpus (unknown)", &support::limits::context())
+                .expect("empty identity is still constructible"),
+        )
         .record()
         .expect_err("a present-but-vacuous corpus identity is not an identity");
 
@@ -274,10 +292,14 @@ fn tc_008_two_different_identities_never_compare_equal() {
             ReproductionInputKind::Toolchain,
             ReproductionInputs::nothing_offered()
                 .with_seed(Seed::new(0x5eed_0000_0000_0001))
-                .with_toolchain(ToolchainIdentity::new(
-                    b"rustc-1.99.0-x86_64-unknown-linux-gnu",
-                    "rustc 1.98.0 (x86_64-unknown-linux-gnu)",
-                ))
+                .with_toolchain(
+                    ToolchainIdentity::new(
+                        b"rustc-1.99.0-x86_64-unknown-linux-gnu",
+                        "rustc 1.98.0 (x86_64-unknown-linux-gnu)",
+                        &support::limits::context(),
+                    )
+                    .expect("toolchain mutant"),
+                )
                 .with_corpus(corpus())
                 .record()
                 .expect("toolchain mutant"),
@@ -287,10 +309,14 @@ fn tc_008_two_different_identities_never_compare_equal() {
             ReproductionInputs::nothing_offered()
                 .with_seed(Seed::new(0x5eed_0000_0000_0001))
                 .with_toolchain(toolchain())
-                .with_corpus(CorpusIdentity::new(
-                    b"corpus:9f2c1ad5",
-                    "protocol corpus 9f2c1ad4",
-                ))
+                .with_corpus(
+                    CorpusIdentity::new(
+                        b"corpus:9f2c1ad5",
+                        "protocol corpus 9f2c1ad4",
+                        &support::limits::context(),
+                    )
+                    .expect("corpus mutant"),
+                )
                 .record()
                 .expect("corpus mutant"),
         ),
@@ -327,15 +353,32 @@ fn tc_008_two_different_identities_never_compare_equal() {
 #[trace("TC-008", "FR-011-AC-2")]
 fn tc_008_display_text_is_not_identity() {
     // Equal bytes, different display text: the same toolchain.
-    let rendered_one = ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0");
-    let rendered_two = ToolchainIdentity::new(TOOLCHAIN_BYTES, "Rust 1.98 (release build)");
+    let rendered_one =
+        ToolchainIdentity::new(TOOLCHAIN_BYTES, "rustc 1.98.0", &support::limits::context())
+            .expect("rendered toolchain");
+    let rendered_two = ToolchainIdentity::new(
+        TOOLCHAIN_BYTES,
+        "Rust 1.98 (release build)",
+        &support::limits::context(),
+    )
+    .expect("second rendered toolchain");
     assert_eq!(rendered_one, rendered_two);
     assert_eq!(rendered_one.cmp(&rendered_two), std::cmp::Ordering::Equal);
     assert_ne!(rendered_one.to_string(), rendered_two.to_string());
 
     // Different bytes, equal display text: different toolchains.
-    let bytes_one = CorpusIdentity::new(b"corpus:aaaa", "protocol corpus");
-    let bytes_two = CorpusIdentity::new(b"corpus:bbbb", "protocol corpus");
+    let bytes_one = CorpusIdentity::new(
+        b"corpus:aaaa",
+        "protocol corpus",
+        &support::limits::context(),
+    )
+    .expect("first corpus");
+    let bytes_two = CorpusIdentity::new(
+        b"corpus:bbbb",
+        "protocol corpus",
+        &support::limits::context(),
+    )
+    .expect("second corpus");
     assert_ne!(bytes_one, bytes_two);
     assert_eq!(bytes_one.to_string(), bytes_two.to_string());
 
@@ -343,7 +386,14 @@ fn tc_008_display_text_is_not_identity() {
     let rendered_record = ReproductionInputs::nothing_offered()
         .with_seed(Seed::new(0x5eed_0000_0000_0001))
         .with_toolchain(rendered_two)
-        .with_corpus(CorpusIdentity::new(CORPUS_BYTES, "a different rendering"))
+        .with_corpus(
+            CorpusIdentity::new(
+                CORPUS_BYTES,
+                "a different rendering",
+                &support::limits::context(),
+            )
+            .expect("alternate corpus rendering"),
+        )
         .record()
         .expect("record with different display text");
     assert_eq!(complete_record(), rendered_record);
@@ -454,66 +504,4 @@ fn tc_008_reproduction_module_contains_no_default_or_fallback_read() {
         );
     }
     assert!(scanned > 100, "source scan read only {scanned} code lines");
-}
-
-#[test]
-#[trace("TC-008", "TC-009", "NFR-002-AC-1", "NFR-002-AC-3")]
-fn tc_009_reproduction_identities_charge_before_retention() {
-    let inventory = production_inventory().expect("production inventory");
-    let display = "rustc 1.98.0";
-    let retained = TOOLCHAIN_BYTES.len() + display.len();
-
-    let short = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, retained - 1)
-        .expect("positive one-short input grant")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive allocation grant");
-    let mut resources = ResourceAccountant::new(short, &inventory);
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(TOOLCHAIN_BYTES, display, &mut resources),
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::InputByte
-                && value.requested() == retained
-    ));
-    assert_eq!(
-        resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        0
-    );
-
-    let two_inputs = retained
-        .checked_mul(2)
-        .expect("bounded reproduction fixture");
-    let one_allocation = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, two_inputs)
-        .expect("positive two-input grant")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive one-allocation grant");
-    let mut resources = ResourceAccountant::new(one_allocation, &inventory);
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(TOOLCHAIN_BYTES, display, &mut resources),
-        OperationOutcome::Completed(_)
-    ));
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(TOOLCHAIN_BYTES, display, &mut resources),
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::AccountedAllocation
-                && value.consumed() == 1
-                && value.requested() == 1
-    ));
-
-    let corpus_retained = CORPUS_BYTES.len() + "corpus".len();
-    let exact = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, corpus_retained)
-        .expect("positive exact corpus grant")
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("positive exact allocation grant");
-    let mut fresh = ResourceAccountant::new(exact, &inventory);
-    let OperationOutcome::Completed(identity) =
-        CorpusIdentity::new_bounded(CORPUS_BYTES, "corpus", &mut fresh)
-    else {
-        panic!("fresh exact corpus budget must complete");
-    };
-    assert_eq!(identity.bytes(), CORPUS_BYTES);
 }

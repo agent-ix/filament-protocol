@@ -75,7 +75,11 @@ impl Default for Limits {
 }
 
 const fn min(left: usize, right: usize) -> usize {
-    if left < right { left } else { right }
+    if left < right {
+        left
+    } else {
+        right
+    }
 }
 
 /// Retained state identity and canonical value bytes.

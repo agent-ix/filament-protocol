@@ -11,12 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use filament_contract_model::{
-    CheckedPackageEvidence, ClockConfiguration, ClockExactNumber, NativeJoinBudget,
-};
-use fsl_command::checked_handoff::{CheckedHandoffRequest, Corpus, evidence, write};
+use filament_contract_model::{CheckedPackageEvidence, ClockConfiguration, ClockExactNumber};
+use filament_exact::Cancel;
+use fsl_command::checked_handoff::{evidence, write, CheckedHandoffRequest, Corpus};
 use fsl_command::package_inputs::{ClockSelection, Request};
-use fsl_package::NativeJoinLimits;
 
 /// The directory of the units this repository authored.
 const OWN_DIR: &str = concat!(
@@ -125,16 +123,6 @@ fn recipe(kind: &str) -> (&'static str, Vec<(&'static str, ClockConfiguration)>)
     }
 }
 
-/// The finite native-join ceilings every test pass states for itself: 2^20
-/// work steps and 2^20 logical storage units, the values FSL's own handoff
-/// example uses (FSL FR-531 gives a fixture no default).
-const NATIVE_JOIN: NativeJoinLimits = NativeJoinLimits::new(1 << 20, 1 << 20);
-
-/// A new native-join budget of [`NATIVE_JOIN`] for one pass.
-pub fn join_budget() -> NativeJoinBudget {
-    NATIVE_JOIN.budget()
-}
-
 /// The request for the package of `kind`.
 pub fn request(kind: &str, corpus: Corpus) -> CheckedHandoffRequest {
     let (unit, clocks) = recipe(kind);
@@ -158,7 +146,8 @@ pub fn request(kind: &str, corpus: Corpus) -> CheckedHandoffRequest {
             out: None,
         },
         corpus,
-        native_join: NATIVE_JOIN,
+        bounds: super::limits::bounds_with_cancel(Cancel::new()),
+        storage: super::limits::storage(),
     }
 }
 

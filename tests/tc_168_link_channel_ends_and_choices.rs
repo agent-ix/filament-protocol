@@ -106,9 +106,7 @@ fn the_backend_receives_each_channels_ends_and_message_type_as_linked() {
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );

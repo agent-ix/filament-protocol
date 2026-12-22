@@ -10,16 +10,16 @@
 use std::path::PathBuf;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits, CheckedPackageV2};
-use filament_exact::NodeKey;
-use filament_protocol::checked_package::{HandoffFiles, admit};
+use filament_exact::{Cancel, NodeKey};
+use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::disposition::Construct;
 use filament_protocol::dynamics::ObservationRef;
 use filament_protocol::ids::{MessageId, RoleInstanceId, WorkflowInstanceId};
-use filament_protocol::link::{LinkedProtocol, link};
+use filament_protocol::link::{link, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
 use fsl_package::wire_id::WireGraph;
 
-use super::handoff::{join_budget, request, written_request};
+use super::handoff::{request, written_request};
 
 /// The protocol: a static role `S`, one replicated role `R` of lifetime
 /// `{lifetime}`, eight channels over distinct routes and payloads, a join of
@@ -187,11 +187,13 @@ impl Dynamic {
             identities: &handoff.files["identities.json"],
             equality: &handoff.files["equality.json"],
         };
+        let bounds = super::limits::bounds_with_cancel(Cancel::new());
+        let context = super::limits::context_for(&bounds);
         let package = match admit(
             &files,
             &handoff.evidence,
             CheckedPackageReadLimits::bounded(),
-            &mut join_budget(),
+            &context,
         ) {
             Ok(admitted) => Box::new(admitted.package().clone()),
             Err(refusal) => panic!("the dynamic package is refused: {refusal}"),
@@ -204,7 +206,7 @@ impl Dynamic {
             .expect("a protocol clause")
             .node_id
             .clone();
-        let linked = link(&package, &clause).expect("the dynamic protocol links");
+        let linked = link(&package, &clause, &context).expect("the dynamic protocol links");
         Self {
             package,
             clause,
@@ -253,15 +255,19 @@ impl Dynamic {
 
     /// FSL's key for `node`.
     pub fn key(&self, node: &CheckedNodeId) -> NodeKey {
+        let bounds = super::limits::bounds_with_cancel(Cancel::new());
+        let storage = super::limits::storage();
         WireGraph::new(
             self.package
                 .resolved_graph()
                 .nodes
                 .iter()
                 .map(|n| &n.node_id),
+            &bounds,
+            &storage,
         )
         .expect("wire ids")
-        .key(node)
+        .key(node, &bounds, &storage)
         .expect("key")
     }
 }
@@ -276,15 +282,16 @@ pub fn at(position: u64) -> ObservationRef {
 
 /// The role instance the observation names `name`.
 pub fn instance(name: &str) -> RoleInstanceId {
-    RoleInstanceId::new(name.as_bytes(), name)
+    RoleInstanceId::new(name.as_bytes(), name, &super::limits::context()).expect("role identity")
 }
 
 /// The message named `name`.
 pub fn message(name: &str) -> MessageId {
-    MessageId::new(name.as_bytes(), name)
+    MessageId::new(name.as_bytes(), name, &super::limits::context()).expect("message identity")
 }
 
 /// The workflow instance named `name`.
 pub fn workflow(name: &str) -> WorkflowInstanceId {
-    WorkflowInstanceId::new(name.as_bytes(), name)
+    WorkflowInstanceId::new(name.as_bytes(), name, &super::limits::context())
+        .expect("workflow identity")
 }

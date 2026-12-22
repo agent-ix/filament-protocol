@@ -21,9 +21,9 @@ use filament_checked::model::capability::Capability;
 use filament_contract_model::CheckedNodeId;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::BackendId;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::BackendId;
 use fsl_package::protocol_view::Delivery;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
@@ -34,13 +34,13 @@ use fsl_route::{BackendDescriptor, Candidate, CandidateOutcome, RegistrationRefu
 use ix_trace_rs::implements;
 
 use crate::assume_guarantee::AssumeGuaranteeRequest;
-use crate::composition::{CompositionOutcome, Premise, decide};
+use crate::composition::{decide, CompositionOutcome, Premise};
 use crate::declarations::{ChannelDeclaration, Declarations, Ordering, RoleDeclaration};
 use crate::disposition::{
-    ClaimSettlement, Disposition, FslBoundary, UnsupportedCause, UnsupportedDisposition, Warning,
-    settle_claim,
+    settle_claim, ClaimSettlement, Disposition, FslBoundary, UnsupportedCause,
+    UnsupportedDisposition, Warning,
 };
-use crate::refinement::{RefinementOutcome, RefinementRequest, decide as decide_refinement};
+use crate::refinement::{decide as decide_refinement, RefinementOutcome, RefinementRequest};
 use crate::refusal::ProtocolCauseKind;
 
 /// The claim kinds this module dispatches.

@@ -6,16 +6,16 @@ use std::num::NonZeroU32;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_protocol::checked_package::{HandoffFiles, admit};
+use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::compensation::activate::{
-    Activation, Binding, ChoiceVisibilityEvidence, Guard, IdentityAxis, TriggerEvidence,
-    assess as assess_activation,
+    assess as assess_activation, Activation, Binding, ChoiceVisibilityEvidence, Guard,
+    IdentityAxis, TriggerEvidence,
 };
 use filament_protocol::compensation::algebra::{
-    AttemptAdmission, AttemptFact, AttemptLedger, AttemptOutcome, AuthoredOrder, CausalEdge,
-    CompensationEffectFact, Definition, EffectDisposition, ForwardFact, Limits as AlgebraLimits,
-    Milestone, MissingOrderingInput, OrderingViolation, RecoveryRelationOutcome, Registry,
-    Resource as AlgebraResource, assess_ordering,
+    assess_ordering, AttemptAdmission, AttemptFact, AttemptLedger, AttemptOutcome, AuthoredOrder,
+    CausalEdge, CompensationEffectFact, Definition, EffectDisposition, ForwardFact,
+    Limits as AlgebraLimits, Milestone, MissingOrderingInput, OrderingViolation,
+    RecoveryRelationOutcome, Registry, Resource as AlgebraResource,
 };
 use filament_protocol::compensation::purity::{Capability, CapabilityInventory, PureAssessment};
 use filament_protocol::compensation::recovery::{
@@ -23,15 +23,15 @@ use filament_protocol::compensation::recovery::{
     State,
 };
 use filament_protocol::compensation::{
-    Availability, Limits as CompositionLimits, Parts, Resource as CompositionResource,
-    UnavailableCause, compose,
+    compose, Availability, Limits as CompositionLimits, Parts, Resource as CompositionResource,
+    UnavailableCause,
 };
 use filament_protocol::ids::{
     AttemptId, CommitId, DefinitionId, DeliveryId, EffectId, ReceiveId, RecoveryId, RegistrationId,
     RoleInstanceId, SendId, WorkflowInstanceId,
 };
 use fsl_command::checked_handoff::Corpus;
-use fsl_package::protocol_view::{ChoiceVisibility, ControlOperation, control_operation};
+use fsl_package::protocol_view::{control_operation, ChoiceVisibility, ControlOperation};
 use ix_trace_rs::trace;
 
 #[path = "support/handoff.rs"]
@@ -43,7 +43,7 @@ mod handoff;
 mod observation_owner;
 
 use handoff::{join_budget, written};
-use observation_owner::{ScopeViews, scope_views};
+use observation_owner::{scope_views, ScopeViews};
 
 #[derive(Default)]
 struct Surface {
@@ -241,19 +241,17 @@ fn tc_003_activation_is_independent_from_truth_and_absence() {
         .expect("reported unknown instance");
         assert_eq!(unknown.activation, Activation::ActivationUnknown);
     }
-    assert!(
-        assess_activation(
-            pure(&surface),
-            &selected,
-            &selected,
-            Guard::False,
-            TriggerEvidence::Absent,
-            &views.closure_closed,
-            &views.completeness_complete,
-        )
-        .expect("false guard is not a refusal")
-        .is_none()
-    );
+    assert!(assess_activation(
+        pure(&surface),
+        &selected,
+        &selected,
+        Guard::False,
+        TriggerEvidence::Absent,
+        &views.closure_closed,
+        &views.completeness_complete,
+    )
+    .expect("false guard is not a refusal")
+    .is_none());
 }
 
 /// Every selected binding axis is independently authoritative.
@@ -400,12 +398,10 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
         ForwardFact::Delivery(DeliveryId::new(b"delivery:duplicate", "duplicate")),
         ForwardFact::Attempt(AttemptId::new(b"attempt:failed", "failed")),
     ] {
-        assert!(
-            registry
-                .observe(pure(&surface), std::slice::from_ref(&definition), &fact)
-                .expect("bounded non-effect")
-                .is_empty()
-        );
+        assert!(registry
+            .observe(pure(&surface), std::slice::from_ref(&definition), &fact)
+            .expect("bounded non-effect")
+            .is_empty());
     }
 
     let created = registry

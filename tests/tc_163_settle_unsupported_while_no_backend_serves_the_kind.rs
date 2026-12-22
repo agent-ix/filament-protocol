@@ -101,9 +101,7 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -175,9 +173,7 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             &mut boundary,
             declarations,
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -195,9 +191,7 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
             &mut boundary,
             declarations,
             &named,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -232,9 +226,7 @@ fn a_backend_serving_only_refinement_is_sent_neither_claim() {
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -258,9 +250,7 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         )
@@ -280,9 +270,7 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         )
@@ -339,9 +327,7 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { output_bytes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );

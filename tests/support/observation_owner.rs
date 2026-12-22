@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared strict FObs owner fixtures for protocol integration tests.
 
-use filament_observation::StaticProducerBundle;
 use filament_observation::authority::{
     self, AuthoritySelection, Context, History, Limits as ObservationLimits, OpenClosed,
     SubjectSelection, TemporalBoundary,
 };
+use filament_observation::StaticProducerBundle;
 use filament_observation::{
-    AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest, Identity,
-    Member, NATIVE_LINKED_PACKAGE_FORMAT, ObservationBinding, PackageSelection,
-    QualifiedObservation, QualifiedSubject, ResourceLimits, ScopeKind, ScopeSelection,
-    SubjectIdentity, SubjectKind, ValueState, Visibility, admit,
+    admit, AdmissionOutcome, AdmissionRequest, AdmittedRecord, Anchor, ClockRange, Digest,
+    Identity, Member, ObservationBinding, PackageSelection, QualifiedObservation, QualifiedSubject,
+    ResourceLimits, ScopeKind, ScopeSelection, SubjectIdentity, SubjectKind, ValueState,
+    Visibility, NATIVE_LINKED_PACKAGE_FORMAT,
 };
 
 const ORDER_KIND: &str = "ix://agent-ix/commerce/type/Order";

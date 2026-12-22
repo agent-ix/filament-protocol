@@ -47,8 +47,8 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::stop_record::StopRecord;
-use fsl_package::RoleReplication;
 use fsl_package::wire_id::WireGraph;
+use fsl_package::RoleReplication;
 use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
 use fsl_replay::{
     ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, SettlementBasis,

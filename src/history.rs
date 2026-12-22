@@ -28,9 +28,9 @@ use crate::closure::{ClosureRefusal, CompleteGlobalConformance, ProtocolAssessme
 use crate::declarations::Declarations;
 use crate::disposition::Construct;
 use crate::dynamics::{
-    ChannelFact, ChannelOutcome, HistoryRefusal, JoinFact, JoinOutcome, LoopAssessment, LoopFact,
-    ObservationRef, RoleAssessment, RoleFact, assess_channels, assess_joins, assess_loops,
-    assess_roles,
+    assess_channels, assess_joins, assess_loops, assess_roles, ChannelFact, ChannelOutcome,
+    HistoryRefusal, JoinFact, JoinOutcome, LoopAssessment, LoopFact, ObservationRef,
+    RoleAssessment, RoleFact,
 };
 
 /// The facts of one finite observed history, by the axis they are about.
