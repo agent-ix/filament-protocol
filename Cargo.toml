@@ -48,22 +48,6 @@ jsonschema = { version = "=0.17.1", default-features = false, features = ["draft
 sha2 = "=0.10.9"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", branch = "main" }
 
-[patch."https://github.com/agent-ix/filament-exact"]
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec" }
-
-[patch."https://github.com/agent-ix/filament-eval"]
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec" }
-
-[patch."https://github.com/agent-ix/filament-semantic-value"]
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
-
-[patch."https://github.com/agent-ix/filament-contract-ir"]
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", branch = "track/bounded-exec" }
-
-[patch."https://github.com/agent-ix/filament-observation"]
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "track/bounded-exec" }
-
 [dev-dependencies]
 # The owner's static-bundle test fixture (tc_003_compensation).
 filament-observation = { git = "https://github.com/agent-ix/filament-observation", branch = "track/bounded-exec", features = ["test-support"] }
