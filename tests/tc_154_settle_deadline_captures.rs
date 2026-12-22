@@ -947,7 +947,12 @@ fn a_late_after_observation_supersedes_the_result_that_lacked_it() {
     let mut wait = wait_on(TAG, declaration(), &clock());
     wait.admit(response(1, 29)).expect("admits");
     wait.admit(closed.clone()).expect("admits");
-    let earlier_position = wait.current().expect("unavailable").id().produced_at().position;
+    let earlier_position = wait
+        .current()
+        .expect("unavailable")
+        .id()
+        .produced_at()
+        .position;
     assert_eq!(
         wait.current().expect("unavailable").settlement().truth(),
         Some(TruthDisposition::Unavailable)

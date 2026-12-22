@@ -11,13 +11,14 @@ mod support {
     pub mod limits;
 }
 
-use filament_exact::Integer;
+use filament_exact::Cancel;
 use filament_protocol::dynamics::{
     assess_channels, assess_joins, assess_loops, assess_roles, ChannelEvent, ChannelFact,
     ChannelOutcome, JoinEvent, JoinFact, JoinOutcome, LoopEvent, LoopFact, RoleEvent, RoleFact,
 };
 use ix_trace_rs::trace;
 use support::dynamic::{at, instance, message, workflow, Dynamic};
+use support::limits::Owner;
 
 /// One run's observed history.
 struct Run {
@@ -95,7 +96,6 @@ fn run(dynamic: &Dynamic, workers: u64, queued: u64, branches: &[&str], iteratio
         event: JoinEvent::Settled,
     });
     let control = dynamic.named("control", "Bounded");
-    let ordinals: Vec<Integer> = Vec::new();
     let loops = (0..iterations)
         .map(|_| LoopEvent::Iteration)
         .chain([LoopEvent::Exit])
@@ -103,7 +103,7 @@ fn run(dynamic: &Dynamic, workers: u64, queued: u64, branches: &[&str], iteratio
             at: next(),
             control: control.clone(),
             workflow: workflow("w1"),
-            repeat_ordinals: ordinals.clone(),
+            repeat_ordinals: Vec::new(),
             event,
         })
         .collect();
@@ -116,6 +116,8 @@ fn run(dynamic: &Dynamic, workers: u64, queued: u64, branches: &[&str], iteratio
 }
 
 fn assess(dynamic: &Dynamic, history: &Run) -> Verdict {
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     let declarations = dynamic.linked().declarations();
     let roles = assess_roles(declarations, &history.roles).expect("declared role");
     let [role] = roles.as_slice() else {
@@ -133,12 +135,17 @@ fn assess(dynamic: &Dynamic, history: &Run) -> Verdict {
             _ => None,
         })
         .expect("the Reject channel is assessed");
-    let joins = assess_joins(declarations, &history.joins, |node| dynamic.construct(node))
+    let joins = assess_joins(
+        declarations,
+        &history.joins,
+        |node| dynamic.construct(node),
+        &context,
+    )
         .expect("declared join");
     let [JoinOutcome::Assessed(join)] = joins.as_slice() else {
         panic!("one assessed join: {joins:?}");
     };
-    let loops = assess_loops(declarations, &history.loops).expect("declared loop");
+    let loops = assess_loops(declarations, &history.loops, &context).expect("declared loop");
     let [looped] = loops.as_slice() else {
         panic!("one loop assessment: {loops:?}");
     };
