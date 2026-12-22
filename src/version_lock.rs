@@ -1049,7 +1049,10 @@ fn bounded_outcome<T>(
     }
 }
 
-fn sorted_duplicate_entry(entries: &[ManifestEntry], bounds: &Bounds) -> Result<Option<EntryKey>, Stop> {
+fn sorted_duplicate_entry(
+    entries: &[ManifestEntry],
+    bounds: &Bounds,
+) -> Result<Option<EntryKey>, Stop> {
     bounds.poll()?;
     let mut keys = entries.iter().map(|entry| &entry.key).collect::<Vec<_>>();
     keys.sort();
@@ -1291,9 +1294,13 @@ fn prevalidate_delivery(
             unexpected.push(delivery);
         }
     }
-    bounds.poll()?;
+    if let Err(stop) = bounds.poll() {
+        return Ok(Err(stop));
+    }
     unexpected.sort_by(|left, right| left.member.cmp(&right.member));
-    bounds.poll()?;
+    if let Err(stop) = bounds.poll() {
+        return Ok(Err(stop));
+    }
     if let Some(delivery) = unexpected.first() {
         return Err(outcome_refusal(refused_member::<()>(
             ResolutionRefusalCode::UnexpectedDeliveryMember,
@@ -1364,11 +1371,7 @@ where
     }
 
     let manifest_outcome = resources.run_resolution_unit(MANIFEST_UNIT, |_| {
-        inventory::OperationOutcome::from_domain(prevalidate_manifest(
-            manifest,
-            required,
-            bounds,
-        ))
+        inventory::OperationOutcome::from_domain(prevalidate_manifest(manifest, required, bounds))
     });
     let ordered = match bounded_outcome(manifest_outcome) {
         OperationOutcome::Completed(Ok(ordered)) => ordered,
@@ -1384,36 +1387,44 @@ where
         let entry = entry_for(manifest, &interface.key)
             .expect("manifest prevalidation established each interface key");
         let Some(revision) = entry.revision.as_ref() else {
-            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
-                ResolutionRefusalCode::RevisionAbsent,
-                &interface.key,
-                incomplete_field(b"revision"),
-            ))));
+            return Ok(OperationOutcome::Refused(outcome_refusal(
+                refused_key::<()>(
+                    ResolutionRefusalCode::RevisionAbsent,
+                    &interface.key,
+                    incomplete_field(b"revision"),
+                ),
+            )));
         };
         if entry.kind() != EntryKind::Interface {
-            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
-                ResolutionRefusalCode::InterfaceSelectionMismatch,
-                &interface.key,
-                wrong_kind(b"interface", b"artifact"),
-            ))));
+            return Ok(OperationOutcome::Refused(outcome_refusal(
+                refused_key::<()>(
+                    ResolutionRefusalCode::InterfaceSelectionMismatch,
+                    &interface.key,
+                    wrong_kind(b"interface", b"artifact"),
+                ),
+            )));
         }
         if revision != &interface.revision {
-            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
-                ResolutionRefusalCode::InterfaceSelectionMismatch,
-                &interface.key,
-                identity_mismatch(&interface.revision, revision),
-            ))));
+            return Ok(OperationOutcome::Refused(outcome_refusal(
+                refused_key::<()>(
+                    ResolutionRefusalCode::InterfaceSelectionMismatch,
+                    &interface.key,
+                    identity_mismatch(&interface.revision, revision),
+                ),
+            )));
         }
         let assertion = entry
             .immutability_assertion
             .as_ref()
             .expect("manifest prevalidation established an owner assertion");
         if assertion != &interface.immutability_assertion {
-            return Ok(OperationOutcome::Refused(outcome_refusal(refused_key::<()>(
-                ResolutionRefusalCode::InterfaceSelectionMismatch,
-                &interface.key,
-                identity_mismatch(&interface.immutability_assertion, assertion),
-            ))));
+            return Ok(OperationOutcome::Refused(outcome_refusal(
+                refused_key::<()>(
+                    ResolutionRefusalCode::InterfaceSelectionMismatch,
+                    &interface.key,
+                    identity_mismatch(&interface.immutability_assertion, assertion),
+                ),
+            )));
         }
     }
 

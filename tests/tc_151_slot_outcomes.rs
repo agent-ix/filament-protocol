@@ -217,7 +217,13 @@ fn notice(
     ready: bool,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Value {
-    let key = record_key(bare, node, "trigger.guard", &format!("trigger{name}"), context);
+    let key = record_key(
+        bare,
+        node,
+        "trigger.guard",
+        &format!("trigger{name}"),
+        context,
+    );
     bare.world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
@@ -237,7 +243,13 @@ fn attempt(
     tally: i64,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Value {
-    let key = record_key(bare, node, "retry.relation", &format!("earlier{name}"), context);
+    let key = record_key(
+        bare,
+        node,
+        "retry.relation",
+        &format!("earlier{name}"),
+        context,
+    );
     bare.world(bare.owner.bounds(), context.builder())
         .expect("world")
         .types()
@@ -304,7 +316,13 @@ fn total(
     amount: i64,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Value {
-    let unit = unit_of(bare, node, "retry.relation", &format!("target{name}"), context);
+    let unit = unit_of(
+        bare,
+        node,
+        "retry.relation",
+        &format!("target{name}"),
+        context,
+    );
     quantity(bare.owner, &unit, amount, context)
 }
 
@@ -351,7 +369,13 @@ fn every_outcome_row_has_its_successor_outcome() {
     let unavailable = {
         let notice = notice(&bare, &node, "Full", false, &context);
         let _ = notice;
-        let (slot, supply) = call(&bare, &node, "trigger.guard", vec![("triggerFull", None)], &context);
+        let (slot, supply) = call(
+            &bare,
+            &node,
+            "trigger.guard",
+            vec![("triggerFull", None)],
+            &context,
+        );
         evaluate_request(&bare, &slot, &supply, &mut context).expect("call")
     };
     let SlotOutcome::Unavailable { binder, cause } = &unavailable.outcome else {
@@ -378,7 +402,10 @@ fn every_outcome_row_has_its_successor_outcome() {
         &bare,
         &node,
         "trigger.guard",
-        vec![("triggerFull", Some(notice(&bare, &node, "Full", false, &context)))],
+        vec![(
+            "triggerFull",
+            Some(notice(&bare, &node, "Full", false, &context)),
+        )],
         &context,
     );
     for (_, supplied) in &mut supply.binders {
@@ -613,7 +640,10 @@ fn evaluation_reports_pre_entry_requested_cancellation() {
         &bare,
         &node,
         "trigger.guard",
-        vec![("triggerFull", Some(notice(&bare, &node, "Full", false, &context)))],
+        vec![(
+            "triggerFull",
+            Some(notice(&bare, &node, "Full", false, &context)),
+        )],
         &context,
     );
     cancel.cancel(CancelCause::Requested);
@@ -643,7 +673,10 @@ fn package_supply_and_slot_share_the_request_builder_budget() {
             owner.bounds(),
             context.builder(),
         );
-    assert!(result.is_err(), "the shared request builder budget denies supply");
+    assert!(
+        result.is_err(),
+        "the shared request builder budget denies supply"
+    );
     drop(fill);
 }
 
@@ -789,7 +822,10 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
         let values = vec![
             ("targetFull", Some(total(&bare, &node, "Full", 5, context))),
             ("activatedFull", Some(Value::Boolean(false))),
-            ("earlierFull", Some(attempt(&bare, &node, "Full", earlier, context))),
+            (
+                "earlierFull",
+                Some(attempt(&bare, &node, "Full", earlier, context)),
+            ),
             (
                 "laterFull",
                 supplied.then(|| attempt(&bare, &node, "Full", later, context)),
@@ -819,8 +855,8 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
         .clone();
     let mut ledger =
         AttemptLedger::new(registration.clone(), AlgebraLimits::owner_max()).expect("ledger");
-    let fact = |number: i64| AttemptFact {
-        attempt: AttemptId::new(format!("attempt:{number}").as_bytes(), "attempt", &context)
+    let fact = |number: i64, context: &fsl_eval::context::EvalContext<'_>| AttemptFact {
+        attempt: AttemptId::new(format!("attempt:{number}").as_bytes(), "attempt", context)
             .expect("attempt id"),
         registration: registration.identity.clone(),
         established_effect: None,
@@ -830,7 +866,7 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
 
     // The first attempt needs no relation; each retry needs it to hold.
     assert!(matches!(
-        ledger.admit(pure(), fact(0)),
+        ledger.admit(pure(), fact(0, &context)),
         AttemptAdmission::Admitted { .. }
     ));
     for (earlier, later) in [(0, 1), (1, 2)] {
@@ -839,21 +875,24 @@ fn the_retry_and_bound_behaviors_hold_on_the_outcome_map() {
             "{earlier}->{later}"
         );
         assert!(matches!(
-            ledger.admit(pure(), fact(later)),
+            ledger.admit(pure(), fact(later, &context)),
             AttemptAdmission::Admitted { .. }
         ));
     }
     // Past the bound the relation may still hold; the bound refuses it.
     assert!(holds(&relation(&mut context, 2, 3, true)));
     assert!(matches!(
-        ledger.admit(pure(), fact(3)),
+        ledger.admit(pure(), fact(3, &context)),
         AttemptAdmission::RetryBoundExceeded { .. }
     ));
     assert_eq!(ledger.attempts().len(), 3);
 
     // A relation that does not hold, or whose binder is unavailable, is not
     // a Boolean and admits nothing.
-    assert!(!holds(&relation(&mut context, 0, 2, true)), "skipping a tally");
+    assert!(
+        !holds(&relation(&mut context, 0, 2, true)),
+        "skipping a tally"
+    );
     let missing = relation(&mut context, 0, 1, false);
     assert!(
         matches!(missing.outcome, SlotOutcome::Unavailable { .. }),
@@ -1143,7 +1182,13 @@ fn recovers(
     let mut context = owner.context();
     let bare = bare(admitted, &owner, &context);
     let node = compensation_key(admitted, &bare, name, &context);
-    let unit = unit_of(&bare, &node, "recovery.predicate", &format!("target{name}"), &context);
+    let unit = unit_of(
+        &bare,
+        &node,
+        "recovery.predicate",
+        &format!("target{name}"),
+        &context,
+    );
     let values = [
         (
             format!("target{name}"),
@@ -1284,7 +1329,13 @@ fn a_recovery_supply_that_is_not_complete_never_yields_a_true_recovery() {
     let context = owner.context();
     let bare = bare(&admitted, &owner, &context);
     let node = compensation_key(&admitted, &bare, "Full", &context);
-    let key = record_key(&bare, &node, "recovery.predicate", "recoveredFull", &context);
+    let key = record_key(
+        &bare,
+        &node,
+        "recovery.predicate",
+        "recoveredFull",
+        &context,
+    );
     let absent = bare
         .world(bare.owner.bounds(), context.builder())
         .expect("world")

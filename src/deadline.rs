@@ -1184,7 +1184,7 @@ fn retained_fact_bytes(
         // produced-at identity as the contradicted premise when superseding,
         // and can clone the largest prior response identity into a new result.
         .checked_add(previous_result_identity.checked_mul(2)?)?
-        .checked_add(previous_seen_identity)?;
+        .checked_add(previous_seen_identity.checked_mul(3)?)?;
     match &fact.event {
         WaitEvent::Observation { .. } => {}
         WaitEvent::After { anchor, .. } => {

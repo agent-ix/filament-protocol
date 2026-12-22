@@ -285,7 +285,7 @@ fn superseding_a_timeout_admits_every_copy_of_a_large_prior_identity() {
     let remaining = storage.bound().saturating_sub(storage.live());
     let fill = storage
         .reserve(remaining.saturating_sub(6_000))
-        .expect("leave room for the incoming fact and one prior-identity copy");
+        .expect("leave room for the incoming fact and fewer than three prior-identity copies");
     let response = WaitFact::observation(
         ObservationRef {
             position: 2,
@@ -294,14 +294,18 @@ fn superseding_a_timeout_admits_every_copy_of_a_large_prior_identity() {
         1,
         Constraint::Holds,
     );
-    assert!(matches!(wait.admit(response.clone()), Err(WaitRefusal::Stopped(_))));
+    assert!(matches!(
+        wait.admit(response.clone()),
+        Err(WaitRefusal::Stopped(_))
+    ));
     assert_eq!(wait.current().map(|result| format!("{result:?}")), before);
 
     drop(fill);
     wait.admit(response)
         .expect("a denied admission leaves the response position available");
     assert_eq!(
-        wait.current().and_then(|result| result.settlement().branch()),
+        wait.current()
+            .and_then(|result| result.settlement().branch()),
         Some(&Branch::Response {
             observation: ObservationRef {
                 position: 2,

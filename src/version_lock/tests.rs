@@ -4,8 +4,8 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use ix_trace_rs::trace;
 use filament_exact::{Bounds, Cancel, CancelCause, Stop, ValueLimits};
+use ix_trace_rs::trace;
 
 use super::*;
 use crate::bounds::inventory::{AccountingFault, BudgetDimension};
@@ -151,8 +151,10 @@ fn resolve<C: Clock + 'static>(
     clock: C,
 ) -> OperationOutcome<ResolvedRequest> {
     let bounds = request_bounds(Cancel::new());
-    super::resolve(request, manifest, required, deliveries, budget, clock, &bounds)
-        .expect("the request owner remains live")
+    super::resolve(
+        request, manifest, required, deliveries, budget, clock, &bounds,
+    )
+    .expect("the request owner remains live")
 }
 
 fn completed(outcome: OperationOutcome<ResolvedRequest>) -> ResolvedRequest {

@@ -894,7 +894,11 @@ fn checked_action_clone_bytes(action: &Action) -> Option<usize> {
 }
 
 fn checked_transition_clone_bytes(step: &Transition) -> Option<usize> {
-    let label = match &step.label {
+    checked_transition_clone_bytes_for(&step.label)
+}
+
+fn checked_transition_clone_bytes_for(label: &Label) -> Option<usize> {
+    let label = match label {
         Label::Internal => 0,
         Label::Observable(action) => checked_action_clone_bytes(action)?,
     };
@@ -1306,16 +1310,14 @@ fn explore(
             // before the next edge. Their lease must die with them instead of
             // accumulating as an implicit edge-count ceiling.
             let mut edge_scratch = context.builder().reserve(0)?;
+            let transition_bytes = checked_transition_clone_bytes_for(label)
+                .ok_or_else(refinement_capacity_stop)?;
+            reserve_refinement_bytes(&mut edge_scratch, transition_bytes, context)?;
             let step = Transition {
                 from: *state,
                 label: label.clone(),
                 to: *to,
             };
-            reserve_refinement_bytes(
-                &mut edge_scratch,
-                checked_transition_clone_bytes(&step).ok_or_else(refinement_capacity_stop)?,
-                context,
-            )?;
             let next_set = match label {
                 Label::Internal => {
                     let bytes = spec_set
@@ -1379,10 +1381,8 @@ fn explore(
             let next_transition_identity_bytes = transition_identity_bytes
                 .checked_add(match &step.label {
                     Label::Internal => 0,
-                    Label::Observable(action) => {
-                        checked_node_identity_bytes(&action.channel)
-                            .ok_or_else(refinement_capacity_stop)?
-                    }
+                    Label::Observable(action) => checked_node_identity_bytes(&action.channel)
+                        .ok_or_else(refinement_capacity_stop)?,
                 })
                 .ok_or_else(refinement_capacity_stop)?;
             let next_count = parents
@@ -1390,7 +1390,10 @@ fn explore(
                 .checked_add(1)
                 .ok_or_else(refinement_capacity_stop)?;
             let next_frontier = refinement_storage_bytes(next_count, set_width)?
-                .checked_add(next_transition_identity_bytes)
+                .checked_add(
+                    u64::try_from(next_transition_identity_bytes)
+                        .map_err(|_| refinement_capacity_stop())?,
+                )
                 .ok_or_else(refinement_capacity_stop)?;
             if next_frontier > frontier_bytes {
                 reserve_refinement_bytes(
@@ -1917,9 +1920,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{
-        checked_node_clone_bytes, checked_transition_clone_bytes, unoffered, Action,
-        CheckedNodeId, CheckedNodePathSegment, Graph, Label, StateId, StepKind, Transition,
-        TransitionSystem,
+        checked_node_clone_bytes, checked_transition_clone_bytes, unoffered, Action, CheckedNodeId,
+        CheckedNodePathSegment, Graph, Label, StateId, StepKind, Transition, TransitionSystem,
     };
 
     // The pure set difference that compares the assumptions a system rests on

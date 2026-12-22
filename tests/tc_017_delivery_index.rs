@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-017: consumer-owned delivery-index validation.
 
+use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
 use filament_protocol::bounds::inventory::{
     production_inventory, Budget, BudgetDimension, OperationOutcome, ResourceAccountant,
 };
@@ -11,7 +12,6 @@ use filament_protocol::delivery_index::{
 };
 use filament_protocol::version_lock::EntryKey;
 use ix_trace_rs::trace;
-use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
 
 fn request_bounds(cancel: Cancel) -> Bounds {
     Bounds::new(
@@ -83,8 +83,7 @@ fn observe(
         .expect("positive byte budget");
     let mut resources = ResourceAccountant::new(budget, &inventory);
     let bounds = request_bounds(Cancel::new());
-    DeliveryIndex::observed(key, read, &bounds, &mut resources)
-        .expect("request remains live")
+    DeliveryIndex::observed(key, read, &bounds, &mut resources).expect("request remains live")
 }
 
 fn valid() -> DeliveryIndex {

@@ -564,12 +564,12 @@ impl DeliveryIndex {
             IndexRead::MissingIndex => Ok(OperationOutcome::DomainError(
                 DeliveryIndexError::MissingIndex(key.delivery_root().clone()),
             )),
-            IndexRead::Unreadable(reason) => {
-                Ok(OperationOutcome::DomainError(DeliveryIndexError::UnreadableIndex {
+            IndexRead::Unreadable(reason) => Ok(OperationOutcome::DomainError(
+                DeliveryIndexError::UnreadableIndex {
                     root: key.delivery_root().clone(),
                     reason,
-                }))
-            }
+                },
+            )),
             IndexRead::Present(contents) => Self::new_bounded(key, contents, bounds, resources),
         }
     }
