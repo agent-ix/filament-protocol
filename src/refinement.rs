@@ -662,6 +662,7 @@ pub enum RefinementOutcome {
 /// go on forever.
 struct Graph {
     initial: StateId,
+    state_capacity: usize,
     finals: BTreeSet<StateId>,
     succ: BTreeMap<StateId, BTreeSet<(Label, StateId)>>,
     divergent: BTreeSet<StateId>,
@@ -676,6 +677,13 @@ impl Graph {
 
     #[implements("FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2", "NFR-002-AC-3")]
     fn build(system: &TransitionSystem, context: &EvalContext<'_>) -> Result<Self, Stop> {
+        let state_capacity = system
+            .transitions
+            .len()
+            .checked_mul(2)
+            .and_then(|states| states.checked_add(system.final_states.len()))
+            .and_then(|states| states.checked_add(1))
+            .ok_or_else(refinement_capacity_stop)?;
         let transition_bytes = system.transitions.iter().try_fold(0usize, |total, step| {
             context.bounds().poll()?;
             let label_bytes = match &step.label {
@@ -698,14 +706,8 @@ impl Graph {
                     .and_then(|finals| bytes.checked_add(finals))
             })
             .and_then(|bytes| {
-                system
-                    .transitions
-                    .len()
-                    .checked_add(system.final_states.len())
-                    .and_then(|states| states.checked_add(1))
-                    .and_then(|states| {
-                        states.checked_mul((std::mem::size_of::<StateId>() + 32) * 3)
-                    })
+                state_capacity
+                    .checked_mul((std::mem::size_of::<StateId>() + 32) * 3)
                     .and_then(|temporary| bytes.checked_add(temporary))
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
@@ -757,6 +759,7 @@ impl Graph {
         context.bounds().poll()?;
         Ok(Self {
             initial: system.initial,
+            state_capacity,
             finals: system.final_states.iter().copied().collect(),
             succ,
             divergent,
@@ -782,11 +785,7 @@ impl Graph {
         context: &EvalContext<'_>,
     ) -> Result<BTreeSet<StateId>, Stop> {
         context.bounds().poll()?;
-        let capacity = self
-            .succ
-            .len()
-            .checked_add(set.len())
-            .ok_or_else(refinement_capacity_stop)?;
+        let capacity = self.state_capacity.max(set.len());
         let bytes = capacity
             .checked_mul((std::mem::size_of::<StateId>() + 32) * 2)
             .ok_or_else(refinement_capacity_stop)?;
@@ -820,7 +819,7 @@ impl Graph {
         context: &EvalContext<'_>,
     ) -> Result<BTreeSet<StateId>, Stop> {
         context.bounds().poll()?;
-        let capacity = self.succ.len().saturating_add(set.len());
+        let capacity = self.state_capacity.max(set.len());
         let bytes = capacity
             .checked_mul(std::mem::size_of::<StateId>() + 32)
             .ok_or_else(refinement_capacity_stop)?;
@@ -1230,11 +1229,7 @@ fn explore(
 ) -> Result<Explored, Stop> {
     context.bounds().poll()?;
     let mut storage = context.builder().reserve(0)?;
-    let set_width = specification
-        .succ
-        .len()
-        .saturating_add(specification.finals.len())
-        .saturating_add(1);
+    let set_width = specification.state_capacity;
     let mut findings = BTreeSet::new();
     let mut parents: BTreeMap<Node, Option<(Node, Transition)>> = BTreeMap::new();
     let mut complete = true;
@@ -1310,8 +1305,8 @@ fn explore(
             // before the next edge. Their lease must die with them instead of
             // accumulating as an implicit edge-count ceiling.
             let mut edge_scratch = context.builder().reserve(0)?;
-            let transition_bytes = checked_transition_clone_bytes_for(label)
-                .ok_or_else(refinement_capacity_stop)?;
+            let transition_bytes =
+                checked_transition_clone_bytes_for(label).ok_or_else(refinement_capacity_stop)?;
             reserve_refinement_bytes(&mut edge_scratch, transition_bytes, context)?;
             let step = Transition {
                 from: *state,
@@ -1914,6 +1909,8 @@ fn carry_refusal(refinement: &Refinement) -> Option<DispositionRefusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use filament_eval::StorageLimits;
     use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
     use fsl_eval::context::StorageSettings;
@@ -2001,10 +1998,58 @@ mod tests {
     }
 
     #[test]
+    #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-1", "NFR-002-AC-2")]
+    fn closure_admits_a_source_with_many_terminal_targets() {
+        let target_count = 64u32;
+        let system = TransitionSystem {
+            initial: StateId(0),
+            final_states: Vec::new(),
+            transitions: (1..=target_count)
+                .map(|target| Transition {
+                    from: StateId(0),
+                    label: Label::Internal,
+                    to: StateId(target),
+                })
+                .collect(),
+            assumptions: Vec::new(),
+            unsupported: Vec::new(),
+            incomplete: None,
+            stopped: None,
+        };
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 1024,
+                decimal_digits: 1024,
+                scale_expansion: 1024,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 1024,
+                value_occurrences: 1024,
+            },
+            Cancel::new(),
+        );
+        let context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            StorageLimits::default(),
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let graph = Graph::bounded(&system, &context).expect("graph is admitted");
+        assert!(graph.state_capacity >= target_count as usize + 1);
+        let closure = graph
+            .closure(&BTreeSet::from([StateId(0)]), &context)
+            .expect("closure has room for every terminal target");
+        assert_eq!(closure.len(), target_count as usize + 1);
+    }
+
+    #[test]
     #[trace("TC-147", "FR-301-AC-4", "NFR-002-AC-1")]
     fn transition_copy_admission_includes_the_full_channel_identity() {
         let channel = CheckedNodeId {
-            package: "package".to_owned(),
+            package: "package".to_owned().into(),
             path: vec![CheckedNodePathSegment::Name("channel".repeat(8_192).into())],
             ordinal: 7,
         };
