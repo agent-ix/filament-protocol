@@ -478,11 +478,7 @@ impl<S> FslEngine<'_, S> {
             source_observation,
             selections: &selections,
         };
-        let settled = match settle_run(
-            run,
-            &Stated(disposition, diagnostic),
-            context,
-        ) {
+        let settled = match settle_run(run, &Stated(disposition, diagnostic), context) {
             Ok(settled) => settled,
             Err(error) => return FslReport::Failed(analyze_failure(error)),
         };

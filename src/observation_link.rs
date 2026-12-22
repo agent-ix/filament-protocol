@@ -143,16 +143,20 @@ impl Link {
     /// one wait, including mapping keys and node handles.
     #[implements("NFR-002-AC-1")]
     pub(crate) fn retained_bytes(&self) -> Option<usize> {
-        let mapping = self.mapping.nodes.iter().try_fold(0_usize, |total, (key, nodes)| {
-            total
-                .checked_add(key.len())?
-                .checked_add(
-                    nodes
-                        .len()
-                        .checked_mul(std::mem::size_of::<CheckedNodeId>() + 32)?,
-                )
-                .and_then(|next| next.checked_add(32))
-        })?;
+        let mapping = self
+            .mapping
+            .nodes
+            .iter()
+            .try_fold(0_usize, |total, (key, nodes)| {
+                total
+                    .checked_add(key.len())?
+                    .checked_add(
+                        nodes
+                            .len()
+                            .checked_mul(std::mem::size_of::<CheckedNodeId>() + 32)?,
+                    )
+                    .and_then(|next| next.checked_add(32))
+            })?;
         let authority = self.subject.authority();
         mapping
             .checked_add(authority.bundle_identity.as_bytes().len())

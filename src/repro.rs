@@ -147,12 +147,13 @@
 //! ReproductionInputs::nothing_offered().with_corpus(ToolchainIdentity::new(b"t", "t"));
 //! ```
 
-use std::fmt;
-use std::hash::{Hash, Hasher};
 use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
 use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
+use std::fmt;
+use std::hash::{Hash, Hasher};
 
+#[derive(Debug)]
 struct RetainedRunIdentity {
     bytes: Vec<u8>,
     display: String,
@@ -245,7 +246,7 @@ macro_rules! run_identity {
             /// condition from absent and refuses under a different code.
             #[must_use]
             pub fn is_empty(&self) -> bool {
-                self.bytes.is_empty()
+                self.bytes().is_empty()
             }
         }
 

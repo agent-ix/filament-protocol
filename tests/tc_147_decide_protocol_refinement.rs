@@ -15,7 +15,6 @@ mod support {
 }
 
 use filament_contract_model::CheckedNodeId;
-use fsl_eval::context::EvalContext;
 use filament_protocol::closure::AssessmentExecution;
 use filament_protocol::dispatch::{
     dispatch_claims, ClaimDisposition, DispositionRefusal, Fragment,
@@ -24,6 +23,7 @@ use filament_protocol::refinement::{
     decide, step_system, Action, AssessedSubject, Counterexample, Fault, Label, Party, Refinement,
     RefinementOutcome, RefinementRequest, Side, StateId, Transition, Undecidable, Verdict,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::UnsteppedConstruct;
@@ -133,11 +133,7 @@ fn outcome(
     specification: &Realizability,
     request: &RefinementRequest,
 ) -> RefinementOutcome {
-    decide(
-        &components(implementation, specification),
-        request,
-        context,
-    )
+    decide(&components(implementation, specification), request, context)
 }
 
 fn decided(
@@ -653,9 +649,7 @@ fn a_send_and_a_receive_on_one_channel_are_different_actions() {
 // ---------------------------------------------------------------- TC-202
 
 /// The extra trace of `wide` against `narrow`.
-fn extra_trace(
-    context: &mut EvalContext<'_>,
-) -> (Realizability, Realizability, RefinementRequest) {
+fn extra_trace(context: &mut EvalContext<'_>) -> (Realizability, Realizability, RefinementRequest) {
     let (wide, narrow) = (wide(), narrow());
     let request = asked(context, &wide, &narrow);
     (wide, narrow, request)
@@ -978,7 +972,12 @@ fn a_refuted_refinement_carries_the_witness_fsls_record_holds() {
         fsl_replay::RefinementWitness::from_bytes(&bytes, &bounds, &storage).expect("strict read");
     assert_eq!(round_trip.to_bytes().expect("round-trip bytes"), bytes);
     // The dispatcher carries it unchanged.
-    let settled = settle(&mut context, &wide, &narrow, vec![Claims::Refinement(request)]);
+    let settled = settle(
+        &mut context,
+        &wide,
+        &narrow,
+        vec![Claims::Refinement(request)],
+    );
     let RefinementOutcome::Decided(carried) = settled_outcome(&settled[0]) else {
         panic!("decided");
     };
@@ -1008,7 +1007,12 @@ fn a_refuted_refinement_without_its_witness_is_refused() {
     ] {
         let mut request = asked(&mut context, &wide, &narrow);
         request.assessed_root = blank;
-        let settled = settle(&mut context, &wide, &narrow, vec![Claims::Refinement(request)]);
+        let settled = settle(
+            &mut context,
+            &wide,
+            &narrow,
+            vec![Claims::Refinement(request)],
+        );
         assert!(matches!(
             settled_outcome(&settled[0]),
             RefinementOutcome::Refused(DispositionRefusal::DecisiveWithoutWitness)

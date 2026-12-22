@@ -672,10 +672,7 @@ impl Graph {
         Self::build(system, Some(context))
     }
 
-    fn build(
-        system: &TransitionSystem,
-        context: Option<&EvalContext<'_>>,
-    ) -> Result<Self, Stop> {
+    fn build(system: &TransitionSystem, context: Option<&EvalContext<'_>>) -> Result<Self, Stop> {
         let estimate = system
             .transitions
             .len()
@@ -693,7 +690,9 @@ impl Graph {
                     .len()
                     .checked_add(system.final_states.len())
                     .and_then(|states| states.checked_add(1))
-                    .and_then(|states| states.checked_mul((std::mem::size_of::<StateId>() + 32) * 3))
+                    .and_then(|states| {
+                        states.checked_mul((std::mem::size_of::<StateId>() + 32) * 3)
+                    })
                     .and_then(|temporary| bytes.checked_add(temporary))
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
@@ -925,7 +924,9 @@ fn lasso(
             context,
         )?;
         reserve_refinement_bytes(scratch, std::mem::size_of::<StateId>() + 32, context)?;
-        steps.try_reserve(1).map_err(|_| refinement_capacity_stop())?;
+        steps
+            .try_reserve(1)
+            .map_err(|_| refinement_capacity_stop())?;
         steps.push(Transition {
             from: at,
             label: Label::Internal,
@@ -1034,13 +1035,7 @@ fn explore(
         let starts_here = diverges(&node)
             && !matches!(parents.get(&node), Some(Some((before, _))) if diverges(before));
         if starts_here {
-            let lasso = lasso(
-                implementation,
-                *state,
-                &mut storage,
-                &mut scratch,
-                context,
-            )?;
+            let lasso = lasso(implementation, *state, &mut storage, &mut scratch, context)?;
             let clone_bytes = run
                 .len()
                 .checked_mul(std::mem::size_of::<Transition>() + 32)
@@ -1124,9 +1119,11 @@ fn explore(
                 complete = false;
                 continue;
             }
-            let next_count = parents.len().checked_add(1).ok_or_else(refinement_capacity_stop)?;
-            let next_frontier =
-                refinement_storage_bytes(next_count, set_width)?;
+            let next_count = parents
+                .len()
+                .checked_add(1)
+                .ok_or_else(refinement_capacity_stop)?;
+            let next_frontier = refinement_storage_bytes(next_count, set_width)?;
             if next_frontier > frontier_bytes {
                 reserve_refinement_bytes(
                     &mut storage,

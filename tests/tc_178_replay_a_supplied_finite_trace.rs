@@ -148,6 +148,8 @@ impl Negotiate for Sole {
 /// The records of FSL's public `settle_run` over the request `asked`, with no
 /// protocol library in between.
 fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> Vec<TerminalRecord> {
+    let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+    let mut context = owner.context();
     let engines = Engines::fsl().expect("FSL's engines");
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
@@ -165,7 +167,7 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
         &[asked.package.checker_record().source().clone()],
         &asked.binding,
         &asked.limits,
-        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        &mut context,
     );
     settle_run(
         AnalyzeRun {
@@ -181,7 +183,7 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
             selections: &selections,
         },
         &Sole,
-        &filament_exact::Cancel::new(),
+        &mut context,
     )
     .expect("the request is admitted")
     .records

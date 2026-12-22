@@ -43,11 +43,6 @@ fn caller_entry() -> InventoryEntry {
     )
 }
 
-fn caller_inventory() -> Inventory {
-    Inventory::reconcile(&[caller_source()], &[caller_entry()])
-        .expect("one exact source and inventory entry reconcile")
-}
-
 #[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-1")]
 #[test]
 fn tc_009_caller_budget_vocabulary_is_closed_and_exact() {

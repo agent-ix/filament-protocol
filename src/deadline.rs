@@ -25,7 +25,9 @@
 use core::ops::RangeInclusive;
 
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Bounds, Integer, Needed, PhysicalStop, Stop, StorageBox, StorageBudget, StorageLease};
+use filament_exact::{
+    Bounds, Integer, Needed, PhysicalStop, Stop, StorageBox, StorageBudget, StorageLease,
+};
 use filament_observation::authority::{
     completeness, observation, progress, BoundaryRef, OpenClosed,
 };
@@ -805,7 +807,13 @@ impl<'a> Wait<'a> {
     /// [`WaitRefusal::WindowOutOfRange`] for an `after` observation the clock
     /// family cannot window; [`WaitRefusal::ProgressNotThroughDeadline`] for a
     /// progress view that is not the window.
-    #[implements("FR-100-AC-1", "FR-100-AC-4", "FR-100-AC-24", "NFR-002-AC-1", "NFR-002-AC-2")]
+    #[implements(
+        "FR-100-AC-1",
+        "FR-100-AC-4",
+        "FR-100-AC-24",
+        "NFR-002-AC-1",
+        "NFR-002-AC-2"
+    )]
     pub fn admit(
         &mut self,
         fact: WaitFact,
@@ -832,71 +840,69 @@ impl<'a> Wait<'a> {
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         let (contradiction, candidate_deadline, candidate_progress, candidate_completeness) =
             match &fact.event {
-            WaitEvent::After { anchor, basis } => {
-                basis
-                    .verify(&self.anchoring.link, &self.anchoring.declaration.anchor)
-                    .map_err(WaitRefusal::ObservationUnlinked)?;
-                if let Some(first) = &self.anchored_by {
-                    return Err(WaitRefusal::AmbiguousAnchor {
-                        first: first.clone(),
-                        offered: fact.at,
-                    });
+                WaitEvent::After { anchor, basis } => {
+                    basis
+                        .verify(&self.anchoring.link, &self.anchoring.declaration.anchor)
+                        .map_err(WaitRefusal::ObservationUnlinked)?;
+                    if let Some(first) = &self.anchored_by {
+                        return Err(WaitRefusal::AmbiguousAnchor {
+                            first: first.clone(),
+                            offered: fact.at,
+                        });
+                    }
+                    let deadline = Deadline::of(
+                        &self.anchoring.declaration,
+                        anchor,
+                        &self.anchoring.clock_identity,
+                        self.anchoring.family,
+                    )?;
+                    let names_all = self
+                        .unanchored
+                        .iter()
+                        .try_fold(true, |all, window| {
+                            deadline.names(window, bounds).map(|names| all && names)
+                        })
+                        .map_err(WaitRefusal::Stopped)?;
+                    if !names_all {
+                        return Err(WaitRefusal::ProgressNotThroughDeadline);
+                    }
+                    (
+                        Contradiction::AfterObservation,
+                        Some(deadline),
+                        self.progress,
+                        self.completeness,
+                    )
                 }
-                let deadline = Deadline::of(
-                    &self.anchoring.declaration,
-                    anchor,
-                    &self.anchoring.clock_identity,
-                    self.anchoring.family,
-                )?;
-                let names_all = self
-                    .unanchored
-                    .iter()
-                    .try_fold(true, |all, window| {
-                        deadline.names(window, bounds).map(|names| all && names)
-                    })
-                    .map_err(WaitRefusal::Stopped)?;
-                if !names_all {
-                    return Err(WaitRefusal::ProgressNotThroughDeadline);
-                }
-                (
-                    Contradiction::AfterObservation,
-                    Some(deadline),
-                    self.progress,
-                    self.completeness,
-                )
-            }
-            WaitEvent::Observation { .. } => {
-                (
+                WaitEvent::Observation { .. } => (
                     Contradiction::Observation,
                     self.deadline.clone(),
                     self.progress,
                     self.completeness,
-                )
-            }
-            WaitEvent::Authority {
-                window,
-                progress,
-                completeness,
-            } => {
-                match &self.deadline {
-                    Some(deadline) => {
-                        if !deadline
-                            .names(window, bounds)
-                            .map_err(WaitRefusal::Stopped)?
-                        {
-                            return Err(WaitRefusal::ProgressNotThroughDeadline);
+                ),
+                WaitEvent::Authority {
+                    window,
+                    progress,
+                    completeness,
+                } => {
+                    match &self.deadline {
+                        Some(deadline) => {
+                            if !deadline
+                                .names(window, bounds)
+                                .map_err(WaitRefusal::Stopped)?
+                            {
+                                return Err(WaitRefusal::ProgressNotThroughDeadline);
+                            }
                         }
+                        None => {}
                     }
-                    None => {}
+                    (
+                        Contradiction::Authority,
+                        self.deadline.clone(),
+                        Some(*progress),
+                        Some(*completeness),
+                    )
                 }
-                (
-                    Contradiction::Authority,
-                    self.deadline.clone(),
-                    Some(*progress),
-                    Some(*completeness),
-                )
-            }
-        };
+            };
         let additional_observation = match &fact.event {
             WaitEvent::Observation {
                 observed,
@@ -1137,7 +1143,11 @@ pub fn assess<'a>(
     for fact in ordered {
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         let _clone_storage = storage
-            .reserve(retained_fact_bytes(fact).ok_or_else(capacity_stop).map_err(WaitRefusal::Stopped)?)
+            .reserve(
+                retained_fact_bytes(fact)
+                    .ok_or_else(capacity_stop)
+                    .map_err(WaitRefusal::Stopped)?,
+            )
             .map_err(WaitRefusal::Stopped)?;
         bounds.poll().map_err(WaitRefusal::Stopped)?;
         wait.admit(fact.clone(), bounds, storage)?;
