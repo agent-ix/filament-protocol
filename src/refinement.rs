@@ -518,6 +518,8 @@ pub struct Refinement {
     pub witness: Option<RefinementWitness>,
     /// Retained owner charge for the explored graph frontier and findings.
     _storage: Option<StorageLease>,
+    /// Retained owner charge for the request and stronger-assumption copies.
+    _request_storage: StorageLease,
 }
 
 /// What a decided refinement is. The precedence is `Unsupported`, then
@@ -881,6 +883,156 @@ fn checked_node_clone_bytes(node: &CheckedNodeId) -> Option<usize> {
         bytes = bytes.checked_add(extra)?;
     }
     Some(bytes)
+}
+
+fn refinement_allocation_stop(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
+}
+
+#[derive(Default)]
+struct DebugSize(usize);
+
+impl std::fmt::Write for DebugSize {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.0 = self.0.checked_add(value.len()).ok_or(std::fmt::Error)?;
+        Ok(())
+    }
+}
+
+/// Conservative retained-byte estimate for the variable data copied into a
+/// decided refinement. `CheckedNodeId` owns its package and named path bytes;
+/// the other vectors contribute their element storage. Object references clone
+/// their admitted storage handles, so their bytes remain owned by that store.
+fn request_copy_bytes(
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> Result<usize, Stop> {
+    fn add(total: &mut usize, bytes: usize) -> Result<(), Stop> {
+        *total = total.checked_add(bytes).ok_or_else(refinement_capacity_stop)?;
+        Ok(())
+    }
+    fn add_node(
+        total: &mut usize,
+        node: &CheckedNodeId,
+        context: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        context.bounds().poll()?;
+        let mut bytes = std::mem::size_of::<CheckedNodeId>()
+            .checked_add(node.package.len())
+            .and_then(|total| {
+                node.path
+                    .len()
+                    .checked_mul(std::mem::size_of::<CheckedNodePathSegment>())
+                    .and_then(|path| total.checked_add(path))
+            })
+            .ok_or_else(refinement_capacity_stop)?;
+        for segment in &node.path {
+            context.bounds().poll()?;
+            let extra = match segment {
+                CheckedNodePathSegment::Name(name) => name.len(),
+                CheckedNodePathSegment::Dependency { package, .. } => package.len(),
+                CheckedNodePathSegment::Node(_)
+                | CheckedNodePathSegment::Index(_)
+                | CheckedNodePathSegment::Operand(_) => 0,
+            };
+            bytes = bytes.checked_add(extra).ok_or_else(refinement_capacity_stop)?;
+        }
+        add(total, bytes)
+    }
+
+    let mut total = std::mem::size_of::<RefinementRequest>();
+    add(&mut total, std::mem::size_of::<Fragment>())?;
+    add(
+        &mut total,
+        request
+            .fragment
+            .channels
+            .len()
+            .checked_mul(std::mem::size_of::<CheckedNodeId>())
+            .ok_or_else(refinement_capacity_stop)?,
+    )?;
+    for node in &request.fragment.channels {
+        add_node(&mut total, node, context)?;
+    }
+    add(
+        &mut total,
+        request
+            .fragment
+            .roles
+            .len()
+            .checked_mul(std::mem::size_of::<CheckedNodeId>())
+            .ok_or_else(refinement_capacity_stop)?,
+    )?;
+    for node in &request.fragment.roles {
+        add_node(&mut total, node, context)?;
+    }
+    for node in &request.sources {
+        add_node(&mut total, node, context)?;
+    }
+    for node in &request.assumptions {
+        add_node(&mut total, node, context)?;
+    }
+    for side in [&request.implementation, &request.specification] {
+        context.bounds().poll()?;
+        add(&mut total, std::mem::size_of::<Side>())?;
+        add_node(&mut total, &side.node, context)?;
+        add(&mut total, std::mem::size_of::<TransitionSystem>())?;
+        add(
+            &mut total,
+            side.system
+                .final_states
+                .len()
+                .checked_mul(std::mem::size_of::<StateId>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        add(
+            &mut total,
+            side.system
+                .transitions
+                .len()
+                .checked_mul(std::mem::size_of::<Transition>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        for transition in &side.system.transitions {
+            context.bounds().poll()?;
+            if let Label::Observable(action) = &transition.label {
+                add_node(&mut total, &action.channel, context)?;
+            }
+        }
+        for node in &side.system.assumptions {
+            add_node(&mut total, node, context)?;
+        }
+        add(
+            &mut total,
+            side.system
+                .unsupported
+                .len()
+                .checked_mul(std::mem::size_of::<UnsteppedConstruct>())
+                .ok_or_else(refinement_capacity_stop)?,
+        )?;
+        for construct in &side.system.unsupported {
+            context.bounds().poll()?;
+            match construct {
+                UnsteppedConstruct::ActivationOnEach(node)
+                | UnsteppedConstruct::ReplicatedRole(node) => add_node(&mut total, node, context)?,
+                UnsteppedConstruct::Construct(_) | UnsteppedConstruct::Refused(_) => {
+                    let mut debug_size = DebugSize::default();
+                    std::fmt::Write::write_fmt(&mut debug_size, format_args!("{construct:?}"))
+                        .map_err(|_| refinement_capacity_stop())?;
+                    add(&mut total, debug_size.0)?;
+                }
+            }
+        }
+        if let Some(incomplete) = &side.system.incomplete {
+            add(&mut total, incomplete.len())?;
+        }
+    }
+    if let Some(observation) = &request.assessed_root.observation {
+        add(&mut total, observation.authority.len())?;
+        add(&mut total, observation.identity.len())?;
+    }
+    add(&mut total, std::mem::size_of::<Option<ObjectReference>>())?;
+    Ok(total)
 }
 
 /// The observable actions along `run`, in order.
@@ -1454,17 +1606,17 @@ fn undecidable(components: &[&Declarations], request: &RefinementRequest) -> Vec
 }
 
 /// The assumptions in `rested` that `offered` does not hold, each once.
-fn unoffered<'a, T: Ord>(rested: &'a [T], offered: &[T]) -> BTreeSet<&'a T> {
-    let offered: BTreeSet<&T> = offered.iter().collect();
-    rested
-        .iter()
-        .filter(|assumption| !offered.contains(assumption))
-        .collect()
+fn unoffered<'a, T: Ord>(
+    rested: &'a [T],
+    offered: &'a [T],
+) -> impl Iterator<Item = &'a T> + 'a {
+    rested.iter().filter(|assumption| !offered.contains(assumption))
 }
 
 /// Decide one `refinement` claim (FR-301): bind it, then run the procedure.
 /// A `refines` or `refuted` verdict needs a source identity to be attributed
 /// to (FR-030).
+#[implements("FR-301-AC-4", "FR-302-AC-1", "FR-204-AC-1", "NFR-002-AC-1", "NFR-002-AC-2")]
 pub fn decide(
     components: &[&Declarations],
     request: &RefinementRequest,
@@ -1518,30 +1670,77 @@ pub fn decide(
             storage: None,
         }
     };
-    let stronger_assumptions: BTreeSet<StrongerAssumption> = [
+    let request_copy_bytes = request_copy_bytes(request, context)?;
+    let stronger = [
         (Party::Implementation, &request.implementation),
         (Party::Specification, &request.specification),
-    ]
-    .into_iter()
-    .flat_map(|(party, side)| {
-        unoffered(&side.system.assumptions, &request.assumptions)
-            .into_iter()
-            .map(move |assumption| StrongerAssumption {
+    ];
+    let mut stronger_count = 0usize;
+    let mut stronger_bytes = 0usize;
+    let mut offered_bytes = 0usize;
+    for node in &request.assumptions {
+        context.bounds().poll()?;
+        offered_bytes = offered_bytes
+            .checked_add(checked_node_clone_bytes(node).ok_or_else(refinement_capacity_stop)?)
+            .ok_or_else(refinement_capacity_stop)?;
+    }
+    for (_, side) in stronger {
+        for assumption in unoffered(&side.system.assumptions, &request.assumptions) {
+            stronger_count = stronger_count
+                .checked_add(1)
+                .ok_or_else(refinement_capacity_stop)?;
+            stronger_bytes = stronger_bytes
+                .checked_add(std::mem::size_of::<StrongerAssumption>())
+                .and_then(|bytes| {
+                    checked_node_clone_bytes(assumption)
+                        .and_then(|node_bytes| bytes.checked_add(node_bytes))
+                })
+                .and_then(|bytes| bytes.checked_add(offered_bytes))
+                .ok_or_else(refinement_capacity_stop)?;
+        }
+    }
+    let output_bytes = request_copy_bytes
+        .checked_add(stronger_bytes)
+        .ok_or_else(refinement_capacity_stop)?;
+    context.bounds().poll()?;
+    let request_storage = context.builder().reserve(
+        u64::try_from(output_bytes).map_err(|_| refinement_capacity_stop())?,
+    )?;
+    let mut stronger_assumptions = Vec::new();
+    stronger_assumptions
+        .try_reserve_exact(stronger_count)
+        .map_err(|_| {
+            let bytes = stronger_count
+                .checked_mul(std::mem::size_of::<StrongerAssumption>())
+                .unwrap_or(usize::MAX);
+            refinement_allocation_stop(bytes)
+        })?;
+    for (party, side) in stronger {
+        for assumption in unoffered(&side.system.assumptions, &request.assumptions) {
+            let mut offered = Vec::new();
+            offered
+                .try_reserve_exact(request.assumptions.len())
+                .map_err(|_| refinement_allocation_stop(offered_bytes))?;
+            offered.extend(request.assumptions.iter().cloned());
+            stronger_assumptions.push(StrongerAssumption {
                 party,
                 assumption: assumption.clone(),
-                offered: request.assumptions.clone(),
-            })
-    })
-    .collect();
+                offered,
+            });
+        }
+    }
+    stronger_assumptions.sort();
+    stronger_assumptions.dedup();
     let mut refinement = Refinement {
         request: request.clone(),
         undecidable: undecidable(components, request),
         counterexamples: explored.findings.into_iter().collect(),
-        stronger_assumptions: stronger_assumptions.into_iter().collect(),
+        stronger_assumptions,
         explored: explored.states,
         complete: explored.complete,
         witness: None,
         _storage: explored.storage,
+        _request_storage: request_storage,
     };
     refinement.witness = match refinement.carried_witness(context) {
         Ok(witness) => witness,
@@ -1625,23 +1824,25 @@ mod tests {
     #[test]
     #[trace("TC-204", "FR-204-AC-1")]
     fn systems_resting_on_exactly_the_offered_assumptions_have_no_stronger_one() {
-        assert!(unoffered(&["head", "tail"], &["head", "tail"]).is_empty());
-        assert!(unoffered(&["head"], &["head", "tail"]).is_empty());
+        assert_eq!(unoffered(&["head", "tail"], &["head", "tail"]).count(), 0);
+        assert_eq!(unoffered(&["head"], &["head", "tail"]).count(), 0);
     }
 
     #[test]
     #[trace("TC-204", "FR-204-AC-2")]
     fn an_assumption_not_offered_is_named_once_in_order() {
         let rested = ["new", "head", "block", "new"];
-        let found: Vec<_> = unoffered(&rested, &["head"]).into_iter().collect();
+        let mut found: Vec<_> = unoffered(&rested, &["head"]).collect();
+        found.sort();
+        found.dedup();
         assert_eq!(found, [&"block", &"new"]);
     }
 
     #[test]
     #[trace("TC-204", "FR-204-AC-3")]
     fn offered_assumptions_nothing_rests_on_change_nothing() {
-        assert!(unoffered::<&str>(&[], &["head", "tail"]).is_empty());
-        assert!(unoffered::<&str>(&[], &[]).is_empty());
+        assert_eq!(unoffered::<&str>(&[], &["head", "tail"]).count(), 0);
+        assert_eq!(unoffered::<&str>(&[], &[]).count(), 0);
     }
 
     #[test]

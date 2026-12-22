@@ -256,6 +256,7 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
     );
 
     let source = |module: &str| match module {
+        "delivery_index" => include_str!("../src/delivery_index.rs"),
         "checked_package" => include_str!("../src/checked_package.rs"),
         "compensation" => include_str!("../src/compensation/algebra.rs"),
         "conformance" => include_str!("../src/conformance.rs"),
@@ -273,6 +274,7 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
         "refinement" => include_str!("../src/refinement.rs"),
         "repro" => include_str!("../src/repro.rs"),
         "slot" => include_str!("../src/slot.rs"),
+        "version_lock" => include_str!("../src/version_lock.rs"),
         other => panic!("owner-site module {other} has no source mapping"),
     };
     for site in filament_protocol::bounds::inventory::bounded_owner_sites() {
@@ -288,20 +290,109 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
     // A name in the inventory is not evidence by itself. Bind representative
     // allocation, polling and replay entries to the guard in that exact Rust
     // function body, so deleting the checked guard breaks this case.
-    for (module, function, guard) in [
-        ("deadline", "pub fn admit(", "retained_fact_bytes"),
-        ("deadline", "pub fn admit(", "bounds.poll()"),
-        ("refinement", "fn build(", "context.builder().reserve(estimate)"),
-        ("refinement", "fn closure(", "context.bounds().poll()"),
-        ("refinement", "fn after(", "context.builder().reserve("),
-        ("refinement", "pub fn replay(", "Graph::bounded("),
-        ("engine", "fn of(", "artifact.record(context.bounds(), context.builder())"),
+    for (module, function, guard, boundary_file, boundary) in [
+        (
+            "delivery_index",
+            "pub fn new_bounded(",
+            "resources.charge(INPUT_SOURCE.id(), bytes)",
+            "tc_017",
+            "tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.charge(RESOLUTION_ENTRY_SOURCE.id(), entry_work)",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.charge(RESOLUTION_BYTES_SOURCE.id(), required_bytes)",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.run_resolution_unit(MANIFEST_UNIT,",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "deadline",
+            "pub fn admit(",
+            "retained_fact_bytes",
+            "tc_154",
+            "cancelled_or_storage_denied_admission_leaves_the_wait_unchanged",
+        ),
+        (
+            "deadline",
+            "pub fn admit(",
+            "bounds.poll()",
+            "tc_154",
+            "cancelled_or_storage_denied_admission_leaves_the_wait_unchanged",
+        ),
+        (
+            "refinement",
+            "fn build(",
+            "context.builder().reserve(estimate)",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "fn closure(",
+            "context.bounds().poll()",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "fn after(",
+            "context.builder().reserve(",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "pub fn replay(",
+            "Graph::bounded(",
+            "tc_147",
+            "a_counterexample_replays_and_an_altered_one_does_not",
+        ),
+        (
+            "refinement",
+            "pub fn decide(",
+            "context.builder().reserve(",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "engine",
+            "fn of(",
+            "artifact.record(context.bounds(), context.builder())",
+            "tc_209",
+            "realizability_over_an_unbound_symbolic_capacity_is_fsls_unsupported_cause_unchanged",
+        ),
     ] {
         let body = source_body(source(module), function)
             .unwrap_or_else(|| panic!("{module} has function {function}"));
         assert!(
             body.contains(guard),
             "{module}::{function} must retain its request-owner guard {guard}"
+        );
+        let boundary_source = match boundary_file {
+            "tc_017" => include_str!("tc_017_delivery_index.rs"),
+            "tc_013" => include_str!("../src/version_lock/tests.rs"),
+            "tc_154" => include_str!("tc_154_settle_deadline_captures.rs"),
+            "tc_147" => include_str!("tc_147_decide_protocol_refinement.rs"),
+            "tc_209" => include_str!("tc_209_bind_symbolic_capacity.rs"),
+            other => panic!("no trace source for {other}"),
+        };
+        assert!(
+            source_body(boundary_source, boundary).is_some(),
+            "{module}::{function} guard must have the recorded discriminating test {boundary}"
         );
     }
 }

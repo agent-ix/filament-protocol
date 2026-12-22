@@ -8,6 +8,7 @@
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use std::collections::BTreeSet;
+use ix_trace_rs::implements;
 
 use crate::bounds::inventory::{BudgetDimension, OperationOutcome, ResourceAccountant, SourceSite};
 use crate::bounds::{SiteId, SiteKind};
@@ -572,33 +573,36 @@ impl DeliveryIndex {
 
     /// Validate and retain one index under a caller-owned resource accountant.
     ///
-    /// Domain validation happens without mutating accounting. The exact byte
-    /// count and final index allocation are then charged as one transaction
-    /// before the completed consumer record is returned. There is no public
-    /// unbounded final constructor.
+    /// Borrowed validation happens without growing retained state. The exact
+    /// byte count is then charged before the validated input is moved into the
+    /// index. There is no public unbounded final constructor.
+    #[implements("FR-018-AC-9", "NFR-002-AC-1", "NFR-002-AC-3")]
     pub fn new_bounded(
         key: DeliveryIndexKey,
         contents: DeliveryIndexContents,
         resources: &mut ResourceAccountant<'_>,
     ) -> OperationOutcome<Self, DeliveryIndexError> {
-        let candidate = match Self::validated(key, contents) {
-            Ok(value) => value,
-            Err(error) => return OperationOutcome::DomainError(error),
-        };
-        let bytes = match retained_bytes(&candidate.key, &candidate.contents) {
+        // Validate through borrowed input first, then reserve the complete
+        // retained representation before moving it into the index. This keeps
+        // successful validation allocation-free and avoids retaining a second
+        // copy before the caller's byte grant has admitted it.
+        if let Err(error) = Self::validate(&key, &contents) {
+            return OperationOutcome::DomainError(error);
+        }
+        let bytes = match retained_bytes(&key, &contents) {
             Ok(value) => value,
             Err(error) => return OperationOutcome::DomainError(error),
         };
         if let Err(error) = resources.charge(INPUT_SOURCE.id(), bytes) {
             return OperationOutcome::from_charge(error);
         }
-        OperationOutcome::Completed(candidate)
+        OperationOutcome::Completed(Self { key, contents })
     }
 
-    fn validated(
-        key: DeliveryIndexKey,
-        contents: DeliveryIndexContents,
-    ) -> Result<Self, DeliveryIndexError> {
+    fn validate(
+        key: &DeliveryIndexKey,
+        contents: &DeliveryIndexContents,
+    ) -> Result<(), DeliveryIndexError> {
         validate_key(&key)?;
         // Avoid allocating a temporary set before `new_bounded` has charged
         // the retained input bytes. Input length is already a finite named
@@ -626,25 +630,27 @@ impl DeliveryIndex {
             }
             prior = Some(binding.declaration);
         }
-        let mut mutation_scenarios = BTreeSet::new();
-        for mutation in &contents.mutations {
-            if !mutation_scenarios.insert(mutation.scenario.clone()) {
+        for (index, mutation) in contents.mutations.iter().enumerate() {
+            if contents.mutations[..index]
+                .iter()
+                .any(|prior| prior.scenario == mutation.scenario)
+            {
                 return Err(DeliveryIndexError::AmbiguousMutation(
                     mutation.scenario.clone(),
                 ));
             }
         }
-        let mut limit_keys = BTreeSet::new();
-        for limit in &contents.limits {
-            let limit_key = (limit.accountant.clone(), limit.dimension);
-            if !limit_keys.insert(limit_key) {
+        for (index, limit) in contents.limits.iter().enumerate() {
+            if contents.limits[..index].iter().any(|prior| {
+                prior.accountant == limit.accountant && prior.dimension == limit.dimension
+            }) {
                 return Err(DeliveryIndexError::RepeatedLimit {
                     accountant: limit.accountant.clone(),
                     dimension: limit.dimension,
                 });
             }
         }
-        Ok(Self { key, contents })
+        Ok(())
     }
 
     /// Consumer-authored index identity.

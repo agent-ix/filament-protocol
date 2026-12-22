@@ -17,6 +17,8 @@
 use core::{fmt, marker::PhantomData};
 use std::time::Duration;
 
+use ix_trace_rs::implements;
+
 use crate::bounds::inventory::{
     self, AccountingFault, Budget, BudgetDimension, BudgetError, ChargeError, ResourceAccountant,
     SourceSite,
@@ -910,6 +912,11 @@ fn refused_member<T>(
     ))
 }
 
+/// Encode only the stable fault kind and source site into refusal identity.
+/// Counters and elapsed observations are request diagnostics; carrying them in
+/// the semantic evidence would make equal inputs compare differently as work
+/// and clock observations change (NFR-008-AC-7).
+#[implements("NFR-008-AC-7")]
 fn encode_accounting_fault(fault: AccountingFault) -> (AffectedIdentity, ProtocolCause) {
     let mut detail = Vec::new();
     let site = match fault {
@@ -919,28 +926,22 @@ fn encode_accounting_fault(fault: AccountingFault) -> (AffectedIdentity, Protoco
         }
         AccountingFault::CounterOverflow {
             site,
-            consumed,
-            requested,
+            ..
         } => {
             detail.extend_from_slice(b"counter-overflow");
-            detail.extend_from_slice(&consumed.to_be_bytes());
-            detail.extend_from_slice(&requested.to_be_bytes());
             site
         }
         AccountingFault::CounterUnderflow {
             site,
-            consumed,
-            requested,
+            ..
         } => {
             detail.extend_from_slice(b"counter-underflow");
-            detail.extend_from_slice(&consumed.to_be_bytes());
-            detail.extend_from_slice(&requested.to_be_bytes());
             site
         }
         AccountingFault::ClockRegressed {
             unit,
             phase,
-            previous,
+            ..
         } => {
             detail.extend_from_slice(b"clock-regressed");
             detail.extend_from_slice(unit.as_str().as_bytes());
@@ -948,12 +949,10 @@ fn encode_accounting_fault(fault: AccountingFault) -> (AffectedIdentity, Protoco
                 Phase::BeforeUnit => 0,
                 Phase::AfterUnit => 1,
             });
-            detail.extend_from_slice(&previous.as_nanos().to_be_bytes());
             RESOLUTION_DEADLINE_SOURCE.id()
         }
-        AccountingFault::ElapsedTimeOverflow { observed } => {
+        AccountingFault::ElapsedTimeOverflow { .. } => {
             detail.extend_from_slice(b"elapsed-time-overflow");
-            detail.extend_from_slice(&observed.as_nanos().to_be_bytes());
             RESOLUTION_DEADLINE_SOURCE.id()
         }
         AccountingFault::SiteDimensionMismatch {

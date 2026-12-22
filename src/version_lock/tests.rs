@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::bounds::inventory::BudgetDimension;
-use crate::bounds::Clock;
+use crate::bounds::inventory::{AccountingFault, BudgetDimension};
+use crate::bounds::{Clock, Phase, SiteId, UnitLabel};
 use crate::outcome::OperationOutcome;
 use crate::refusal::{AffectedIdentity, PartialOutput, ProtocolStage, RefusalCause};
 
@@ -19,6 +19,44 @@ const V2_MEMBER: &str = concat!("v2", ".", "json");
 const A_MEMBER: &str = concat!("a", ".", "json");
 const Z_MEMBER: &str = concat!("z", ".", "json");
 const EXTRA_MEMBER: &str = concat!("extra", ".", "bin");
+
+#[test]
+#[trace("TC-013", "NFR-008-AC-7")]
+fn resolution_diagnostic_counts_and_elapsed_values_do_not_change_evidence_identity() {
+    let site = SiteId::new("resolution/test/identity");
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::CounterOverflow {
+            site,
+            consumed: 7,
+            requested: 3,
+        }),
+        encode_accounting_fault(AccountingFault::CounterOverflow {
+            site,
+            consumed: 70,
+            requested: 30,
+        }),
+    );
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::ClockRegressed {
+            unit: UnitLabel::new("resolve-manifest"),
+            phase: Phase::AfterUnit,
+            previous: Duration::from_nanos(7),
+        }),
+        encode_accounting_fault(AccountingFault::ClockRegressed {
+            unit: UnitLabel::new("resolve-manifest"),
+            phase: Phase::AfterUnit,
+            previous: Duration::from_nanos(70),
+        }),
+    );
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::ElapsedTimeOverflow {
+            observed: Duration::from_nanos(usize::MAX as u64),
+        }),
+        encode_accounting_fault(AccountingFault::ElapsedTimeOverflow {
+            observed: Duration::MAX,
+        }),
+    );
+}
 
 #[derive(Debug)]
 struct ArtifactContract;
