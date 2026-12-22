@@ -524,7 +524,7 @@ impl filament_semantic_value::catalog::CatalogCoded for Unsupported {
 #[trace("FR-045-AC-1", "FR-045-AC-3", "TC-151")]
 fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
     use filament_eval::{FamilyOutcome, FamilyResult};
-    use filament_exact::Outcome;
+    use filament_exact::{CancelCause, Outcome, Stop};
     use filament_protocol::slot::outcome_of;
 
     let evaluated = |outcome| FamilyOutcome::Evaluated(outcome);
@@ -542,6 +542,14 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
         panic!("a non-Boolean completion is NotBoolean");
     };
     assert_eq!(seven, 7_i64.into());
+    assert!(matches!(
+        outcome_of(evaluated(Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        }))),
+        SlotOutcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        })
+    ));
     let SlotOutcome::Family(FamilyResult::Refused(family)) = outcome_of(
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(Unsupported))),
     ) else {
@@ -554,7 +562,7 @@ fn each_owner_outcome_maps_to_its_row_and_none_to_a_boolean() {
 /// boundary with the original cause intact.
 #[test]
 #[trace("FR-045-AC-1", "TC-151")]
-fn evaluation_propagates_requested_cancellation_as_stop() {
+fn evaluation_reports_pre_entry_requested_cancellation() {
     use filament_exact::{Cancel, CancelCause};
 
     let admitted = handoff();
