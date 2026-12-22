@@ -19,6 +19,7 @@
 //! - complete global success needs conformant axes *and* the five closure axes
 //!   *and* a completed execution, each independent of the others (FR-210).
 
+use fsl_eval::context::EvalContext;
 use fsl_replay::Truth;
 
 use filament_contract_model::CheckedNodeId;
@@ -27,13 +28,13 @@ use crate::closure::{ClosureRefusal, CompleteGlobalConformance, ProtocolAssessme
 use crate::declarations::Declarations;
 use crate::disposition::Construct;
 use crate::dynamics::{
-    assess_channels, assess_joins, assess_loops, assess_roles, ChannelFact, ChannelOutcome,
-    HistoryRefusal, JoinFact, JoinOutcome, LoopAssessment, LoopFact, ObservationRef,
-    RoleAssessment, RoleFact,
+    ChannelFact, ChannelOutcome, HistoryRefusal, JoinFact, JoinOutcome, LoopAssessment, LoopFact,
+    ObservationRef, RoleAssessment, RoleFact, assess_channels, assess_joins, assess_loops,
+    assess_roles,
 };
 
 /// The facts of one finite observed history, by the axis they are about.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct HistoryFacts {
     /// Role lifetime and population facts.
     pub roles: Vec<RoleFact>,
@@ -85,8 +86,8 @@ impl DynamicAxis {
 }
 
 /// One axis's verdict on a history.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AxisVerdict {
+#[derive(Debug, Eq, PartialEq)]
+pub enum AxisVerdict<'a> {
     /// Assessed, and no violation was observed.
     Conformant,
     /// Assessed, and a violation of the declaration was observed.
@@ -104,12 +105,12 @@ pub enum AxisVerdict {
     /// or a join branch the protocol does not declare, or a lifecycle event of
     /// a static role. It is reported with the refusal that names it, never
     /// repaired or discarded.
-    Unexpected(HistoryRefusal),
+    Unexpected(&'a HistoryRefusal),
     /// A fact cannot be read as an occurrence of the declared protocol (a
     /// workflow identity that is not text, or an occurrence FSL's key refuses).
     /// That is no breach of a declaration, so the axis is neither conformant
     /// nor violated: it is unavailable.
-    Unreadable(HistoryRefusal),
+    Unreadable(&'a HistoryRefusal),
 }
 
 /// Whether `refusal` is an observation that breaches the declarations.
@@ -122,7 +123,7 @@ const fn breaches_declarations(refusal: &HistoryRefusal) -> bool {
     }
 }
 
-impl AxisVerdict {
+impl AxisVerdict<'_> {
     /// Whether the verdict is `Conformant`.
     #[must_use]
     pub const fn is_conformant(&self) -> bool {
@@ -132,15 +133,15 @@ impl AxisVerdict {
 
 /// The four assessments of one history, each exactly as [`crate::dynamics`]
 /// returned it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HistoryAssessment {
+#[derive(Debug, Eq, PartialEq)]
+pub struct HistoryAssessment<'a> {
     roles: Result<Vec<RoleAssessment>, HistoryRefusal>,
     channels: Result<Vec<ChannelOutcome>, HistoryRefusal>,
-    joins: Result<Vec<JoinOutcome>, HistoryRefusal>,
-    loops: Result<Vec<LoopAssessment>, HistoryRefusal>,
+    joins: Result<Vec<JoinOutcome<'a>>, HistoryRefusal>,
+    loops: Result<Vec<LoopAssessment<'a>>, HistoryRefusal>,
 }
 
-impl HistoryAssessment {
+impl HistoryAssessment<'_> {
     /// The role assessments, or the refusal.
     pub const fn roles(&self) -> &Result<Vec<RoleAssessment>, HistoryRefusal> {
         &self.roles
@@ -152,18 +153,18 @@ impl HistoryAssessment {
     }
 
     /// The join outcomes, or the refusal.
-    pub const fn joins(&self) -> &Result<Vec<JoinOutcome>, HistoryRefusal> {
+    pub const fn joins(&self) -> &Result<Vec<JoinOutcome<'_>>, HistoryRefusal> {
         &self.joins
     }
 
     /// The loop assessments, or the refusal.
-    pub const fn loops(&self) -> &Result<Vec<LoopAssessment>, HistoryRefusal> {
+    pub const fn loops(&self) -> &Result<Vec<LoopAssessment<'_>>, HistoryRefusal> {
         &self.loops
     }
 
     /// The verdict on one axis.
     #[must_use]
-    pub fn verdict(&self, axis: DynamicAxis) -> AxisVerdict {
+    pub fn verdict(&self, axis: DynamicAxis) -> AxisVerdict<'_> {
         match axis {
             DynamicAxis::Roles => judge(
                 &self.roles,
@@ -202,7 +203,7 @@ impl HistoryAssessment {
 
     /// Every axis with its verdict, in declared order.
     #[must_use]
-    pub fn verdicts(&self) -> Vec<(DynamicAxis, AxisVerdict)> {
+    pub fn verdicts(&self) -> Vec<(DynamicAxis, AxisVerdict<'_>)> {
         DynamicAxis::ALL
             .into_iter()
             .map(|axis| (axis, self.verdict(axis)))
@@ -245,15 +246,15 @@ impl HistoryAssessment {
     }
 }
 
-fn judge<T>(
-    assessed: &Result<Vec<T>, HistoryRefusal>,
+fn judge<'a, T>(
+    assessed: &'a Result<Vec<T>, HistoryRefusal>,
     violates: impl Fn(&T) -> bool,
     unsupported: impl Fn(&T) -> bool,
     requires_bound: impl Fn(&T) -> bool,
-) -> AxisVerdict {
+) -> AxisVerdict<'a> {
     match assessed {
-        Err(refusal) if breaches_declarations(refusal) => AxisVerdict::Unexpected(refusal.clone()),
-        Err(refusal) => AxisVerdict::Unreadable(refusal.clone()),
+        Err(refusal) if breaches_declarations(refusal) => AxisVerdict::Unexpected(refusal),
+        Err(refusal) => AxisVerdict::Unreadable(refusal),
         Ok(items) if items.iter().any(violates) => AxisVerdict::NonConformant,
         Ok(items) if items.iter().any(unsupported) => AxisVerdict::Unsupported,
         Ok(items) if items.iter().any(requires_bound) => AxisVerdict::RequiresBound,
@@ -267,16 +268,17 @@ fn judge<T>(
 /// are presented in changes nothing, and no timestamp, arrival or key order is
 /// read as a causal edge. `construct` resolves a checked node to its
 /// [`Construct`] for an unsupported channel or join.
-pub fn assess(
+pub fn assess<'a>(
     declarations: &Declarations,
     construct: impl Fn(&CheckedNodeId) -> Construct,
-    facts: &HistoryFacts,
-) -> HistoryAssessment {
+    facts: &'a HistoryFacts,
+    context: &EvalContext<'_>,
+) -> HistoryAssessment<'a> {
     HistoryAssessment {
         roles: assess_roles(declarations, &facts.roles),
         channels: assess_channels(declarations, &facts.channels, &construct),
-        joins: assess_joins(declarations, &facts.joins, &construct),
-        loops: assess_loops(declarations, &facts.loops),
+        joins: assess_joins(declarations, &facts.joins, &construct, context),
+        loops: assess_loops(declarations, &facts.loops, context),
     }
 }
 
@@ -305,7 +307,10 @@ pub struct GlobalSettlement {
 /// decision scope, a closed surrounding execution, a completed execution or a
 /// settled truth is not a substitute for any other.
 #[must_use]
-pub fn settle_global(history: &HistoryAssessment, closure: ProtocolAssessment) -> GlobalSettlement {
+pub fn settle_global(
+    history: &HistoryAssessment<'_>,
+    closure: ProtocolAssessment,
+) -> GlobalSettlement {
     let axes = history.withheld();
     let complete = match closure.closure_established() {
         Ok(proof) if axes.is_empty() => Ok(CompleteGlobalConformance::of(proof)),
@@ -336,8 +341,8 @@ pub struct PathDivergence {
 /// [`PathDivergence`] naming each axis on which they differ; agreement is never
 /// reported over a difference.
 pub fn agree(
-    batch: &HistoryAssessment,
-    incremental: &HistoryAssessment,
+    batch: &HistoryAssessment<'_>,
+    incremental: &HistoryAssessment<'_>,
 ) -> Result<(), PathDivergence> {
     let differs = |axis: DynamicAxis| match axis {
         DynamicAxis::Roles => batch.roles != incremental.roles,
@@ -377,22 +382,24 @@ pub enum PrefixRefusal {
 ///
 /// Each advance assesses everything admitted so far, so the cost of a history
 /// of `n` facts in `k` prefixes is `k` assessments of up to `n` facts.
-pub struct IncrementalHistory<'a, F> {
+pub struct IncrementalHistory<'a, 'c, 'x, F> {
     declarations: &'a Declarations,
     construct: F,
     admitted: HistoryFacts,
     latest: Option<ObservationRef>,
+    context: &'c EvalContext<'x>,
 }
 
-impl<'a, F: Fn(&CheckedNodeId) -> Construct> IncrementalHistory<'a, F> {
+impl<'a, 'c, 'x, F: Fn(&CheckedNodeId) -> Construct> IncrementalHistory<'a, 'c, 'x, F> {
     /// An incremental path that has admitted nothing.
     #[must_use]
-    pub fn new(declarations: &'a Declarations, construct: F) -> Self {
+    pub fn new(declarations: &'a Declarations, construct: F, context: &'c EvalContext<'x>) -> Self {
         Self {
             declarations,
             construct,
             admitted: HistoryFacts::default(),
             latest: None,
+            context,
         }
     }
 
@@ -402,7 +409,7 @@ impl<'a, F: Fn(&CheckedNodeId) -> Construct> IncrementalHistory<'a, F> {
     ///
     /// [`PrefixRefusal::NotExtending`] when a fact of `next` is not after the
     /// latest fact already admitted; nothing is admitted.
-    pub fn advance(&mut self, next: HistoryFacts) -> Result<HistoryAssessment, PrefixRefusal> {
+    pub fn advance(&mut self, next: HistoryFacts) -> Result<HistoryAssessment<'_>, PrefixRefusal> {
         let offered = next.observations();
         if let (Some(admitted), Some(first)) = (&self.latest, offered.iter().min()) {
             if *first <= admitted {
@@ -416,6 +423,11 @@ impl<'a, F: Fn(&CheckedNodeId) -> Construct> IncrementalHistory<'a, F> {
             self.latest = Some(last.clone());
         }
         self.admitted.extend(next);
-        Ok(assess(self.declarations, &self.construct, &self.admitted))
+        Ok(assess(
+            self.declarations,
+            &self.construct,
+            &self.admitted,
+            self.context,
+        ))
     }
 }

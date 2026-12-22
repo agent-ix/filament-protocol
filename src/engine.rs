@@ -17,26 +17,26 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::value_path::InvocationDocumentRef;
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_run, AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate,
-    ResolvedItem, SubjectSelection,
+    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, ResolvedItem, SubjectSelection,
+    resolve_items, settle_run,
 };
 use fsl_analyze::analyze::{
-    analyze_items, AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, ClaimItem, Disposed,
-    DispositionDiagnostic, DispositionKind, Engines, Payload, SourceProvision, SubjectBinding,
+    AnalysisSettlement, AnalyzeLimits, AnalyzeRecord, ClaimItem, Disposed, DispositionDiagnostic,
+    DispositionKind, Engines, Payload, SourceProvision, SubjectBinding, analyze_items,
 };
 use fsl_analyze::protocol_analysis::manifest::descriptor;
 use fsl_analyze::protocol_analysis::{
-    projection_item, realizability_item, ProjectionRequest, ProtocolAnalysisArtifact,
-    RealizabilityRequest,
+    ProjectionRequest, ProtocolAnalysisArtifact, RealizabilityRequest, projection_item,
+    realizability_item,
 };
-use fsl_foundation::budget::OutputAdmission;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
-use fsl_package::wire_id::WireGraph;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_package::CheckedPackage;
-use fsl_replay::protocol_analysis::{AnalysisOutcome, RealizabilityCounterexample};
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolAnalysisSettlement};
 use fsl_replay::{
-    Cancel, CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
+    CertificationPolicy, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis,
     TerminalRecord, TerminalValue, Truth,
 };
 use fsl_route::routing::RouteDisposition;
@@ -46,7 +46,7 @@ use fsl_route::{
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
-use crate::dispatch::{replay_settlement, BackendResult, Binding, ProtocolClaimKind};
+use crate::dispatch::{BackendResult, Binding, ProtocolClaimKind, replay_settlement};
 use crate::disposition::{FailureCause, FslBoundary, FslReport, UnsupportedCause};
 
 /// The request the caller states for one claim, in the engine's own request
@@ -119,28 +119,22 @@ enum Body {
 #[derive(Debug)]
 struct Analysis {
     record: AnalyzeRecord,
-    settlement: ProtocolAnalysisSettlement,
     run_record: ProtocolAnalysisRecord,
 }
 
 impl EngineResult {
-    fn of(record: AnalyzeRecord) -> Result<Self, FailureCause> {
+    fn of(record: AnalyzeRecord, context: &EvalContext<'_>) -> Result<Self, FailureCause> {
         let artifact = record
             .protocol_analysis
             .as_deref()
             .ok_or(FailureCause::NoArtifact)?;
-        let settlement = artifact.settlement();
         // FSL writes the record for every result it settles; an engine that
         // cannot write it has failed, which is not an absent record.
         let run_record = artifact
-            .record()
+            .record(context.bounds(), context.builder())
             .map_err(|error| FailureCause::RunRecordRefused(error.to_string()))?;
         Ok(Self {
-            body: Body::Analysis(Box::new(Analysis {
-                record,
-                settlement,
-                run_record,
-            })),
+            body: Body::Analysis(Box::new(Analysis { record, run_record })),
         })
     }
 
@@ -165,7 +159,9 @@ impl EngineResult {
     #[must_use]
     pub fn settlement(&self) -> Option<&ProtocolAnalysisSettlement> {
         match &self.body {
-            Body::Analysis(analysis) => Some(&analysis.settlement),
+            Body::Analysis(analysis) => {
+                Some(analysis.record.protocol_analysis.as_deref()?.settlement())
+            }
             Body::Replay(_) => None,
         }
     }
@@ -186,37 +182,22 @@ impl BackendResult for EngineResult {
     /// terminal record (FR-303).
     fn truth(&self) -> Truth {
         match &self.body {
-            Body::Analysis(analysis) => analysis.settlement.truth,
+            Body::Analysis(_) => self.settlement().map_or(Truth::Unavailable, |s| s.truth),
             Body::Replay(record) => replay_settlement(record.value()).0,
         }
     }
 
     fn basis(&self) -> SettlementBasis {
         match &self.body {
-            Body::Analysis(analysis) => analysis.settlement.basis,
+            Body::Analysis(_) => self
+                .settlement()
+                .map_or(SettlementBasis::Unavailable, |s| s.basis),
             Body::Replay(record) => replay_settlement(record.value()).1,
         }
     }
 
     fn witness(&self) -> Option<&SeparatingWitnessRecord> {
-        match self.artifact()? {
-            ProtocolAnalysisArtifact::Projection(result) => match &result.outcome {
-                AnalysisOutcome::Refuted(found) => Some(&found.separating_witness),
-                _ => None,
-            },
-            ProtocolAnalysisArtifact::Realizability(result) => match &result.outcome {
-                AnalysisOutcome::Refuted(
-                    RealizabilityCounterexample::IndistinguishableHistories {
-                        separating_witness,
-                        ..
-                    }
-                    | RealizabilityCounterexample::EnvironmentDefeat {
-                        separating_witness, ..
-                    },
-                ) => Some(separating_witness),
-                _ => None,
-            },
-        }
+        self.artifact()?.separating_witness()
     }
 
     fn run_record(&self) -> Option<&ProtocolAnalysisRecord> {
@@ -391,21 +372,28 @@ const INAPPLICABLE_KIND: CatalogCode = CatalogCode::new("invalid_capability", "i
 impl<S> FslEngine<'_, S> {
     /// Whether the replay item's claim is one of the dispatched claim's source
     /// identities, read in the package this engine is bound to.
-    fn is_the_bound_claim<A>(&self, binding: &Binding<A>, claim: &NodeKey) -> bool {
+    fn is_the_bound_claim<A>(
+        &self,
+        binding: &Binding<A>,
+        claim: &NodeKey,
+        context: &EvalContext<'_>,
+    ) -> bool {
         let Ok(graph) = WireGraph::new(
             self.package
                 .resolved_graph()
                 .nodes
                 .iter()
                 .map(|n| &n.node_id),
+            context.bounds(),
+            context.builder(),
         ) else {
             return false;
         };
-        binding
-            .request
-            .sources
-            .iter()
-            .any(|source| graph.key(source).is_ok_and(|key| key == *claim))
+        binding.request.sources.iter().any(|source| {
+            graph
+                .key(source, context.bounds(), context.builder())
+                .is_ok_and(|key| key == *claim)
+        })
     }
 
     /// Run FSL's `finite-replay` item (FSL FR-636) and read what it returned:
@@ -416,7 +404,7 @@ impl<S> FslEngine<'_, S> {
         &self,
         binding: &Binding<A>,
         request: FiniteReplayRequest<'_>,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
         certification: CertificationPolicy,
     ) -> FslReport<EngineResult> {
         let FiniteReplayRequest {
@@ -448,6 +436,7 @@ impl<S> FslEngine<'_, S> {
             &[package.checker_record().source().clone()],
             &subject_binding,
             &limits,
+            context,
         );
         let [resolved] = items.as_mut_slice() else {
             return FslReport::Refusal(INAPPLICABLE_KIND);
@@ -456,7 +445,7 @@ impl<S> FslEngine<'_, S> {
             if claim.item.kind != Capability::FiniteReplay {
                 return FslReport::Refusal(INAPPLICABLE_KIND);
             }
-            if !self.is_the_bound_claim(binding, claim.item.claim.node()) {
+            if !self.is_the_bound_claim(binding, claim.item.claim.node(), context) {
                 return FslReport::Failed(FailureCause::ReplayNotTheBoundClaim);
             }
         }
@@ -472,7 +461,11 @@ impl<S> FslEngine<'_, S> {
             source_observation,
             selections: &selections,
         };
-        let settled = match settle_run(run, &Stated(disposition, diagnostic), cancel) {
+        let settled = match settle_run(
+            run,
+            &Stated(disposition, diagnostic),
+            context.bounds().cancel(),
+        ) {
             Ok(settled) => settled,
             Err(error) => return FslReport::Failed(analyze_failure(error)),
         };
@@ -512,19 +505,24 @@ where
         binding: &Binding<A>,
         output_admission: &mut OutputAdmission,
         certification: CertificationPolicy,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
     ) -> FslReport<EngineResult> {
         let index = RequestIndex::new(0);
         // The request the caller supplies must be the claim's own kind.
         let item = match ((self.supply)(binding), binding.request.kind) {
             (EngineRequest::FiniteReplay(request), ProtocolClaimKind::FiniteReplay) => {
-                return self.replay(binding, *request, cancel, certification);
+                return self.replay(binding, *request, context, certification);
             }
             (EngineRequest::Projection(request), ProtocolClaimKind::LocalProjection) => {
                 projection_item(index, self.package, *request)
             }
             (EngineRequest::Realizability(request), ProtocolClaimKind::Realizability) => {
-                realizability_item(index, self.package, *request)
+                realizability_item(
+                    index,
+                    self.package,
+                    *request,
+                    context.bounds().limits().clone(),
+                )
             }
             // The supplied request is another kind than the claim's.
             _ => return FslReport::Refusal(INAPPLICABLE_KIND),
@@ -532,7 +530,8 @@ where
         let mut records = match analyze_items(
             &self.engines,
             vec![item],
-            cancel,
+            context.bounds().cancel(),
+            context,
             certification,
             output_admission,
         ) {
@@ -547,7 +546,7 @@ where
         if record.protocol_analysis.is_none() {
             return without_result(record);
         }
-        EngineResult::of(record).map_or_else(FslReport::Failed, FslReport::Result)
+        EngineResult::of(record, context).map_or_else(FslReport::Failed, FslReport::Result)
     }
 }
 

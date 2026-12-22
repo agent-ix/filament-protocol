@@ -15,13 +15,13 @@ use filament_contract_model::{
     CheckedBindingNameKind, CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm, LiteralKind,
 };
 use filament_eval::{CallFailure, FamilyOutcome, FamilyResult};
-use filament_exact::{NodeKey, Outcome, Refusal, Stop, Undefined, Value};
+use filament_exact::{NodeKey, Outcome, Stop, Value};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_eval::value::{
     CheckedPackageEvaluation, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply,
 };
 use fsl_package::BarePackage;
-use fsl_eval::context::EvalContext;
 
 /// What a slot evaluation produced.
 #[derive(Debug)]
@@ -39,11 +39,7 @@ pub enum SlotOutcome {
         /// The owner's catalog code.
         cause: CatalogCode,
     },
-    /// The kernel left the slot undefined.
-    Undefined(Undefined),
-    /// The kernel refused the slot.
-    Refused(Refusal),
-    /// The kernel stopped or the route was cancelled.
+    /// The kernel stopped before producing a value.
     Stopped(Stop),
     /// The slot's family reported a result of its own, such as an
     /// unsupported construct.
@@ -58,10 +54,6 @@ pub fn outcome_of(outcome: FamilyOutcome<Value>) -> SlotOutcome {
             SlotOutcome::DoesNotHold
         }
         FamilyOutcome::Evaluated(Outcome::Completed(other)) => SlotOutcome::NotBoolean(other),
-        FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {
-            SlotOutcome::Undefined(undefined)
-        }
-        FamilyOutcome::Evaluated(Outcome::Refused(refusal)) => SlotOutcome::Refused(refusal),
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => SlotOutcome::Stopped(stop),
         FamilyOutcome::FamilyEvaluated(result) => SlotOutcome::Family(result),
     }
@@ -85,18 +77,16 @@ pub fn evaluate(
     supply: &ProtocolSupply<'_>,
     context: &mut EvalContext<'_>,
 ) -> Result<SlotEvaluation, CallFailure> {
-    Ok(match package.evaluate_protocol_slot(slot, supply, context)? {
-        ProtocolSlotEvaluation::Evaluated(evaluation) => SlotEvaluation {
-            outcome: outcome_of(evaluation.outcome),
+    Ok(
+        match package.evaluate_protocol_slot(slot, supply, context)? {
+            ProtocolSlotEvaluation::Evaluated(evaluation) => SlotEvaluation {
+                outcome: outcome_of(evaluation.outcome),
+            },
+            ProtocolSlotEvaluation::Unavailable { binder, cause, .. } => SlotEvaluation {
+                outcome: SlotOutcome::Unavailable { binder, cause },
+            },
         },
-        ProtocolSlotEvaluation::Unavailable {
-            binder,
-            cause,
-            ..
-        } => SlotEvaluation {
-            outcome: SlotOutcome::Unavailable { binder, cause },
-        },
-    })
+    )
 }
 
 /// The retry bound a compensation node authors: its `attempts` argument's

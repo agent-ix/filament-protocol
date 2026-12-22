@@ -27,6 +27,7 @@ use filament_checked::model::protocol::CheckedOutstanding;
 use filament_contract_model::CheckedNodeId;
 use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
+use fsl_eval::context::EvalContext;
 use fsl_package::protocol_view::Delivery;
 use fsl_package::{
     OccurrenceKeyError, ProtocolOccurrenceSchema, RoleLifetime, RoleReplication,
@@ -41,7 +42,7 @@ use crate::ids::{MessageId, RoleInstanceId, WorkflowInstanceId};
 
 /// Why a history cannot be assessed against a linked protocol. The history
 /// names a subject the protocol does not declare; nothing is guessed.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HistoryRefusal {
     /// A fact names a node the linked protocol does not declare as the kind
     /// of subject the fact is about.
@@ -94,6 +95,7 @@ pub(crate) fn bind_occurrence(
     control: &NodeKey,
     workflow: &WorkflowInstanceId,
     repeat_ordinals: &[Integer],
+    context: &EvalContext<'_>,
 ) -> Result<(), HistoryRefusal> {
     let schema: &ProtocolOccurrenceSchema = declarations.schema();
     let identity = std::str::from_utf8(workflow.identity_bytes()).map_err(|_| {
@@ -113,7 +115,14 @@ pub(crate) fn bind_occurrence(
             })
         })?;
     schema
-        .bind(identity, control, &owner, repeat_ordinals)
+        .bind(
+            identity,
+            control,
+            &owner,
+            repeat_ordinals,
+            context.bounds(),
+            context.builder(),
+        )
         .map(|_| ())
         .map_err(HistoryRefusal::Occurrence)
 }
@@ -239,9 +248,10 @@ pub fn assess_roles(
             .ok_or_else(|| HistoryRefusal::UndeclaredSubject {
                 node: fact.role.clone(),
             })?;
+        let role = &declarations.roles()[index];
         let is_static = matches!(
-            declarations.roles()[index].replication,
-            RoleReplication::Static
+            declarations.role_replication(&role.node),
+            Some(RoleReplication::Static)
         );
         if is_static && fact.event != RoleEvent::Act {
             return Err(HistoryRefusal::StaticRoleLifecycle {
@@ -253,13 +263,25 @@ pub fn assess_roles(
             .or_default()
             .push(fact);
     }
-    Ok(by_role
+    by_role
         .into_iter()
         .map(|((index, workflow), mut role_facts)| {
             role_facts.sort_by(|left, right| left.at.cmp(&right.at));
-            assess_role(&declarations.roles()[index], workflow, &role_facts)
+            let role = &declarations.roles()[index];
+            let replication = declarations.role_replication(&role.node).ok_or_else(|| {
+                HistoryRefusal::UndeclaredSubject {
+                    node: role.node.clone(),
+                }
+            })?;
+            Ok(assess_role(
+                role,
+                replication,
+                declarations.role_max(&role.node),
+                workflow,
+                &role_facts,
+            ))
         })
-        .collect())
+        .collect()
 }
 
 fn ends_lifetime(lifetime: Option<RoleLifetime>, event: &RoleEvent) -> bool {
@@ -273,14 +295,15 @@ fn ends_lifetime(lifetime: Option<RoleLifetime>, event: &RoleEvent) -> bool {
 
 fn assess_role(
     role: &RoleDeclaration,
+    replication: &RoleReplication,
+    bound: Option<u64>,
     workflow: &WorkflowInstanceId,
     facts: &[&RoleFact],
 ) -> RoleAssessment {
-    let lifetime = match &role.replication {
+    let lifetime = match replication {
         RoleReplication::Static => None,
         RoleReplication::Replicated { lifetime, .. } => Some(*lifetime),
     };
-    let bound = role.max();
     let mut spawned: BTreeMap<&RoleInstanceId, &ObservationRef> = BTreeMap::new();
     let mut ended: BTreeMap<&RoleInstanceId, &ObservationRef> = BTreeMap::new();
     let mut instances: BTreeMap<RoleInstanceId, bool> = BTreeMap::new();
@@ -601,14 +624,14 @@ fn assess_channel(
                 channel: channel.node.clone(),
                 capacity,
                 construct: construct(&channel.node),
-            }
+            };
         }
         Err(Unjudged::Unsupported(cause)) => {
             return ChannelOutcome::Unsupported {
                 channel: channel.node.clone(),
                 cause,
                 construct: construct(&channel.node),
-            }
+            };
         }
     };
     let overflowed: BTreeSet<&MessageId> = facts
@@ -778,7 +801,7 @@ pub enum JoinEvent {
 
 /// One observed fact about a join occurrence: the join control in one
 /// workflow instance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct JoinFact {
     /// The observation.
     pub at: ObservationRef,
@@ -822,13 +845,13 @@ pub enum JoinViolation {
 
 /// One assessed join occurrence.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct JoinAssessment {
+pub struct JoinAssessment<'a> {
     /// The join control.
     pub join: CheckedNodeId,
     /// The workflow instance.
     pub workflow: WorkflowInstanceId,
     /// The enclosing `repeat` ordinals of the occurrence.
-    pub repeat_ordinals: Vec<Integer>,
+    pub repeat_ordinals: &'a [Integer],
     /// The distinct branches observed complete before the join settled, or by
     /// the end of the history when it did not settle.
     pub completed: BTreeSet<Box<str>>,
@@ -846,16 +869,16 @@ pub struct JoinAssessment {
 
 /// One join occurrence's result.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum JoinOutcome {
+pub enum JoinOutcome<'a> {
     /// The occurrence was assessed.
-    Assessed(JoinAssessment),
+    Assessed(JoinAssessment<'a>),
     /// FSL would report an `Unsupported` cause for the join (FR-057); the
     /// occurrence is reported neither settled nor unsettled.
     Unsupported {
         /// The workflow instance of the occurrence.
         workflow: WorkflowInstanceId,
         /// The enclosing `repeat` ordinals of the occurrence.
-        repeat_ordinals: Vec<Integer>,
+        repeat_ordinals: &'a [Integer],
         /// The cause, as FSL reports it.
         cause: UnsupportedCause,
         /// The join control and its locus.
@@ -875,13 +898,15 @@ pub enum JoinOutcome {
 /// [`HistoryRefusal::UndeclaredSubject`] for a fact naming no declared join;
 /// [`HistoryRefusal::UndeclaredBranch`] for a branch label the join does not
 /// list.
-pub fn assess_joins(
+pub fn assess_joins<'a>(
     declarations: &Declarations,
-    facts: &[JoinFact],
+    facts: &'a [JoinFact],
     construct: impl Fn(&CheckedNodeId) -> Construct,
-) -> Result<Vec<JoinOutcome>, HistoryRefusal> {
-    // Ordinals key by their decimal text: `Integer` is not a sound map key.
-    type Key<'a> = (usize, &'a WorkflowInstanceId, Vec<String>);
+    context: &EvalContext<'_>,
+) -> Result<Vec<JoinOutcome<'a>>, HistoryRefusal> {
+    // The integer slice itself is the exact occurrence key; no copy or text
+    // snapshot is made.
+    type Key<'a> = (usize, &'a WorkflowInstanceId, &'a [Integer]);
     let mut occurrences: BTreeMap<Key<'_>, Vec<&JoinFact>> = BTreeMap::new();
     for fact in facts {
         let index = declarations
@@ -911,27 +936,20 @@ pub fn assess_joins(
             &declaration.key,
             &fact.workflow,
             &fact.repeat_ordinals,
+            context,
         )?;
         occurrences
-            .entry((
-                index,
-                &fact.workflow,
-                fact.repeat_ordinals
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            ))
+            .entry((index, &fact.workflow, &fact.repeat_ordinals))
             .or_default()
             .push(fact);
     }
     let mut outcomes = Vec::new();
-    for ((index, workflow, _), mut occurrence) in occurrences {
-        let ordinals = &occurrence[0].repeat_ordinals;
+    for ((index, workflow, ordinals), mut occurrence) in occurrences {
         let declaration = &declarations.joins()[index];
         if matches!(declaration.policy, JoinPolicy::Predicate(_)) {
             outcomes.push(JoinOutcome::Unsupported {
                 workflow: workflow.clone(),
-                repeat_ordinals: ordinals.clone(),
+                repeat_ordinals: ordinals,
                 cause: UnsupportedCause::Assessment(AssessmentUnsupported::JoinPredicate),
                 construct: construct(&declaration.control),
             });
@@ -948,12 +966,12 @@ pub fn assess_joins(
     Ok(outcomes)
 }
 
-fn assess_join(
+fn assess_join<'a>(
     declaration: &crate::declarations::JoinDeclaration,
     workflow: &WorkflowInstanceId,
-    ordinals: &[Integer],
+    ordinals: &'a [Integer],
     facts: &[&JoinFact],
-) -> JoinAssessment {
+) -> JoinAssessment<'a> {
     let mut completed: BTreeSet<Box<str>> = BTreeSet::new();
     let mut settled_with: Option<BTreeSet<Box<str>>> = None;
     let mut outcomes: BTreeMap<Box<str>, BranchOutcome> = BTreeMap::new();
@@ -1014,7 +1032,7 @@ fn assess_join(
     JoinAssessment {
         join: declaration.control.clone(),
         workflow: workflow.clone(),
-        repeat_ordinals: ordinals.to_vec(),
+        repeat_ordinals: ordinals,
         completed,
         settled: settled_with.is_some(),
         permitted,
@@ -1038,7 +1056,7 @@ pub enum LoopEvent {
 
 /// One observed fact about a loop occurrence: the `repeat` control in one
 /// workflow instance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LoopFact {
     /// The observation.
     pub at: ObservationRef,
@@ -1066,13 +1084,13 @@ pub struct LoopBoundViolation {
 
 /// One assessed loop occurrence.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LoopAssessment {
+pub struct LoopAssessment<'a> {
     /// The `repeat` control.
     pub control: CheckedNodeId,
     /// The workflow instance.
     pub workflow: WorkflowInstanceId,
     /// The enclosing `repeat` ordinals of the occurrence.
-    pub repeat_ordinals: Vec<Integer>,
+    pub repeat_ordinals: &'a [Integer],
     /// The iterations observed.
     pub iterations: u64,
     /// The authored maximum, or `None` when the loop authors none.
@@ -1094,12 +1112,13 @@ pub struct LoopAssessment {
 /// # Errors
 ///
 /// [`HistoryRefusal::UndeclaredSubject`] when a fact names no declared loop.
-pub fn assess_loops(
+pub fn assess_loops<'a>(
     declarations: &Declarations,
-    facts: &[LoopFact],
-) -> Result<Vec<LoopAssessment>, HistoryRefusal> {
-    // Ordinals key by their decimal text: `Integer` is not a sound map key.
-    type Key<'a> = (usize, &'a WorkflowInstanceId, Vec<String>);
+    facts: &'a [LoopFact],
+    context: &EvalContext<'_>,
+) -> Result<Vec<LoopAssessment<'a>>, HistoryRefusal> {
+    // Borrow the exact ordinal slice; no text conversion or snapshot is needed.
+    type Key<'a> = (usize, &'a WorkflowInstanceId, &'a [Integer]);
     let mut occurrences: BTreeMap<Key<'_>, Vec<&LoopFact>> = BTreeMap::new();
     for fact in facts {
         let index = declarations
@@ -1114,16 +1133,10 @@ pub fn assess_loops(
             &declarations.loops()[index].key,
             &fact.workflow,
             &fact.repeat_ordinals,
+            context,
         )?;
         occurrences
-            .entry((
-                index,
-                &fact.workflow,
-                fact.repeat_ordinals
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect(),
-            ))
+            .entry((index, &fact.workflow, &fact.repeat_ordinals))
             .or_default()
             .push(fact);
     }
@@ -1149,7 +1162,7 @@ pub fn assess_loops(
             LoopAssessment {
                 control: declaration.control.clone(),
                 workflow: workflow.clone(),
-                repeat_ordinals: ordinals.to_vec(),
+                repeat_ordinals: ordinals,
                 iterations,
                 maximum: declaration.maximum,
                 within_maximum: declaration.maximum.map(|maximum| iterations <= maximum),

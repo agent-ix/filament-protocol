@@ -42,7 +42,7 @@ pub struct CaptureOccurrenceId {
 }
 
 /// One bound capture, immutable.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CaptureOccurrence {
     id: CaptureOccurrenceId,
     capture: CheckedNodeId,
@@ -78,7 +78,7 @@ impl CaptureOccurrence {
 ///     captures.occurrences.clear();
 /// }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ActivationCaptures {
     activation: Binding,
     boundary: TemporalBoundary,
@@ -152,8 +152,6 @@ fn completed(outcome: SlotOutcome) -> Result<Value, Box<SlotOutcome>> {
         SlotOutcome::DoesNotHold => Ok(Value::Boolean(false)),
         SlotOutcome::NotBoolean(value) => Ok(value),
         other @ (SlotOutcome::Unavailable { .. }
-        | SlotOutcome::Undefined(_)
-        | SlotOutcome::Refused(_)
         | SlotOutcome::Stopped(_)
         | SlotOutcome::Family(_)) => Err(Box::new(other)),
     }

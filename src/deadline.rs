@@ -25,23 +25,26 @@
 use core::ops::RangeInclusive;
 
 use filament_contract_model::CheckedNodeId;
-use filament_exact::Integer;
-use filament_observation::authority::{
-    completeness, observation, progress, BoundaryRef, OpenClosed,
-};
+use filament_exact::{Integer, Stop};
 use filament_observation::Anchor;
+use filament_observation::authority::{
+    BoundaryRef, OpenClosed, completeness, observation, progress,
+};
+use fsl_eval::context::EvalContext;
 
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::compensation::purity::PureAssessment;
 use crate::declarations::{AwaitDeclaration, Declarations};
-use crate::dynamics::{bind_occurrence, HistoryRefusal, ObservationRef};
+use crate::dynamics::{HistoryRefusal, ObservationRef, bind_occurrence};
 use crate::ids::WorkflowInstanceId;
 use crate::observation_link::{Basis, Link, Unlinked};
 use crate::slot::SlotOutcome;
 
 /// Why a wait cannot be settled. Nothing is guessed or repaired.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WaitRefusal {
+    /// The bounded integer renderer stopped while matching an owner window.
+    Stopped(Stop),
     /// FSL's occurrence schema does not key this wait: the workflow identity,
     /// the control or the repeat ordinals are refused.
     Key(HistoryRefusal),
@@ -91,13 +94,13 @@ pub enum WaitRefusal {
 /// The identity of one waiting instance: the `await` control, the workflow
 /// instance and the repeat ordinals of its enclosing loops.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WaitKey {
+pub struct WaitKey<'a> {
     branch: CheckedNodeId,
     workflow: WorkflowInstanceId,
-    repeat_ordinals: Vec<Integer>,
+    repeat_ordinals: &'a [Integer],
 }
 
-impl WaitKey {
+impl<'a> WaitKey<'a> {
     /// The waiting instance of the `await` at `control` in `workflow`, keyed
     /// through FSL's occurrence schema (FSL FR-384): this library's identities
     /// are exact bytes, FSL's workflow identity is non-empty UTF-8 of at most
@@ -111,7 +114,8 @@ impl WaitKey {
         declarations: &Declarations,
         control: &CheckedNodeId,
         workflow: WorkflowInstanceId,
-        repeat_ordinals: Vec<Integer>,
+        repeat_ordinals: &'a [Integer],
+        context: &EvalContext<'_>,
     ) -> Result<Self, WaitRefusal> {
         let declaration =
             declarations
@@ -119,8 +123,14 @@ impl WaitKey {
                 .ok_or_else(|| WaitRefusal::UndeclaredAwait {
                     control: control.clone(),
                 })?;
-        bind_occurrence(declarations, &declaration.key, &workflow, &repeat_ordinals)
-            .map_err(WaitRefusal::Key)?;
+        bind_occurrence(
+            declarations,
+            &declaration.key,
+            &workflow,
+            repeat_ordinals,
+            context,
+        )
+        .map_err(WaitRefusal::Key)?;
         Ok(Self {
             branch: control.clone(),
             workflow,
@@ -210,10 +220,16 @@ impl Deadline {
         self.lower <= observed && observed <= self.upper
     }
 
-    fn names(&self, window: &ProgressWindow) -> bool {
-        window.clock == self.clock_identity
-            && self.lower.to_string() == *window.lower
-            && self.upper.to_string() == *window.upper
+    fn names(&self, window: &ProgressWindow, context: &EvalContext<'_>) -> Result<bool, Stop> {
+        let lower = self
+            .lower
+            .to_decimal_text(context.bounds(), context.builder())?;
+        let upper = self
+            .upper
+            .to_decimal_text(context.bounds(), context.builder())?;
+        Ok(window.clock == self.clock_identity
+            && lower.as_str() == &*window.lower
+            && upper.as_str() == &*window.upper)
     }
 }
 
@@ -360,8 +376,6 @@ impl Constraint {
             SlotOutcome::DoesNotHold => Self::DoesNotHold,
             SlotOutcome::NotBoolean(_)
             | SlotOutcome::Unavailable { .. }
-            | SlotOutcome::Undefined(_)
-            | SlotOutcome::Refused(_)
             | SlotOutcome::Stopped(_)
             | SlotOutcome::Family(_) => Self::Unestablished,
         }
@@ -534,15 +548,15 @@ impl Settlement {
 /// The identity of one result: the waiting instance and the fact that
 /// produced it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResultId {
-    wait: WaitKey,
+pub struct ResultId<'a> {
+    wait: WaitKey<'a>,
     produced_at: ObservationRef,
 }
 
-impl ResultId {
+impl ResultId<'_> {
     /// The waiting instance.
     #[must_use]
-    pub const fn wait(&self) -> &WaitKey {
+    pub const fn wait(&self) -> &WaitKey<'_> {
         &self.wait
     }
 
@@ -555,15 +569,15 @@ impl ResultId {
 
 /// One immutable result of a wait.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SettledResult {
-    id: ResultId,
+pub struct SettledResult<'a> {
+    id: ResultId<'a>,
     settlement: Settlement,
 }
 
-impl SettledResult {
+impl SettledResult<'_> {
     /// The result's identity.
     #[must_use]
-    pub const fn id(&self) -> &ResultId {
+    pub const fn id(&self) -> &ResultId<'_> {
         &self.id
     }
 
@@ -588,18 +602,18 @@ pub enum Contradiction {
 
 /// The FR-033 result for an earlier result that a later fact contradicts.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Supersession {
-    earlier: ResultId,
+pub struct Supersession<'a> {
+    earlier: ResultId<'a>,
     contradicted_premise: ObservationRef,
     corrected_input: ObservationRef,
     contradiction: Contradiction,
-    superseding: SettledResult,
+    superseding: SettledResult<'a>,
 }
 
-impl Supersession {
+impl Supersession<'_> {
     /// The earlier result, unaltered.
     #[must_use]
-    pub const fn earlier(&self) -> &ResultId {
+    pub const fn earlier(&self) -> &ResultId<'_> {
         &self.earlier
     }
 
@@ -625,35 +639,35 @@ impl Supersession {
 
     /// The new result.
     #[must_use]
-    pub const fn superseding(&self) -> &SettledResult {
+    pub const fn superseding(&self) -> &SettledResult<'_> {
         &self.superseding
     }
 }
 
 /// Every result and supersession of one wait, in history order.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WaitAssessment {
-    key: WaitKey,
-    results: Vec<SettledResult>,
-    supersessions: Vec<Supersession>,
+pub struct WaitAssessment<'a> {
+    key: WaitKey<'a>,
+    results: Vec<SettledResult<'a>>,
+    supersessions: Vec<Supersession<'a>>,
 }
 
-impl WaitAssessment {
+impl WaitAssessment<'_> {
     /// The waiting instance.
     #[must_use]
-    pub const fn key(&self) -> &WaitKey {
+    pub const fn key(&self) -> &WaitKey<'_> {
         &self.key
     }
 
     /// Each result, earliest first; the last is current.
     #[must_use]
-    pub fn results(&self) -> &[SettledResult] {
+    pub fn results(&self) -> &[SettledResult<'_>] {
         &self.results
     }
 
     /// Each supersession, earliest first.
     #[must_use]
-    pub fn supersessions(&self) -> &[Supersession] {
+    pub fn supersessions(&self) -> &[Supersession<'_>] {
         &self.supersessions
     }
 }
@@ -675,8 +689,8 @@ struct Seen {
 
 /// One waiting instance, settled fact by fact.
 #[derive(Clone, Debug)]
-pub struct Wait {
-    key: WaitKey,
+pub struct Wait<'a> {
+    key: WaitKey<'a>,
     anchoring: Anchoring,
     deadline: Option<Deadline>,
     anchored_by: Option<ObservationRef>,
@@ -685,11 +699,11 @@ pub struct Wait {
     seen: Vec<Seen>,
     progress: Option<OpenClosed>,
     completeness: Option<completeness::State>,
-    results: Vec<SettledResult>,
-    supersessions: Vec<Supersession>,
+    results: Vec<SettledResult<'a>>,
+    supersessions: Vec<Supersession<'a>>,
 }
 
-impl Wait {
+impl<'a> Wait<'a> {
     /// A wait on the `await` that `declaration` authors, keyed by `key`, assessed under the
     /// pure-assessment witness: no business operation is reachable from any
     /// settlement path. The window opens when the `after` observation is
@@ -704,7 +718,7 @@ impl Wait {
     /// subject does not carry the workflow instance's identity.
     pub fn new(
         _pure: PureAssessment,
-        key: WaitKey,
+        key: WaitKey<'a>,
         declaration: &AwaitDeclaration,
         link: &Link,
         clock_identity: &str,
@@ -740,7 +754,7 @@ impl Wait {
 
     /// The current result, absent until a fact decides one.
     #[must_use]
-    pub fn current(&self) -> Option<&SettledResult> {
+    pub fn current(&self) -> Option<&SettledResult<'_>> {
         self.results.last()
     }
 
@@ -758,7 +772,11 @@ impl Wait {
     /// [`WaitRefusal::WindowOutOfRange`] for an `after` observation the clock
     /// family cannot window; [`WaitRefusal::ProgressNotThroughDeadline`] for a
     /// progress view that is not the window.
-    pub fn admit(&mut self, fact: WaitFact) -> Result<Option<&Supersession>, WaitRefusal> {
+    pub fn admit(
+        &mut self,
+        fact: WaitFact,
+        context: &EvalContext<'_>,
+    ) -> Result<Option<&Supersession<'_>>, WaitRefusal> {
         if let Some(last) = &self.last {
             if fact.at <= *last {
                 return Err(WaitRefusal::OutOfOrder {
@@ -784,7 +802,14 @@ impl Wait {
                     &self.anchoring.clock_identity,
                     self.anchoring.family,
                 )?;
-                if !self.unanchored.iter().all(|window| deadline.names(window)) {
+                let names_all = self
+                    .unanchored
+                    .iter()
+                    .try_fold(true, |all, window| {
+                        deadline.names(window, context).map(|names| all && names)
+                    })
+                    .map_err(WaitRefusal::Stopped)?;
+                if !names_all {
                     return Err(WaitRefusal::ProgressNotThroughDeadline);
                 }
                 self.deadline = Some(deadline);
@@ -809,10 +834,14 @@ impl Wait {
                 completeness,
             } => {
                 match &self.deadline {
-                    Some(deadline) if !deadline.names(&window) => {
-                        return Err(WaitRefusal::ProgressNotThroughDeadline);
+                    Some(deadline) => {
+                        if !deadline
+                            .names(&window, context)
+                            .map_err(WaitRefusal::Stopped)?
+                        {
+                            return Err(WaitRefusal::ProgressNotThroughDeadline);
+                        }
                     }
-                    Some(_) => {}
                     None => self.unanchored.push(window),
                 }
                 self.progress = Some(progress);
@@ -900,7 +929,7 @@ impl Wait {
 
     /// The wait's results and supersessions so far.
     #[must_use]
-    pub fn finish(self) -> WaitAssessment {
+    pub fn finish(self) -> WaitAssessment<'a> {
         WaitAssessment {
             key: self.key,
             results: self.results,
@@ -917,20 +946,21 @@ impl Wait {
 /// # Errors
 ///
 /// As [`Wait::new`] and [`Wait::admit`]; a repeated position is [`WaitRefusal::OutOfOrder`].
-pub fn assess(
+pub fn assess<'a>(
     pure: PureAssessment,
-    key: WaitKey,
+    key: WaitKey<'a>,
     declaration: &AwaitDeclaration,
     link: &Link,
     clock_identity: &str,
     family: ClockFamily,
     facts: &[WaitFact],
-) -> Result<WaitAssessment, WaitRefusal> {
+    context: &EvalContext<'_>,
+) -> Result<WaitAssessment<'a>, WaitRefusal> {
     let mut ordered = facts.to_vec();
     ordered.sort_by(|left, right| left.at.cmp(&right.at));
     let mut wait = Wait::new(pure, key, declaration, link, clock_identity, family)?;
     for fact in ordered {
-        wait.admit(fact)?;
+        wait.admit(fact, context)?;
     }
     Ok(wait.finish())
 }

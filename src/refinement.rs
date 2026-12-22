@@ -40,13 +40,15 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
-use filament_exact::ObjectReference;
+use filament_exact::{ObjectReference, Stop};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_analyze::protocol_analysis::protocol_step_view;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::protocol::StepKind;
-use fsl_package::wire_id::WireGraph;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package::RoleReplication;
+use fsl_package::wire_id::WireGraph;
 use fsl_replay::protocol_analysis::{AssessedRoot, AssessedRootDraft};
 use fsl_replay::{
     ProtocolStepView, ProtocolSteps, RefinementWitness, RefinementWitnessError, SettlementBasis,
@@ -106,6 +108,18 @@ pub struct TransitionSystem {
     assumptions: Vec<CheckedNodeId>,
     unsupported: Vec<UnsteppedConstruct>,
     incomplete: Option<String>,
+    stopped: Option<Stopped>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Stopped {
+    stop: Stop,
+    record: Box<StopRecord>,
+}
+
+enum SystemBuildFailure {
+    Stopped(Stop),
+    Incomplete(&'static str),
 }
 
 impl TransitionSystem {
@@ -161,6 +175,7 @@ impl TransitionSystem {
         package: &CheckedPackageV2,
         view: ProtocolStepView,
         observed: &[CheckedNodeId],
+        context: &EvalContext<'_>,
     ) -> Self {
         let held = |unsupported, incomplete| Self {
             initial: StateId(0),
@@ -169,11 +184,35 @@ impl TransitionSystem {
             assumptions: Vec::new(),
             unsupported,
             incomplete,
+            stopped: None,
         };
         match view {
             ProtocolStepView::Unsupported(found) => held(found, None),
-            ProtocolStepView::Steps(steps) => Self::from_steps(package, &steps, observed)
-                .unwrap_or_else(|why| held(Vec::new(), Some(why.to_owned()))),
+            ProtocolStepView::Steps(steps) => {
+                match Self::from_steps(package, &steps, observed, context) {
+                    Ok(system) => system,
+                    Err(SystemBuildFailure::Incomplete(why)) => {
+                        held(Vec::new(), Some(why.to_owned()))
+                    }
+                    Err(SystemBuildFailure::Stopped(stop)) => {
+                        match context.portable_stop(stop.clone(), None) {
+                            Ok(record) => Self {
+                                initial: StateId(0),
+                                final_states: Vec::new(),
+                                transitions: Vec::new(),
+                                assumptions: Vec::new(),
+                                unsupported: Vec::new(),
+                                incomplete: None,
+                                stopped: Some(Stopped { stop, record }),
+                            },
+                            Err(not_stop) => held(
+                                Vec::new(),
+                                Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
+                            ),
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -181,11 +220,12 @@ impl TransitionSystem {
         package: &CheckedPackageV2,
         steps: &ProtocolSteps,
         observed: &[CheckedNodeId],
-    ) -> Result<Self, &'static str> {
+        context: &EvalContext<'_>,
+    ) -> Result<Self, SystemBuildFailure> {
         let id = |at: StateIndex| {
             u32::try_from(at.0)
                 .map(StateId)
-                .map_err(|_| "a state index is beyond a state id")
+                .map_err(|_| SystemBuildFailure::Incomplete("a state index is beyond a state id"))
         };
         let mut transitions = Vec::with_capacity(steps.steps.len());
         for step in &steps.steps {
@@ -229,17 +269,36 @@ impl TransitionSystem {
             // One wire graph and one key per node, read once for every
             // required clause.
             let nodes = &package.resolved_graph().nodes;
-            let graph = WireGraph::new(nodes.iter().map(|node| &node.node_id))
-                .map_err(|_| "the package has no wire identities")?;
-            let keyed: Vec<_> = nodes
-                .iter()
-                .filter_map(|node| Some((graph.key(&node.node_id).ok()?, &node.node_id)))
-                .collect();
+            let graph = WireGraph::new(
+                nodes.iter().map(|node| &node.node_id),
+                context.bounds(),
+                context.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_package::wire_id::WireIdError::Stopped(stop) => {
+                    SystemBuildFailure::Stopped(stop)
+                }
+                _ => SystemBuildFailure::Incomplete("the package has no wire identities"),
+            })?;
+            let mut keyed = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let key = graph
+                    .key(&node.node_id, context.bounds(), context.builder())
+                    .map_err(|error| match error {
+                        fsl_package::wire_id::WireIdError::Stopped(stop) => {
+                            SystemBuildFailure::Stopped(stop)
+                        }
+                        _ => SystemBuildFailure::Incomplete("the package has no wire identities"),
+                    })?;
+                keyed.push((key, &node.node_id));
+            }
             for required in required {
                 let (_, clause) = keyed
                     .iter()
                     .find(|(key, _)| *key == required.clause)
-                    .ok_or("a required temporal clause names no node")?;
+                    .ok_or(SystemBuildFailure::Incomplete(
+                        "a required temporal clause names no node",
+                    ))?;
                 assumptions.push((*clause).clone());
             }
         }
@@ -254,6 +313,7 @@ impl TransitionSystem {
             assumptions,
             unsupported: Vec::new(),
             incomplete: None,
+            stopped: None,
         })
     }
 }
@@ -270,9 +330,44 @@ pub fn step_system(
     subject: &ProtocolSubject<'_>,
     fragment: &Fragment,
     max_states: usize,
+    context: &mut EvalContext<'_>,
 ) -> TransitionSystem {
-    match protocol_step_view(package, protocol, subject, max_states) {
-        Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels),
+    match protocol_step_view(package, protocol, subject, max_states, context) {
+        Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels, context),
+        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => {
+            if let Some(stop) = expansion.kernel.map(|stop| *stop) {
+                match context.portable_stop(stop.clone(), None) {
+                    Ok(record) => TransitionSystem {
+                        initial: StateId(0),
+                        final_states: Vec::new(),
+                        transitions: Vec::new(),
+                        assumptions: Vec::new(),
+                        unsupported: Vec::new(),
+                        incomplete: None,
+                        stopped: Some(Stopped { stop, record }),
+                    },
+                    Err(not_stop) => TransitionSystem {
+                        initial: StateId(0),
+                        final_states: Vec::new(),
+                        transitions: Vec::new(),
+                        assumptions: Vec::new(),
+                        unsupported: Vec::new(),
+                        incomplete: Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
+                        stopped: None,
+                    },
+                }
+            } else {
+                TransitionSystem {
+                    initial: StateId(0),
+                    final_states: Vec::new(),
+                    transitions: Vec::new(),
+                    assumptions: Vec::new(),
+                    unsupported: Vec::new(),
+                    incomplete: Some(expansion.cause.to_string()),
+                    stopped: None,
+                }
+            }
+        }
         Err(refusal) => TransitionSystem {
             initial: StateId(0),
             final_states: Vec::new(),
@@ -280,6 +375,7 @@ pub fn step_system(
             assumptions: Vec::new(),
             unsupported: Vec::new(),
             incomplete: Some(refusal.to_string()),
+            stopped: None,
         },
     }
 }
@@ -503,6 +599,7 @@ impl Refinement {
     fn derive_witness(
         &self,
         root: &AssessedRoot,
+        context: &EvalContext<'_>,
     ) -> Result<Option<RefinementWitness>, RefinementWitnessError> {
         if self.verdict() != Verdict::Refuted {
             return Ok(None);
@@ -525,7 +622,14 @@ impl Refinement {
                 None => return Ok(None),
             },
         };
-        RefinementWitness::new(root, deciding, position).map(Some)
+        RefinementWitness::new(
+            root,
+            deciding,
+            position,
+            context.bounds(),
+            context.builder(),
+        )
+        .map(Some)
     }
 }
 
@@ -535,6 +639,13 @@ impl Refinement {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum RefinementOutcome {
+    /// Bounded execution stopped before a refinement verdict.
+    Stopped {
+        /// The exact stop returned by the owner.
+        stop: Stop,
+        /// The portable record produced from that same owner and context.
+        record: Box<StopRecord>,
+    },
     /// The procedure decided the claim.
     Decided(Refinement),
     /// The claim is refused under FR-030; it holds no success.
@@ -943,8 +1054,8 @@ fn undecidable(components: &[&Declarations], request: &RefinementRequest) -> Vec
     let mut found = Vec::new();
     for node in &request.fragment.roles {
         let replicated = owner(components, node)
-            .and_then(|declarations| declarations.role(node))
-            .is_some_and(|role| !matches!(role.replication, RoleReplication::Static));
+            .and_then(|declarations| declarations.role_replication(node))
+            .is_some_and(|replication| !matches!(replication, RoleReplication::Static));
         if replicated {
             found.push(Undecidable::DynamicRole(node.clone()));
         }
@@ -991,9 +1102,25 @@ fn unoffered<'a, T: Ord>(rested: &'a [T], offered: &[T]) -> BTreeSet<&'a T> {
 /// Decide one `refinement` claim (FR-301): bind it, then run the procedure.
 /// A `refines` or `refuted` verdict needs a source identity to be attributed
 /// to (FR-030).
-pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> RefinementOutcome {
+pub fn decide(
+    components: &[&Declarations],
+    request: &RefinementRequest,
+    context: &EvalContext<'_>,
+) -> RefinementOutcome {
     if let Err(refusal) = bind(components, request) {
         return RefinementOutcome::Refused(refusal);
+    }
+    if let Some(stopped) = [
+        &request.implementation.system,
+        &request.specification.system,
+    ]
+    .into_iter()
+    .find_map(|system| system.stopped.as_ref())
+    {
+        return RefinementOutcome::Stopped {
+            stop: stopped.stop.clone(),
+            record: stopped.record.clone(),
+        };
     }
     let sides = [
         &request.implementation.system,
@@ -1041,7 +1168,7 @@ pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> Refi
         complete: explored.complete,
         witness: None,
     };
-    refinement.witness = refinement.carried_witness();
+    refinement.witness = refinement.carried_witness(context);
     match carry_refusal(&refinement) {
         Some(refusal) => RefinementOutcome::Refused(refusal),
         None => RefinementOutcome::Decided(refinement),
@@ -1051,14 +1178,14 @@ pub fn decide(components: &[&Declarations], request: &RefinementRequest) -> Refi
 impl Refinement {
     /// The witness built under the request's assessed root, when the claim is
     /// refuted and the root is whole and FSL writes the record.
-    fn carried_witness(&self) -> Option<RefinementWitness> {
+    fn carried_witness(&self, context: &EvalContext<'_>) -> Option<RefinementWitness> {
         let subject = &self.request.assessed_root;
         let root = AssessedRoot::new(Some(AssessedRootDraft {
             observation: subject.observation.clone(),
             object: subject.object.clone(),
         }))
         .ok()?;
-        self.derive_witness(&root).ok().flatten()
+        self.derive_witness(&root, context).ok().flatten()
     }
 }
 

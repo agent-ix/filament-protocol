@@ -17,16 +17,18 @@
 //! a refused replay, never as `refuted`.
 
 use filament_checked::model::capability::Capability;
+use filament_exact::Stop;
 use fsl_analyze::analyze::{
-    analyze_items, derived_protocol_item, Engines, ProtocolDiagnosticSource, ProtocolItem,
+    Engines, ProtocolDiagnosticSource, ProtocolItem, analyze_items, derived_protocol_item,
 };
 use fsl_analyze::model_check::manifest::descriptor;
 use fsl_analyze::zone_check::manifest as zone_manifest;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    Cancel, CertificationPolicy, InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord,
+    CertificationPolicy, InconclusiveCause, ModelCheckRecord, SeparatingWitnessRecord,
     SettlementBasis, TerminalValue, Truth,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
@@ -56,11 +58,11 @@ impl ConformanceResult {
 
 impl BackendResult for ConformanceResult {
     fn truth(&self) -> Truth {
-        self.record.truth
+        self.record.truth()
     }
 
     fn basis(&self) -> SettlementBasis {
-        self.record.basis
+        self.record.basis()
     }
 
     /// EN-1's counterexample is its own protocol trace (FSpec FR-433), not a
@@ -76,7 +78,7 @@ impl BackendResult for ConformanceResult {
     }
 
     fn inconclusive(&self) -> Option<&InconclusiveCause> {
-        match &self.record.value {
+        match self.record.value() {
             TerminalValue::Inconclusive(cause) => Some(cause),
             _ => None,
         }
@@ -104,9 +106,9 @@ pub fn engine_descriptor(origin: ProviderOrigin) -> Result<BackendDescriptor, Re
 /// request, never from the caller's statement of the run. The provider writes
 /// that request from `temporal` and `limits`, and runs `run` as the item the
 /// request writes.
-pub struct ProtocolConformanceItem<'p, T> {
+pub struct ProtocolConformanceItem<'p, 'g, T> {
     /// The protocol subject as FSL's request writer reads it.
-    pub temporal: ProtocolTemporalItem<'p, T>,
+    pub temporal: ProtocolTemporalItem<'p, 'g, T>,
     /// The EN-1 run, certificate request and replay over the same subject.
     pub run: ProtocolItem<'p>,
     /// The caller's settings of the derived items; FSL's own default when the
@@ -120,6 +122,13 @@ pub struct FslProtocolCheck<S> {
     engines: Engines,
     registry: Registry,
     supply: S,
+}
+
+fn stopped<R>(context: &EvalContext<'_>, stop: Stop) -> FslReport<R> {
+    match context.portable_stop(stop.clone(), None) {
+        Ok(record) => FslReport::Stopped { stop, record },
+        Err(not_stop) => FslReport::Failed(FailureCause::NotAStop(not_stop.0)),
+    }
 }
 
 impl<S> FslProtocolCheck<S> {
@@ -136,10 +145,10 @@ impl<S> FslProtocolCheck<S> {
     }
 }
 
-impl<'p, A, T, S> FslBoundary<Binding<A>, ConformanceResult> for FslProtocolCheck<S>
+impl<'p, 'g, A, T, S> FslBoundary<Binding<A>, ConformanceResult> for FslProtocolCheck<S>
 where
     T: Clone + Eq + 'p,
-    S: FnMut(&Binding<A>) -> ProtocolConformanceItem<'p, T>,
+    S: FnMut(&Binding<A>) -> ProtocolConformanceItem<'p, 'g, T>,
 {
     #[implements("FR-205-AC-1")]
     fn report(
@@ -147,7 +156,7 @@ where
         binding: &Binding<A>,
         output_admission: &mut OutputAdmission,
         certification: CertificationPolicy,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
     ) -> FslReport<ConformanceResult> {
         let ProtocolConformanceItem {
             temporal,
@@ -159,7 +168,15 @@ where
             &temporal,
             &Requirements::new(Capability::TemporalSatisfaction, ClaimExtent::Bounded),
         );
-        let written = request.derived(&self.registry, None, &limits);
+        let written = match request.derived(
+            &self.registry,
+            None,
+            &limits,
+            (context.bounds(), context.builder()),
+        ) {
+            Ok(written) => written,
+            Err(stop) => return stopped(context, stop),
+        };
         let Some(derived) = written
             .items()
             .iter()
@@ -181,7 +198,8 @@ where
         let mut records = match analyze_items(
             &self.engines,
             vec![item],
-            cancel,
+            context.bounds().cancel(),
+            context,
             certification,
             output_admission,
         ) {

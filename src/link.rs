@@ -33,15 +33,18 @@ use filament_contract_model::{
     CheckedNodeId, CheckedPackageV2, CheckedProtocolActivationRow, CheckedSemanticNodeV2,
     CheckedSourceMapEntry, CheckedTerm, LiteralKind, TemporalBinding,
 };
+use fsl_eval::context::EvalContext;
 use fsl_package::checked_views::temporal_subject;
 use fsl_package::protocol_view::{
-    causal_relation, control_operation, delivery, locus, protocol_view, temporal_binding,
-    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal,
+    ControlOperation, ProtocolCausalEdge, ProtocolView, Scheduling, ViewRefusal, causal_relation,
+    control_operation, delivery, locus, protocol_view, temporal_binding,
 };
 
 /// A consumer-owned refusal produced while linking an admitted protocol.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LinkRefusal {
+    /// The caller's execution stopped before the link was complete.
+    Stopped(filament_exact::Stop),
     /// FSL could not answer a typed read. The owner's refusal is preserved
     /// exactly as FSL returned it; the linker never constructs one.
     View(ViewRefusal),
@@ -137,11 +140,13 @@ fn integer(term: &CheckedTerm) -> Option<u64> {
     let CheckedTerm::Aggregate { members, .. } = term else {
         return None;
     };
-    let [CheckedTerm::Literal {
-        value_kind: LiteralKind::Integer,
-        value,
-        ..
-    }] = members.as_slice()
+    let [
+        CheckedTerm::Literal {
+            value_kind: LiteralKind::Integer,
+            value,
+            ..
+        },
+    ] = members.as_slice()
     else {
         return None;
     };
@@ -185,7 +190,7 @@ fn same_channel_premises(
 }
 
 /// The nodes and causal edges of one protocol clause.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct LinkedProtocol {
     clause: CheckedNodeId,
     roles: Vec<CheckedNodeId>,
@@ -351,6 +356,7 @@ fn is_clock_configured(identity: &str) -> bool {
 pub fn link(
     package: &CheckedPackageV2,
     protocol: &CheckedNodeId,
+    context: &EvalContext<'_>,
 ) -> Result<LinkedProtocol, LinkRefusal> {
     let view = protocol_view(package, protocol).map_err(LinkRefusal::View)?;
     for id in view.controls().iter().copied() {
@@ -416,11 +422,9 @@ pub fn link(
         // clock-configured temporal profile; a clause of the unbounded
         // `infinite-trace` profile (or the timed one) binds nothing. A
         // clocked required clause without its row is still refused.
-        let profile = temporal_subject(package, id)
-            .map_err(|_| LinkRefusal::MissingMember {
-                node: id.clone(),
-                member: "temporal_profile",
-            })?
+        let profile = temporal_subject(package, id, context.bounds(), context.builder())
+            .map_err(LinkRefusal::Stopped)?
+            .map_err(LinkRefusal::View)?
             .profile()
             .definition
             .identity
@@ -432,7 +436,7 @@ pub fn link(
         }
     }
 
-    let declarations = Declarations::read(package, &view)?;
+    let declarations = Declarations::read(package, &view, context)?;
     let relation = causal_relation(package, protocol).map_err(LinkRefusal::View)?;
     Ok(LinkedProtocol::of(
         &view,

@@ -15,15 +15,15 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
 use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
-    BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
-    ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
+    BudgetFigure, CausingEntry, ClaimOutcome, INTAKE_CONTRACT, Integration, PinnedEntry,
+    ResolutionState, ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner,
 };
 
 use crate::bounds::inventory::{Budget, BudgetDimension, Usage};
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::composition::CompositionOutcome;
 use crate::dispatch::{
-    decided_truth, BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome,
+    BackendResult, ClaimDisposition, ClaimRequest, ProtocolOutcome, decided_truth,
 };
 use crate::disposition::{ClaimSettlement, Disposition};
 use crate::outcome::OperationOutcome;
@@ -223,6 +223,7 @@ fn protocol_claim<R: BackendResult, B>(
         )
     };
     match outcome {
+        ProtocolOutcome::Stopped { .. } => unrun(AssessmentExecution::ResourceIncomplete),
         ProtocolOutcome::Settled(ClaimSettlement::Result { result, .. }) => row(
             claim,
             AssessmentExecution::Completed,
@@ -269,6 +270,9 @@ where
             row(claim, c.execution(), c.truth(), c.basis())
         }
         ClaimDisposition::Composition(CompositionOutcome::Refused(r)) => refusal(claim, r.code()),
+        ClaimDisposition::Refinement(RefinementOutcome::Stopped { .. }) => {
+            unrun(AssessmentExecution::ResourceIncomplete)
+        }
         ClaimDisposition::Refinement(RefinementOutcome::Decided(r)) => {
             row(claim, r.execution(), r.truth(), r.basis())
         }

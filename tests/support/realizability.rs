@@ -14,7 +14,7 @@ use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Cancel;
 use filament_protocol::conformance::ProtocolConformanceItem;
 use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
@@ -25,14 +25,14 @@ use fsl_analyze::analyze::{
     AnalyzeLimits, DeadlineSupply, ProtocolItem, SourceProvision, SubjectBinding,
 };
 use fsl_analyze::protocol_analysis::{
-    protocol_subject, RealizabilityRequest, SubjectBindings, SubjectPackage,
+    RealizabilityRequest, SubjectBindings, SubjectPackage, protocol_subject,
 };
-use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
+use fsl_command::checked_handoff::{CompiledHandoff, Corpus, compile};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    send_record_json, transition_json, ProtocolSystem, ProtocolTransition, Sc,
+    ProtocolSystem, ProtocolTransition, Sc, send_record_json, transition_json,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
@@ -42,27 +42,16 @@ use fsl_route::request::DerivedLimits;
 use fsl_route::routing::RouteDisposition;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
-    document_reference, DocumentProvision, DocumentRef, ObservationLimits,
+    DocumentProvision, DocumentRef, ObservationLimits, document_reference,
 };
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
-use filament_protocol::link::{link, LinkedProtocol};
+use filament_protocol::link::{LinkedProtocol, link};
 
-use super::handoff::{request, written_request, Handoff};
-use super::projection::{assessed_root, MEMBERS, RECORDS};
+use super::handoff::{Handoff, request, written_request};
+use super::projection::{MEMBERS, RECORDS, assessed_root};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-};
 
 fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -464,7 +453,7 @@ impl Realizability {
 
     /// The protocol subject as FSL's request writer reads it, joined to the
     /// EN-1 run `run` over it, with FSL's default derived-item settings.
-    pub fn conformance<'a>(&'a self, run: ProtocolItem<'a>) -> ProtocolConformanceItem<'a, ()> {
+    pub fn conformance<'a>(&'a self, run: ProtocolItem<'a>) -> ProtocolConformanceItem<'a, 'a, ()> {
         let graph = self.compiled.checked().checker_record();
         let (protocol, facts) = graph
             .checked()
@@ -577,7 +566,6 @@ impl Realizability {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: self.compiled.emit_limits(),
             },
         )
@@ -744,7 +732,7 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
-    use fsl_analyze::protocol_analysis::{realize, ProtocolAnalysisArtifact};
+    use fsl_analyze::protocol_analysis::{ProtocolAnalysisArtifact, realize};
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
@@ -777,14 +765,14 @@ pub fn settle(
     cancel: &fsl_replay::Cancel,
 ) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
-        dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
+        Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary, dispatch,
     };
     use filament_protocol::disposition::ClaimSettlement;
-    use filament_protocol::engine::{engine_descriptor, EngineRequest, FslEngine};
+    use filament_protocol::engine::{EngineRequest, FslEngine, engine_descriptor};
     use fsl_analyze::protocol_analysis::manifest::BACKEND_ID;
     use fsl_route::ProviderOrigin;
 
-    use super::projection::{claim_of, Asked};
+    use super::projection::{Asked, claim_of};
 
     let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
         ProviderBoundary::new();
