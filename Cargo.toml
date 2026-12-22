@@ -28,8 +28,8 @@ fsl-route = { git = "https://github.com/agent-ix/filament-spec-language", branch
 # The protocol analysis engine and its `analyze` item adapters (FSL ADR-036).
 fsl-analyze = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
 fsl-replay = { git = "https://github.com/agent-ix/filament-spec-language", branch = "track/bounded-exec" }
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec" }
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", branch = "track/bounded-exec" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "8374e2d44548ef2bfb0132a535cdc437f8d05519" }
 filament-exact = { git = "https://github.com/agent-ix/filament-exact", branch = "track/bounded-exec" }
 filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
 # Contract IR's checked-package reader (FR-043); the one reader of the format.
