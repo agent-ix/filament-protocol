@@ -763,7 +763,7 @@ pub fn refuted_record() -> (
     let outcome = artifact
         .realizability_outcome()
         .expect("the realizability outcome");
-    let AnalysisOutcome::Refuted(counterexample) = outcome else {
+    let AnalysisOutcome::Refuted(_counterexample) = outcome else {
         panic!("a refutation: {outcome:?}");
     };
     let bounds = super::limits::bounds_with_cancel(Cancel::new());

@@ -22,8 +22,8 @@ use filament_semantic_value::value_path::{
 use fsl_foundation::BackendId;
 use fsl_replay::spine::ProtocolAnalysisRecord;
 use fsl_replay::{
-    DecidingElement, InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord,
-    TracePosition, Truth,
+    InconclusiveCause, SeparatingWitnessRecord, SettlementBasis, TerminalRecord, TracePosition,
+    Truth,
 };
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin};
 

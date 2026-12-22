@@ -123,7 +123,7 @@ fn a_decisive_witness_is_carried_with_the_retained_source_identities() {
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &Cancel::new(),
     );
 }
 
@@ -142,7 +142,7 @@ fn a_decisive_counterexample_is_carried_with_the_retained_source_identities() {
         &mut OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: 100_000,
         }),
-        &mut support::limits::context(),
+        &Cancel::new(),
     );
 }
 

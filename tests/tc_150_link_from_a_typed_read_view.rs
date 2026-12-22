@@ -262,9 +262,12 @@ fn absent_carrier_and_non_protocol_nodes_return_the_owners_refusal() {
     // `protocol_reference`.
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
+    let bounds = support::limits::bounds();
+    let storage = support::limits::storage();
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, &storage);
     fsl_package::wire_id::resolve_operand_slots(
         &mut json,
-        &support::limits::context(),
+        &traversal,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &Cancel::new(),
     )
@@ -743,9 +746,12 @@ fn repeat_package(maximum: Value) -> (Box<CheckedPackageV2>, CheckedNodeId) {
         .expect("recipe R includes a choice control");
     let mut json: Value =
         serde_json::from_slice(&handoff.files["checked-package.json"]).expect("package JSON");
+    let bounds = support::limits::bounds();
+    let storage = support::limits::storage();
+    let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, &storage);
     fsl_package::wire_id::resolve_operand_slots(
         &mut json,
-        &support::limits::context(),
+        &traversal,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &Cancel::new(),
     )
