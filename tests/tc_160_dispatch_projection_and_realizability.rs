@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod standin;
 }
 
@@ -46,13 +47,15 @@ fn run(
     certification: CertificationPolicy,
     cancel: &Cancel,
 ) -> ProtocolOutcome<Sentinel, support::standin::Bind> {
+    let bounds = support::limits::bounds_with_cancel(cancel.clone());
+    let mut context = support::limits::context_for(&bounds);
     dispatch(
         boundary,
         dynamic.linked().declarations(),
         request,
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }
 
@@ -97,10 +100,7 @@ fn a_projection_claim_is_sent_once_and_its_result_carried_unchanged() {
         &mut boundary,
         &dynamic,
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -128,10 +128,7 @@ fn a_realizability_claim_is_sent_once_and_its_result_carried_unchanged() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -163,10 +160,7 @@ fn a_backend_is_sent_only_the_kind_it_serves() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -186,10 +180,7 @@ fn a_backend_is_sent_only_the_kind_it_serves() {
         &mut only_realizer,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -217,10 +208,7 @@ fn the_dispatcher_derives_no_verdict_of_its_own() {
             &mut boundary,
             &dynamic,
             &request(&dynamic, REALIZABILITY, channels),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -244,10 +232,7 @@ fn the_dispatcher_derives_no_verdict_of_its_own() {
         &mut silent,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -291,10 +276,7 @@ fn each_backend_cause_is_carried_in_the_backends_vocabulary_and_no_other_is_call
             &mut boundary,
             &dynamic,
             &asked,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -365,17 +347,19 @@ fn a_failed_backend_fails_exactly_its_claim_and_no_other_backend_is_called() {
             &[Capability::Realizability],
             always(sentinel("never")),
         );
+        let cancel = Cancel::new();
+        let bounds = support::limits::bounds_with_cancel(cancel);
+        let mut context = support::limits::context_for(&bounds);
         let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
             &mut boundary,
             dynamic.linked().declarations(),
             &[],
             &claims(&dynamic),
             &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         );
         assert_eq!(spare.len(), 0);
         settled
@@ -405,6 +389,9 @@ fn global_conformance_is_the_same_whether_or_not_the_advanced_claims_are_request
     );
     let declarations = dynamic.linked().declarations();
     let global = || ClaimRequest::GlobalConformance("conformant");
+    let cancel = Cancel::new();
+    let bounds = support::limits::bounds_with_cancel(cancel);
+    let mut context = support::limits::context_for(&bounds);
     let together = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         declarations,
@@ -415,23 +402,24 @@ fn global_conformance_is_the_same_whether_or_not_the_advanced_claims_are_request
             global(),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut context,
     );
+    let cancel = Cancel::new();
+    let bounds = support::limits::bounds_with_cancel(cancel);
+    let mut context = support::limits::context_for(&bounds);
     let alone = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         declarations,
         &[],
         &[global()],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut context,
     );
     assert_eq!(together.len(), 3);
     assert!(matches!(
@@ -465,10 +453,7 @@ fn several_candidates_and_an_unknown_backend_are_settled_without_a_call() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -489,10 +474,7 @@ fn several_candidates_and_an_unknown_backend_are_settled_without_a_call() {
         &mut boundary,
         &dynamic,
         &ghost,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -539,10 +521,7 @@ fn a_named_backend_alone_is_called_under_every_registration_order() {
             &mut boundary,
             &dynamic,
             &asked,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
             &Cancel::new(),
         );
@@ -605,10 +584,7 @@ fn the_selected_backend_is_recorded_on_the_disposition() {
         &mut boundary,
         &dynamic,
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -622,10 +598,7 @@ fn the_selected_backend_is_recorded_on_the_disposition() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, PROJECTION, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );
@@ -652,6 +625,7 @@ fn a_second_provider_for_a_held_identity_is_refused_and_the_first_is_called() {
     let descriptor = BackendDescriptor::new(
         candidate("backend"),
         ProviderOrigin::Linked,
+        fsl_route::ProviderParty::FirstParty,
         [(Capability::Realizability, Mode::Unbounded)],
         None,
         None,
@@ -666,10 +640,7 @@ fn a_second_provider_for_a_held_identity_is_refused_and_the_first_is_called() {
         &mut boundary,
         &dynamic,
         &request(&dynamic, REALIZABILITY, &["Head"]),
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
     );

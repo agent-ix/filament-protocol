@@ -9,6 +9,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use std::collections::BTreeMap;
@@ -22,7 +23,6 @@ use fsl_eval::simulation::protocol::Unsupported;
 use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-use fsl_replay::Cancel;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::family::ClaimExtent;
 use ix_trace_rs::trace;
@@ -47,7 +47,7 @@ impl FslBoundary<Claim, &'static str> for Standin {
         claim: &Claim,
         _output_admission: &mut OutputAdmission,
         _certification: CertificationPolicy,
-        _cancel: &Cancel,
+        _context: &mut fsl_eval::context::EvalContext<'_>,
     ) -> FslReport<&'static str> {
         self.calls.push(claim.clone());
         clone_report(self.answers.get(claim.0).expect("an answer"))
@@ -105,12 +105,9 @@ fn each_adr_listed_cause_is_carried_by_its_fsl_name_with_the_constructs_node() {
         let settled = settle_claims(
             &mut standin,
             &[premises(&claim)],
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         );
         let [ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
             cause: carried,
@@ -163,12 +160,9 @@ fn an_unsupported_claim_leaves_every_other_claim_exactly_as_it_was() {
             settle_claims(
                 &mut standin,
                 &requests,
-                &mut OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 0,
-                    output_bytes: 0,
-                }),
+                &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
                 CertificationPolicy::AdmitAny,
-                &Cancel::new(),
+                &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
             ),
             standin.calls,
         )
@@ -206,6 +200,8 @@ fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value()
     };
     use support::dynamic::{at, message, workflow};
     let dynamic = Dynamic::with("workflow", 3);
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let context = owner.context();
     let channels = assess_channels(
         dynamic.linked().declarations(),
         &[ChannelFact {
@@ -227,16 +223,18 @@ fn symbolic_capacity_and_predicate_joins_hold_no_derived_number_or_truth_value()
         ChannelOutcome::RequiresBound { channel, capacity, .. }
             if *channel == symbolic && &**capacity == "Bound"
     )));
+    let facts = [JoinFact {
+        at: at(1),
+        join: dynamic.named("control", "Predicate"),
+        workflow: workflow("w1"),
+        repeat_ordinals: Vec::new(),
+        event: JoinEvent::Settled,
+    }];
     let joins = assess_joins(
         dynamic.linked().declarations(),
-        &[JoinFact {
-            at: at(1),
-            join: dynamic.named("control", "Predicate"),
-            workflow: workflow("w1"),
-            repeat_ordinals: Vec::new(),
-            event: JoinEvent::Settled,
-        }],
+        &facts,
         |node| dynamic.construct(node),
+        &context,
     )
     .expect("declared");
     assert!(matches!(
@@ -276,12 +274,9 @@ fn an_unrecognised_cause_is_retained_unchanged_and_mapped_to_no_known_cause() {
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let [ClaimSettlement::Disposition(Disposition::Unsupported(carried))] = settled.as_slice()
     else {
@@ -347,12 +342,9 @@ fn a_requires_bound_outcome_is_carried_unchanged_with_each_domain_kind_and_key()
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     let [ClaimSettlement::Disposition(Disposition::RequiresBound(carried))] = settled.as_slice()
     else {
@@ -393,12 +385,9 @@ fn no_call_into_fsl_carries_a_bound_and_no_disposition_field_holds_one() {
     let settled = settle_claims(
         &mut standin,
         &[premises(&claim)],
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     );
     // Exactly one call, and what it received is the claim: `Claim` has no
     // field a bound could ride on, and `FslBoundary::report` has no other
@@ -466,12 +455,9 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
                 calls: Vec::new(),
             },
             &claims,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
     };
     let with = settle(true);
@@ -485,6 +471,7 @@ fn a_requires_bound_claim_leaves_other_claims_and_the_closure_axes_unchanged() {
             .filter_map(|settlement| match settlement {
                 ClaimSettlement::Result { result, premises } => Some((*result, *premises)),
                 ClaimSettlement::Disposition(_) => None,
+                ClaimSettlement::Stopped { .. } => None,
             })
             .collect::<Vec<_>>()
     };

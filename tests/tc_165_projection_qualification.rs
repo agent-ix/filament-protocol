@@ -6,6 +6,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
 }
 
@@ -52,8 +53,7 @@ fn truths(
 fn admissions() -> [OutputAdmission; 3] {
     std::array::from_fn(|_| {
         OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         })
     })
 }
@@ -115,6 +115,8 @@ fn the_corpus_settles_each_role_of_each_workflow_by_the_engines_own_decision() {
 fn a_projection_claim_leaves_a_global_conformance_result_untouched() {
     let dynamic = worked(PICK, CANCELLED);
     let mut boundary = boundary(&dynamic, "Warehouse", "bounded-static");
+    let owner = support::limits::Owner::new(Cancel::new());
+    let mut context = owner.context();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         dynamic.linked().declarations(),
@@ -124,11 +126,10 @@ fn a_projection_claim_leaves_a_global_conformance_result_untouched() {
             ClaimRequest::GlobalConformance("conformant"),
         ],
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut context,
     );
     assert!(matches!(
         settled[1],

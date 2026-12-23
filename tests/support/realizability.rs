@@ -10,11 +10,13 @@
 
 use std::collections::BTreeSet;
 
+use super::limits::Owner;
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Cancel;
+use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::conformance::ProtocolConformanceItem;
 use filament_protocol::engine::FiniteReplayRequest;
 use filament_semantic_value::memory::MemoryModelName;
@@ -28,8 +30,9 @@ use fsl_analyze::protocol_analysis::{
     protocol_subject, RealizabilityRequest, SubjectBindings, SubjectPackage,
 };
 use fsl_command::checked_handoff::{compile, CompiledHandoff, Corpus};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, ProtocolSubject, RoleBinding};
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use fsl_eval::simulation::model::{ExpansionLimits, PackageModelInput, PopulationUniverse};
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_eval::simulation::protocol::{
     send_record_json, transition_json, ProtocolSystem, ProtocolTransition, Sc,
@@ -52,20 +55,6 @@ use super::handoff::{request, written_request, Handoff};
 use super::projection::{assessed_root, MEMBERS, RECORDS};
 
 const PACKAGE: &str = "agent-ix/checked-handoff";
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 20,
-};
 
 fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -424,7 +413,10 @@ impl Realizability {
             .expect("one protocol clause")
             .node_id
             .clone();
-        let linked = link(compiled.admitted(), &clause).expect("the protocol links");
+        let owner = Owner::new(Cancel::new());
+        let bounds = owner.bounds();
+        let context = owner.context();
+        let linked = link(compiled.admitted(), &clause, &context).expect("the protocol links");
         let occurrence = {
             let graph = compiled.checked().checker_record();
             let node = graph
@@ -432,8 +424,10 @@ impl Realizability {
                 .protocol_node_keys(protocol)
                 .and_then(|keys| keys.clause().cloned())
                 .expect("the protocol has a clause");
+            let storage = context.builder().clone();
             let (node_key, origin, _) = graph
-                .occurrences()
+                .occurrences(&bounds, &storage)
+                .expect("the occurrence view is bounded")
                 .find(|(candidate, _, _)| *candidate == node)
                 .expect("the clause occurs");
             OccurrenceKey::new(node_key, origin)
@@ -467,7 +461,7 @@ impl Realizability {
 
     /// The protocol subject as FSL's request writer reads it, joined to the
     /// EN-1 run `run` over it, with FSL's default derived-item settings.
-    pub fn conformance<'a>(&'a self, run: ProtocolItem<'a>) -> ProtocolConformanceItem<'a, ()> {
+    pub fn conformance<'a>(&'a self, run: ProtocolItem<'a>) -> ProtocolConformanceItem<'a, 'a, ()> {
         let graph = self.compiled.checked().checker_record();
         let (protocol, facts) = graph
             .checked()
@@ -580,7 +574,6 @@ impl Realizability {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: self.compiled.emit_limits(),
             },
         )
@@ -604,6 +597,52 @@ impl Realizability {
             budget: RunBudget::default(),
         }
     }
+
+    /// Build a request whose package model input is owned by the same
+    /// admitted package passed to the protocol engine.
+    pub fn with_package_request<T>(
+        &self,
+        context: &mut EvalContext<'_>,
+        run: impl FnOnce(&CheckedPackageV2, RealizabilityRequest<'_>, &mut EvalContext<'_>) -> T,
+    ) -> T {
+        let files = HandoffFiles {
+            checked_package: &self.handoff.files["checked-package.json"],
+            selection: &self.handoff.files["selection.json"],
+            identities: &self.handoff.files["identities.json"],
+            equality: &self.handoff.files["equality.json"],
+        };
+        let admitted = admit(
+            &files,
+            &self.handoff.evidence,
+            CheckedPackageReadLimits::bounded(),
+            &context,
+        )
+        .expect("the handoff is admitted for the package route");
+        let package = admitted.package();
+        let bare = fsl_package::BarePackage::new(package)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: admitted.identities(),
+                    equality: Some(admitted.equality()),
+                },
+                context.bounds(),
+                context.builder(),
+            )
+            .expect("the package identity supply joins");
+        let package_model = PackageModelInput::of_item_inputs_cancellable(
+            &bare,
+            None,
+            &[],
+            self.compiled.packages(),
+            ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the admitted package model input builds");
+        let mut request = self.request();
+        request.subject.model.simulation.input = package_model.input();
+        run(package, request, context)
+    }
 }
 
 impl Realizability {
@@ -615,22 +654,28 @@ impl Realizability {
     pub fn trace_steps(&self, count: usize) -> Vec<Json> {
         use base64::Engine as _;
         let subject = self.subject();
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-        let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
+        let bounds = super::limits::bounds_with_cancel(Cancel::new());
+        let mut context = super::limits::context_for(&bounds);
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut context)
+            .expect("the subject admits");
+        let system = ProtocolSystem::new(model, &subject, Sc, &mut context)
+            .expect("the protocol system builds");
         let mut state = system
-            .try_initial()
+            .try_initial(&mut context)
             .expect("initial state builds")
             .remove(0);
         let mut steps = Vec::new();
         for _ in 0..count {
             let (transition, post): (ProtocolTransition, _) = system
-                .successors(&state)
+                .successors(&state, &mut context)
                 .expect("the state expands")
                 .successors
                 .into_iter()
                 .next()
                 .expect("the run has a next step");
-            let key = system.canonical_state_key(&post).expect("the key encodes");
+            let key = system
+                .canonical_state_key(&post, &context)
+                .expect("the key encodes");
             let mut step = json!({
                 "transition": transition_json(&transition).expect("the identity is spelled"),
                 "post_state": {"key": base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -697,6 +742,7 @@ impl Realizability {
                 packages: self.compiled.packages(),
                 snapshots,
                 initial: self.initial.clone(),
+                universe_selectors: self.initial.clone(),
                 universes: ["workflows", "workers", "depots"]
                     .into_iter()
                     .map(|name| PopulationUniverse {
@@ -747,28 +793,69 @@ pub fn refuted_record() -> (
     fsl_replay::spine::ProtocolAnalysisRecord,
     fsl_replay::SeparatingWitnessRecord,
 ) {
-    use fsl_analyze::protocol_analysis::{realize, ProtocolAnalysisArtifact};
+    use filament_protocol::dispatch::BackendResult;
     use fsl_replay::protocol_analysis::AnalysisOutcome;
 
     let fixture = Realizability::worked(super::projection::PICK, "");
+    let owner = Owner::new(Cancel::new());
+    let mut context = owner.context();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
-    let result = realize(
-        fixture.package(),
-        fixture.request(),
-        &Cancel::new(),
+    let result = settle_with_owner(
+        &fixture,
         &mut admission,
-    )
-    .expect("the request is admitted");
-    let AnalysisOutcome::Refuted(counterexample) = &result.outcome else {
-        panic!("a refutation: {:?}", result.outcome);
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut context,
+    );
+    let artifact = result.artifact().expect("the analysis artifact");
+    let outcome = artifact
+        .realizability_outcome()
+        .expect("the realizability outcome");
+    let AnalysisOutcome::Refuted(_counterexample) = outcome else {
+        panic!("a refutation: {outcome:?}");
     };
-    let witness = counterexample.separating_witness().clone();
-    let record = ProtocolAnalysisArtifact::Realizability(Box::new(result))
-        .record()
-        .expect("FSL writes the record");
+    let witness_ref = result
+        .witness()
+        .expect("FSL's refutation carries its witness");
+    let record = fsl_replay::spine::ProtocolAnalysisRecord::new(
+        artifact.key().clone(),
+        artifact.settlement(),
+        Some(witness_ref),
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("FSL writes the fixture witness under the same settlement");
+    // The record's witness, member for member: FSL compares the two whole.
+    assert!(
+        witness_ref.operands.is_none(),
+        "a protocol analysis witness compares no operands"
+    );
+    assert!(
+        witness_ref.value_path.steps.is_empty(),
+        "a protocol analysis witness traverses no value"
+    );
+    let witness = fsl_replay::SeparatingWitnessRecord {
+        quantifier: witness_ref.quantifier.clone(),
+        deciding_comparison: witness_ref.deciding_comparison.clone(),
+        operands: None,
+        decision_path: witness_ref.decision_path.clone(),
+        deciding_element: match &witness_ref.deciding_element {
+            fsl_replay::DecidingElement::Protocol(value) => {
+                fsl_replay::DecidingElement::Protocol(value.clone())
+            }
+            fsl_replay::DecidingElement::Value(_) => {
+                panic!("the protocol analysis witness names a protocol element")
+            }
+        },
+        index: witness_ref.index,
+        value_path: filament_semantic_value::value_path::RuntimeValuePath {
+            observation: witness_ref.value_path.observation.clone(),
+            subject: witness_ref.value_path.subject.clone(),
+            steps: Vec::new(),
+        },
+        trace_position: witness_ref.trace_position.clone(),
+    };
     (record, witness)
 }
 
@@ -780,6 +867,17 @@ pub fn settle(
     certification: fsl_replay::CertificationPolicy,
     cancel: &fsl_replay::Cancel,
 ) -> filament_protocol::engine::EngineResult {
+    let owner = Owner::new(cancel.clone());
+    let mut context = owner.context();
+    settle_with_owner(fixture, output_admission, certification, &mut context)
+}
+
+fn settle_with_owner(
+    fixture: &Realizability,
+    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    certification: fsl_replay::CertificationPolicy,
+    context: &mut EvalContext<'_>,
+) -> filament_protocol::engine::EngineResult {
     use filament_protocol::dispatch::{
         dispatch, Binding, ProtocolClaimKind, ProtocolOutcome, ProviderBoundary,
     };
@@ -790,39 +888,44 @@ pub fn settle(
 
     use super::projection::{claim_of, Asked};
 
-    let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
-        ProviderBoundary::new();
-    let engine = FslEngine::new(fixture.package(), |_: &Binding<()>| {
-        EngineRequest::Realizability(Box::new(fixture.request()))
-    })
-    .expect("FSL's linked engines register");
-    boundary
-        .register(
-            engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
-            engine,
-        )
-        .expect("the registration is accepted");
-    let asked = claim_of(
-        ProtocolClaimKind::Realizability,
-        fixture.linked(),
-        fixture.clause(),
-        |form, name| fixture.named(form, name),
-    );
-    match dispatch(
-        &mut boundary,
-        fixture.linked().declarations(),
-        &asked,
-        output_admission,
-        certification,
-        cancel,
-    ) {
-        ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
-            assert_eq!(
-                premises.selected.as_ref().map(|id| id.as_str()),
-                Some(BACKEND_ID)
-            );
-            result
+    fixture.with_package_request(context, |package, request, context| {
+        let mut request = Some(request);
+        let mut boundary: ProviderBoundary<'_, Asked, filament_protocol::engine::EngineResult> =
+            ProviderBoundary::new();
+        let engine = FslEngine::new(package, move |_: &Binding<()>| {
+            EngineRequest::Realizability(Box::new(
+                request.take().expect("one protocol claim asks once"),
+            ))
+        })
+        .expect("FSL's linked engines register");
+        boundary
+            .register(
+                engine_descriptor(ProviderOrigin::Linked).expect("FSL's own descriptor"),
+                engine,
+            )
+            .expect("the registration is accepted");
+        let asked = claim_of(
+            ProtocolClaimKind::Realizability,
+            fixture.linked(),
+            fixture.clause(),
+            |form, name| fixture.named(form, name),
+        );
+        match dispatch(
+            &mut boundary,
+            fixture.linked().declarations(),
+            &asked,
+            output_admission,
+            certification,
+            context,
+        ) {
+            ProtocolOutcome::Settled(ClaimSettlement::Result { result, premises }) => {
+                assert_eq!(
+                    premises.selected.as_ref().map(|id| id.as_str()),
+                    Some(BACKEND_ID)
+                );
+                result
+            }
+            other => panic!("the engine decides the claim: {other:?}"),
         }
-        other => panic!("the engine decides the claim: {other:?}"),
-    }
+    })
 }

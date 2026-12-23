@@ -9,8 +9,10 @@ mod support {
     pub mod assume_guarantee;
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_protocol::assume_guarantee::{AssumeGuaranteeRequest, PremiseList, PremiseLists};
@@ -34,6 +36,7 @@ use fsl_replay::Cancel;
 use fsl_replay::{ItemLabel, SettlementBasis, Truth, UnsteppedConstruct};
 use ix_trace_rs::trace;
 use support::assume_guarantee::{Boundary, Claims, Settled};
+use support::limits;
 use support::projection::{assessed_root, CANCELLED, PICK};
 use support::realizability::{channel, settle as realize, Realizability};
 
@@ -97,10 +100,21 @@ fn fragment(of: &Realizability, names: &[&str]) -> Fragment {
     }
 }
 
-fn side(of: &Realizability, fragment: &Fragment) -> Side {
+fn side(
+    of: &Realizability,
+    fragment: &Fragment,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> Side {
     Side {
         node: of.clause().clone(),
-        system: step_system(of.package(), of.clause(), &of.subject(), fragment, 4096),
+        system: step_system(
+            of.package(),
+            of.clause(),
+            &of.subject(),
+            fragment,
+            4096,
+            context,
+        ),
     }
 }
 
@@ -111,9 +125,11 @@ fn asked_over(
 ) -> RefinementRequest {
     let fragment = fragment(implementation, names);
     let draft = assessed_root();
+    let owner = support::limits::Owner::new(Cancel::new());
+    let mut context = owner.context();
     RefinementRequest {
-        implementation: side(implementation, &fragment),
-        specification: side(specification, &fragment),
+        implementation: side(implementation, &fragment, &mut context),
+        specification: side(specification, &fragment, &mut context),
         fragment,
         assumptions: Vec::new(),
         sources: vec![implementation.clause().clone()],
@@ -249,7 +265,13 @@ fn decided(
     specification: &Realizability,
     request: &RefinementRequest,
 ) -> Refinement {
-    match decide(&components(implementation, specification), request) {
+    let owner = support::limits::Owner::new(Cancel::new());
+    let context = owner.context();
+    match decide(
+        &components(implementation, specification),
+        request,
+        &context,
+    ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }
@@ -265,6 +287,8 @@ fn assert_dispatched_matches(
     admission: &mut OutputAdmission,
     cancel: &Cancel,
 ) {
+    let owner = support::limits::Owner::new(cancel.clone());
+    let mut context = owner.context();
     let settled: Vec<Settled> = dispatch_claims(
         &mut Boundary::new(),
         implementation.linked().declarations(),
@@ -275,7 +299,7 @@ fn assert_dispatched_matches(
         ],
         admission,
         fsl_replay::CertificationPolicy::AdmitAny,
-        cancel,
+        &mut context,
     );
     assert!(matches!(
         &settled[0],
@@ -316,8 +340,7 @@ fn each_refinement_case_of_the_reference_workflow_family_is_decided_alike_by_dec
         let (implementation, specification, request) = built(case);
         let found = decided(&implementation, &specification, &request);
         let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         });
         let cancel = Cancel::new();
         assert_dispatched_matches(
@@ -376,13 +399,19 @@ fn the_extra_trace_case_carries_a_replayable_pair_of_runs() {
     let found = decided(&implementation, &specification, &request);
     assert!(has_fault(&found, |f| matches!(f, Fault::ExtraTrace { .. })));
     for counter in &found.counterexamples {
-        assert!(counter.replay(&request), "{counter:?}");
+        assert!(
+            limits::replay_counterexample(counter, &request),
+            "{counter:?}"
+        );
     }
     // The same counterexample does not replay against the narrow claim's
     // reverse: the specification is the wide protocol there and accepts it.
     let reversed = asked_over(&specification, &implementation, &CHANNELS);
     for counter in &found.counterexamples {
-        assert!(!counter.replay(&reversed), "{counter:?}");
+        assert!(
+            !limits::replay_counterexample(counter, &reversed),
+            "{counter:?}"
+        );
     }
 }
 
@@ -399,7 +428,7 @@ fn the_deadlock_case_carries_a_replayable_pair_of_runs() {
         .iter()
         .filter(|c| c.fault == Fault::Deadlock)
     {
-        assert!(counter.replay(&request));
+        assert!(limits::replay_counterexample(counter, &request));
     }
 }
 
@@ -417,7 +446,7 @@ fn the_divergence_case_carries_a_replayable_lasso_of_hidden_steps() {
         panic!("a divergence: {counter:?}");
     };
     assert!(!lasso.is_empty());
-    assert!(counter.replay(&request));
+    assert!(limits::replay_counterexample(counter, &request));
 }
 
 #[test]
@@ -536,8 +565,7 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
     for case in &REALIZABILITY_CORPUS {
         let fixture = (case.fixture)();
         let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         });
         let cancel = Cancel::new();
         let result = realize(
@@ -552,10 +580,11 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
             "{}",
             case.name
         );
-        let Some(ProtocolAnalysisArtifact::Realizability(found)) = result.artifact() else {
-            panic!("{}: a realizability result", case.name);
-        };
-        match (&found.outcome, case.truth, case.environment_defeat) {
+        let found = result
+            .artifact()
+            .and_then(ProtocolAnalysisArtifact::realizability_outcome)
+            .expect("a realizability result");
+        match (found, case.truth, case.environment_defeat) {
             (AnalysisOutcome::Proved(_), Truth::Satisfied, _) => {
                 assert!(result.witness().is_none(), "{}", case.name);
             }
@@ -576,14 +605,19 @@ fn each_realizability_case_settles_on_the_real_engine_and_carries_the_witness_un
                 false,
             ) => {
                 let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-                    work_units: 1_000_000,
-                    output_bytes: 1_000_000,
+                    projected_nodes: 1_000_000,
                 });
+                let owner = support::limits::Owner::new(Cancel::new());
                 assert!(
                     result
                         .run_record()
                         .expect("the protocol record")
-                        .witness_is(separating_witness, &mut admission)
+                        .witness_is(
+                            separating_witness,
+                            &mut admission,
+                            owner.bounds(),
+                            owner.storage(),
+                        )
                         .expect("witness comparison is admitted"),
                     "{}",
                     case.name
@@ -720,6 +754,8 @@ impl Components {
             self.b.linked().declarations(),
             self.c.linked().declarations(),
         ];
+        let owner = support::limits::Owner::new(cancel.clone());
+        let mut context = owner.context();
         let settled: Vec<Settled> = dispatch_claims(
             &mut Boundary::new(),
             self.a.linked().declarations(),
@@ -727,7 +763,7 @@ impl Components {
             &[Claims::Composition(asked.clone())],
             admission,
             fsl_replay::CertificationPolicy::AdmitAny,
-            cancel,
+            &mut context,
         );
         match settled.into_iter().next() {
             Some(ClaimDisposition::Composition(CompositionOutcome::Decided(found))) => found,
@@ -741,8 +777,7 @@ impl Components {
 fn the_guarantee_labels_come_from_the_real_engine_results_of_the_components() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     assert_eq!(
@@ -764,8 +799,7 @@ fn the_guarantee_labels_come_from_the_real_engine_results_of_the_components() {
 fn real_components_whose_premises_are_all_discharged_compose_to_proved() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     let asked = parts.request(&mut admission, &cancel);
@@ -806,8 +840,7 @@ fn real_components_whose_premises_are_all_discharged_compose_to_proved() {
 fn a_relied_on_guarantee_whose_real_label_is_not_proved_leaves_the_composition_unproved() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     // Each label is the one FSL's engine settles for a real component.
@@ -847,8 +880,7 @@ fn a_relied_on_guarantee_whose_real_label_is_not_proved_leaves_the_composition_u
 fn real_components_that_prove_each_other_in_a_cycle_compose_to_circular() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -890,8 +922,7 @@ fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_wi
 ) {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -925,8 +956,7 @@ fn a_proof_resting_on_an_assumption_the_request_did_not_offer_is_incompatible_wi
 fn the_verdict_and_counterexample_do_not_depend_on_the_order_of_guarantees_or_components() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);
@@ -957,8 +987,7 @@ fn the_verdict_and_counterexample_do_not_depend_on_the_order_of_guarantees_or_co
 fn a_counterexample_is_still_found_through_an_unproved_or_cycle_member_guarantee() {
     let parts = components_of_three();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     });
     let cancel = Cancel::new();
     let mut asked = parts.request(&mut admission, &cancel);

@@ -6,6 +6,7 @@ mod support {
     pub mod assume_guarantee;
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
 }
 
 use filament_contract_model::CheckedNodeId;
@@ -31,11 +32,12 @@ type Decided = CompositionOutcome<Entry>;
 fn settle(dynamic: &Dynamic, requests: Vec<Claims>) -> Vec<Settled> {
     let mut admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         },
     );
     let cancel = fsl_replay::Cancel::new();
+    let owner = support::limits::Owner::new(cancel);
+    let mut context = owner.context();
     dispatch_claims(
         &mut Boundary::new(),
         dynamic.linked().declarations(),
@@ -43,7 +45,7 @@ fn settle(dynamic: &Dynamic, requests: Vec<Claims>) -> Vec<Settled> {
         &requests,
         &mut admission,
         fsl_replay::CertificationPolicy::AdmitAny,
-        &cancel,
+        &mut context,
     )
 }
 

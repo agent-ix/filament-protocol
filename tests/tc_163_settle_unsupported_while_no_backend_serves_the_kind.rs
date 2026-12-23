@@ -5,6 +5,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod standin;
 }
 
@@ -46,10 +47,11 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
     let declarations = dynamic.linked().declarations();
     let global = || ClaimRequest::GlobalConformance("conformant");
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
+    let owner = support::limits::Owner::new(cancel.clone());
+    let mut context = owner.context();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         declarations,
@@ -61,12 +63,13 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
         ],
         &mut admission,
         CertificationPolicy::AdmitAny,
-        &cancel,
+        &mut context,
     );
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
+    let owner = support::limits::Owner::new(cancel.clone());
+    let mut context = owner.context();
     let alone = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         declarations,
@@ -74,7 +77,7 @@ fn an_empty_registry_settles_both_claims_unsupported_and_leaves_global_conforman
         &[global()],
         &mut admission,
         CertificationPolicy::AdmitAny,
-        &cancel,
+        &mut context,
     );
     for claim in settled.iter().take(2) {
         let ClaimDisposition::Protocol(outcome) = claim else {
@@ -99,16 +102,15 @@ fn an_unsupported_disposition_holds_truth_and_basis_unavailable() {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     for kind in [PROJECTION, REALIZABILITY] {
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         let outcome = dispatch(
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         );
         assert_eq!(outcome.truth(), Truth::Unavailable);
         let disposition = unsupported(&outcome);
@@ -123,10 +125,11 @@ fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
     let dynamic = Dynamic::with("workflow", 3);
     let mut boundary = Boundary::new();
     let mut admission = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000,
-        output_bytes: 100_000,
+        projected_nodes: 100_000,
     });
     let cancel = Cancel::new();
+    let owner = support::limits::Owner::new(cancel.clone());
+    let mut context = owner.context();
     let settled = dispatch_claims::<_, _, CheckedNodeId, _>(
         &mut boundary,
         dynamic.linked().declarations(),
@@ -138,7 +141,7 @@ fn a_conformant_global_result_yields_no_projection_or_realizability_result() {
         ],
         &mut admission,
         CertificationPolicy::AdmitAny,
-        &cancel,
+        &mut context,
     );
     for disposition in &settled[1..] {
         let ClaimDisposition::Protocol(outcome) = disposition else {
@@ -175,16 +178,15 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
         (PROJECTION, Capability::LocalProjection),
         (REALIZABILITY, Capability::Realizability),
     ] {
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         let outcome = dispatch(
             &mut boundary,
             declarations,
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         );
         let plain = unsupported(&outcome);
         assert_eq!(
@@ -196,16 +198,15 @@ fn the_dispositions_are_results_whose_warnings_name_the_kind_and_the_named_backe
         );
         let mut named = request(&dynamic, kind, &["Head"]);
         named.backend = Some(id("refiner"));
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         let outcome = dispatch(
             &mut boundary,
             declarations,
             &named,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         );
         let named = unsupported(&outcome);
         assert_eq!(
@@ -234,16 +235,15 @@ fn a_backend_serving_only_refinement_is_sent_neither_claim() {
         )),
     );
     for kind in [PROJECTION, REALIZABILITY] {
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         let outcome = dispatch(
             &mut boundary,
             dynamic.linked().declarations(),
             &request(&dynamic, kind, &["Head"]),
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         );
         unsupported(&outcome);
     }
@@ -261,16 +261,15 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
         request(&dynamic, REALIZABILITY, &["Head"]),
     ];
     let before = requests.clone().map(|r| {
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         dispatch(
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         )
     });
     serve(
@@ -284,16 +283,15 @@ fn a_later_registered_backend_takes_over_the_identical_request() {
         )),
     );
     let after = requests.clone().map(|r| {
+        let owner = support::limits::Owner::new(Cancel::new());
+        let mut context = owner.context();
         dispatch(
             &mut boundary,
             declarations,
             &r,
-            &mut OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            }),
+            &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
             CertificationPolicy::AdmitAny,
-            &Cancel::new(),
+            &mut context,
         )
     });
     assert!(matches!(
@@ -344,16 +342,15 @@ fn an_unsupported_disposition_retains_the_requests_exact_components() {
     );
     let mut asked = request(&dynamic, REALIZABILITY, &["Head", "Reject"]);
     asked.backend = Some(id("refiner"));
+    let owner = support::limits::Owner::new(Cancel::new());
+    let mut context = owner.context();
     let outcome = dispatch(
         &mut boundary,
         dynamic.linked().declarations(),
         &asked,
-        &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        }),
+        &mut OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 }),
         CertificationPolicy::AdmitAny,
-        &Cancel::new(),
+        &mut context,
     );
     let disposition = unsupported(&outcome);
     let retained = &disposition.premises.request;

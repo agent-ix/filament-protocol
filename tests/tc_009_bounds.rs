@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! TC-009: production caller-budget boundaries, monotonic deadlines, and the
-//! bidirectionally reconciled source-site inventory.
+//! TC-009: caller-budget boundaries and the bidirectionally reconciled
+//! source-site inventory.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
 
+use filament_exact::{Cancel, CancelCause};
 use filament_protocol::bounds::inventory::{
-    production_entries, production_inventory, production_sources, AccountingFault, BoundaryCase,
-    Budget, BudgetDimension, BudgetError, ChargeError, ChargePoint, IncompleteCode, Inventory,
-    InventoryEntry, InventoryError, LimitAuthority, OperationOutcome, ResourceAccountant,
-    SourceSite, Termination,
+    production_entries, production_inventory, production_sources, BoundaryCase, Budget,
+    BudgetDimension, BudgetError, IncompleteCode, Inventory, InventoryEntry, InventoryError,
+    LimitAuthority, SourceSite, Termination,
 };
-use filament_protocol::bounds::{Clock, Phase, SiteId, SiteKind};
-use filament_protocol::repro::ToolchainIdentity;
+use filament_protocol::bounds::{SiteId, SiteKind};
+use filament_protocol::ids::WorkflowInstanceId;
 use ix_trace_rs::trace;
+
+#[path = "support/limits.rs"]
+mod limits;
 
 // ---------------------------------------------------------------------------
 // NFR-002-AC-3 / FR-016 — QProtocol caller-budget vocabulary and inventory
 // ---------------------------------------------------------------------------
 
-const UNLISTED: SiteId = SiteId::new("c30.fixture.unlisted");
 const CALLER_SITE: SiteId = SiteId::new("c30.fixture.caller-controlled-retention");
 const CALLER_BOUNDARY: BoundaryCase = BoundaryCase::new("tc_009_caller_budget_boundaries");
 
@@ -37,41 +37,10 @@ fn caller_entry() -> InventoryEntry {
     InventoryEntry::new(
         caller_source(),
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
     )
-}
-
-fn caller_inventory() -> Inventory {
-    Inventory::reconcile(&[caller_source()], &[caller_entry()])
-        .expect("one exact source and inventory entry reconcile")
-}
-
-struct ScriptedClock {
-    monotonic: Vec<Instant>,
-    index: Cell<usize>,
-}
-
-impl ScriptedClock {
-    fn new(origin: Instant, monotonic_offsets: &[Duration]) -> Self {
-        Self {
-            monotonic: monotonic_offsets
-                .iter()
-                .map(|offset| origin + *offset)
-                .collect(),
-            index: Cell::new(0),
-        }
-    }
-}
-
-impl Clock for ScriptedClock {
-    fn monotonic(&self) -> Instant {
-        let index = self.index.get();
-        self.index.set(index + 1);
-        self.monotonic[index.min(self.monotonic.len() - 1)]
-    }
 }
 
 #[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-1")]
@@ -95,9 +64,6 @@ fn tc_009_caller_budget_vocabulary_is_closed_and_exact() {
             "result-item",
             "derived-artifact",
             "output-byte",
-            "operation",
-            "accounted-allocation",
-            "elapsed-time",
             "resolution-entry-count",
             "resolution-bytes-digested",
             "resolution-deadline",
@@ -105,109 +71,6 @@ fn tc_009_caller_budget_vocabulary_is_closed_and_exact() {
     );
     let unique: BTreeSet<_> = labels.into_iter().collect();
     assert_eq!(unique.len(), BudgetDimension::ALL.len());
-}
-
-#[trace("TC-009", "NFR-002-AC-1", "FR-016-AC-2", "FR-016-AC-3")]
-#[test]
-fn tc_009_caller_budget_boundaries_are_inclusive_and_dimension_local() {
-    let inventory = Inventory::reconcile(&[caller_source()], &[caller_entry()])
-        .expect("one exact source and inventory entry reconcile");
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, 2)
-        .expect("positive grant");
-    let mut accountant = ResourceAccountant::new(budget, &inventory);
-
-    accountant
-        .charge(CALLER_SITE, 1)
-        .expect("below the inclusive boundary");
-    accountant
-        .charge(CALLER_SITE, 1)
-        .expect("at the inclusive boundary");
-    let before = accountant.usage();
-    let ChargeError::ResourceIncomplete(incomplete) = accountant
-        .charge(CALLER_SITE, 1)
-        .expect_err("the smallest excess unit is resource-incomplete")
-    else {
-        panic!("budget exhaustion must not collapse into an accounting fault");
-    };
-
-    assert_eq!(incomplete.code(), IncompleteCode::BudgetExceeded);
-    assert_eq!(incomplete.identity().code(), IncompleteCode::BudgetExceeded);
-    assert_eq!(
-        incomplete.identity().dimension(),
-        BudgetDimension::InputByte
-    );
-    assert_eq!(incomplete.identity().site(), CALLER_SITE);
-    assert!(
-        !incomplete.code().as_str().starts_with("refusal."),
-        "resource-incomplete does not borrow an input-refusal identity"
-    );
-    assert_eq!(incomplete.dimension(), BudgetDimension::InputByte);
-    assert_eq!(incomplete.site(), CALLER_SITE);
-    assert_eq!(incomplete.granted(), 2);
-    assert_eq!(incomplete.consumed(), 2);
-    assert_eq!(incomplete.requested(), 1);
-    assert_eq!(accountant.usage(), before, "refused work charges nothing");
-    for dimension in BudgetDimension::ALL {
-        assert_eq!(
-            accountant.usage().consumed(dimension),
-            usize::from(dimension == BudgetDimension::InputByte) * 2,
-            "exhausting one dimension changes no other dimension"
-        );
-    }
-}
-
-#[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-5")]
-#[test]
-fn tc_009_inventory_and_counter_faults_are_not_resource_incomplete() {
-    let inventory = Inventory::reconcile(&[caller_source()], &[caller_entry()])
-        .expect("fixture inventory reconciles");
-    let mut unbounded = ResourceAccountant::new(Budget::nothing_granted(), &inventory);
-
-    assert_eq!(
-        unbounded.charge(UNLISTED, 1),
-        Err(ChargeError::UnregisteredSite { site: UNLISTED })
-    );
-    unbounded
-        .charge(CALLER_SITE, 1)
-        .expect("an absent caller grant stays absent; the authored maximum is separate");
-    assert_eq!(
-        unbounded.charge(CALLER_SITE, usize::MAX),
-        Err(ChargeError::CounterOverflow {
-            site: CALLER_SITE,
-            consumed: 1,
-            requested: usize::MAX,
-        })
-    );
-}
-
-#[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-4")]
-#[test]
-fn tc_009_fresh_budget_carries_no_exhausted_state() {
-    let inventory = Inventory::reconcile(&[caller_source()], &[caller_entry()])
-        .expect("fixture inventory reconciles");
-    let make_budget = || {
-        Budget::nothing_granted()
-            .grant(BudgetDimension::InputByte, 2)
-            .expect("positive grant")
-    };
-    let mut exhausted = ResourceAccountant::new(make_budget(), &inventory);
-    exhausted
-        .charge(CALLER_SITE, 2)
-        .expect("exactly sufficient");
-    exhausted
-        .charge(CALLER_SITE, 1)
-        .expect_err("one unit beyond the grant");
-
-    let mut fresh = ResourceAccountant::new(make_budget(), &inventory);
-    fresh
-        .charge(CALLER_SITE, 2)
-        .expect("fresh exact grant admits independently");
-    assert_eq!(
-        fresh.usage().consumed(BudgetDimension::InputByte),
-        2,
-        "no partial state crossed accountant instances"
-    );
 }
 
 #[trace("TC-009", "NFR-002-AC-3", "FR-016-AC-7")]
@@ -260,7 +123,6 @@ fn tc_009_inventory_reconciliation_kills_delete_duplicate_orphan_and_unbound_mut
     let unbound = InventoryEntry::new(
         source,
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         BoundaryCase::UNASSIGNED,
@@ -278,7 +140,6 @@ fn tc_009_inventory_reconciliation_kills_delete_duplicate_orphan_and_unbound_mut
             SiteKind::Retention,
         ),
         LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
         Termination::InputLength,
         IncompleteCode::BudgetExceeded,
         CALLER_BOUNDARY,
@@ -291,183 +152,306 @@ fn tc_009_inventory_reconciliation_kills_delete_duplicate_orphan_and_unbound_mut
 
 #[trace("TC-009", "NFR-002-AC-1", "NFR-002-AC-3", "FR-016-AC-2")]
 #[test]
-fn tc_009_every_production_site_has_below_at_above_boundary() {
+fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
     let inventory = production_inventory().expect("the production inventory reconciles");
     assert_eq!(inventory.entries(), production_entries());
+
+    let owner_helpers = include_str!("support/limits.rs");
+    assert!(owner_helpers.contains("pub struct Owner"));
+    assert!(owner_helpers.contains("bounds: Bounds"));
+    assert!(owner_helpers.contains("storage: StorageBudget"));
+    assert!(owner_helpers.contains("pub fn context(&self) -> EvalContext<'_>"));
+    assert!(owner_helpers.contains("context_for(&self.bounds)"));
+    assert!(owner_helpers.contains("pub fn storage(&self) -> &StorageBudget"));
+
+    let bounded_owner_sites: BTreeSet<_> =
+        filament_protocol::bounds::inventory::bounded_owner_sites()
+            .iter()
+            .copied()
+            .collect();
+    assert_eq!(
+        bounded_owner_sites,
+        [
+            "checked_package::admit",
+            "compensation::Registration::derive",
+            "compensation::Registry::observe",
+            "conformance::FslBoundary::report",
+            "declarations::Declarations::read",
+            "deadline::Wait::new",
+            "deadline::Wait::admit",
+            "deadline::Wait::judge_candidate",
+            "deadline::assess",
+            "dispatch::carry_refusal",
+            "dispatch::settle_bound",
+            "disposition::settle_claim",
+            "disposition::settle_claims",
+            "dynamics::bind_occurrence",
+            "dynamics::assess_joins",
+            "dynamics::assess_loops",
+            "engine::EngineResult::of",
+            "engine::FslEngine::is_the_bound_claim",
+            "engine::FslEngine::replay",
+            "engine::FslEngine::report",
+            "evidence::assess",
+            "evidence::package",
+            "history::IncrementalHistory::advance",
+            "history::IncrementalHistory::new",
+            "history::assess",
+            "ids::Identity::new",
+            "link::link",
+            "observation_link::Link::retained_bytes",
+            "refinement::decide",
+            "refinement::Graph::bounded",
+            "refinement::Graph::build",
+            "refinement::Refinement::derive_witness",
+            "refinement::explore_systems",
+            "refinement::explore",
+            "refinement::run_to",
+            "refinement::lasso",
+            "refinement::visible_bounded",
+            "refinement::make_counterexample",
+            "refinement::TransitionSystem::from_steps",
+            "refinement::TransitionSystem::from_view",
+            "refinement::step_system",
+            "repro::ReproIdentity::new",
+            "slot::evaluate",
+        ]
+        .into_iter()
+        .collect(),
+        "every protocol path that passes or uses request Bounds/StorageBudget is inventoried"
+    );
+
+    let site_ids: BTreeSet<_> = production_sources()
+        .iter()
+        .map(|site| site.id().as_str())
+        .collect();
+    assert_eq!(
+        site_ids,
+        [
+            "delivery-index/member/retain",
+            "resolution/entry/validate",
+            "resolution/bytes/digest",
+            "resolution/unit/deadline",
+        ]
+        .into_iter()
+        .collect(),
+        "the inventory names every live request-size and deadline charge site"
+    );
 
     let covered: BTreeSet<_> = production_sources()
         .iter()
         .map(|site| site.dimension())
         .collect();
-    // Stage 1 of the checked-package repoint (QSL-1549) deleted the link, result,
-    // projection and conformance work sites. Their dimensions are listed here
-    // until the successor stages charge them again; a dimension is either
-    // charged by a production site or named in this list, never neither.
-    let awaiting_successor: BTreeSet<_> = [
-        BudgetDimension::Definition,
-        BudgetDimension::Node,
-        BudgetDimension::Edge,
-        BudgetDimension::Role,
-        BudgetDimension::Message,
-        BudgetDimension::Branch,
-        BudgetDimension::Iteration,
-        BudgetDimension::ActiveInstance,
-        BudgetDimension::Lineage,
-        BudgetDimension::DerivedArtifact,
-        BudgetDimension::OutputByte,
-        BudgetDimension::Operation,
-    ]
-    .into_iter()
-    .collect();
-    let required: BTreeSet<_> = BudgetDimension::ALL.into_iter().collect();
-    assert!(covered.is_disjoint(&awaiting_successor));
     assert_eq!(
-        covered
-            .union(&awaiting_successor)
-            .copied()
-            .collect::<BTreeSet<_>>(),
-        required,
-        "every NFR-002 caller dimension has a production charge point or awaits its successor"
+        covered,
+        [
+            BudgetDimension::InputByte,
+            BudgetDimension::ResolutionEntryCount,
+            BudgetDimension::ResolutionBytesDigested,
+            BudgetDimension::ResolutionDeadline,
+        ]
+        .into_iter()
+        .collect(),
+        "production charge sites use only size, search and deadline dimensions"
     );
 
-    for source in production_sources() {
-        let budget = Budget::nothing_granted()
-            .grant(source.dimension(), 2)
-            .expect("positive grant");
-        let mut accountant = ResourceAccountant::new(budget, &inventory);
-        if matches!(
-            source.dimension(),
-            BudgetDimension::ElapsedTime | BudgetDimension::ResolutionDeadline
-        ) {
-            assert_eq!(
-                accountant.charge(source.id(), 1),
-                Err(ChargeError::TemporalDimensionChargedStatically {
-                    site: source.id(),
-                    dimension: source.dimension(),
-                }),
-                "temporal work must use the monotonic before/after mechanism"
-            );
-            continue;
-        }
-        accountant
-            .charge(source.id(), 1)
-            .expect("below the site's inclusive boundary");
-        accountant
-            .charge(source.id(), 1)
-            .expect("at the site's inclusive boundary");
-        let before = accountant.usage();
-        let ChargeError::ResourceIncomplete(incomplete) = accountant
-            .charge(source.id(), 1)
-            .expect_err("one unit over the site's boundary")
-        else {
-            panic!("{} returned an accounting fault", source.id());
+    let source = |module: &str| match module {
+        "delivery_index" => include_str!("../src/delivery_index.rs"),
+        "checked_package" => include_str!("../src/checked_package.rs"),
+        "compensation" => include_str!("../src/compensation/algebra.rs"),
+        "conformance" => include_str!("../src/conformance.rs"),
+        "declarations" => include_str!("../src/declarations.rs"),
+        "deadline" => include_str!("../src/deadline.rs"),
+        "dispatch" => include_str!("../src/dispatch.rs"),
+        "disposition" => include_str!("../src/disposition.rs"),
+        "dynamics" => include_str!("../src/dynamics.rs"),
+        "engine" => include_str!("../src/engine.rs"),
+        "evidence" => include_str!("../src/evidence.rs"),
+        "history" => include_str!("../src/history.rs"),
+        "ids" => include_str!("../src/ids.rs"),
+        "link" => include_str!("../src/link.rs"),
+        "observation_link" => include_str!("../src/observation_link.rs"),
+        "refinement" => include_str!("../src/refinement.rs"),
+        "repro" => include_str!("../src/repro.rs"),
+        "slot" => include_str!("../src/slot.rs"),
+        "version_lock" => include_str!("../src/version_lock.rs"),
+        other => panic!("owner-site module {other} has no source mapping"),
+    };
+    for site in filament_protocol::bounds::inventory::bounded_owner_sites() {
+        let (module, symbol) = site.split_once("::").expect("qualified owner site");
+        let symbol = symbol.rsplit("::").next().expect("symbol tail");
+        let declaration = format!("fn {symbol}");
+        assert!(
+            source(module).contains(&declaration),
+            "inventory site {site} must name a Rust function in its recorded source file"
+        );
+    }
+
+    // A name in the inventory is not evidence by itself. Bind representative
+    // allocation, polling and replay entries to the guard in that exact Rust
+    // function body, so deleting the checked guard breaks this case.
+    for (module, function, guard, boundary_file, boundary) in [
+        (
+            "delivery_index",
+            "pub fn new_bounded(",
+            "resources.charge(INPUT_SOURCE.id(), bytes)",
+            "tc_017",
+            "tc_017_bounded_assembly_charges_exact_retained_bytes_before_the_index_exists",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.charge(RESOLUTION_ENTRY_SOURCE.id(), entry_work)",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.charge(RESOLUTION_BYTES_SOURCE.id(), required_bytes)",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "version_lock",
+            "fn resolve_selected",
+            "resources.run_resolution_unit(MANIFEST_UNIT,",
+            "tc_013",
+            "tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh",
+        ),
+        (
+            "deadline",
+            "pub fn admit(",
+            "retained_fact_bytes",
+            "tc_154",
+            "cancelled_or_storage_denied_admission_leaves_the_wait_unchanged",
+        ),
+        (
+            "deadline",
+            "pub fn admit(",
+            "bounds.poll()",
+            "tc_154",
+            "cancelled_or_storage_denied_admission_leaves_the_wait_unchanged",
+        ),
+        (
+            "refinement",
+            "fn build(",
+            "context.builder().reserve(estimate)",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "fn closure(",
+            "context.bounds().poll()",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "fn after(",
+            "context.builder().reserve(",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "refinement",
+            "pub fn replay(",
+            "Graph::bounded(",
+            "tc_147",
+            "a_counterexample_replays_and_an_altered_one_does_not",
+        ),
+        (
+            "refinement",
+            "pub fn decide(",
+            "context.builder().reserve(",
+            "tc_147",
+            "an_extra_trace_yields_a_pair_of_runs",
+        ),
+        (
+            "engine",
+            "fn of(",
+            "artifact.record(context.bounds(), context.builder())",
+            "tc_209",
+            "realizability_over_an_unbound_symbolic_capacity_is_fsls_unsupported_cause_unchanged",
+        ),
+    ] {
+        let body = source_body(source(module), function)
+            .unwrap_or_else(|| panic!("{module} has function {function}"));
+        assert!(
+            unspaced(body).contains(&unspaced(guard)),
+            "{module}::{function} must retain its request-owner guard {guard}"
+        );
+        let boundary_source = match boundary_file {
+            "tc_017" => include_str!("tc_017_delivery_index.rs"),
+            "tc_013" => include_str!("../src/version_lock/tests.rs"),
+            "tc_154" => include_str!("tc_154_settle_deadline_captures.rs"),
+            "tc_147" => include_str!("tc_147_decide_protocol_refinement.rs"),
+            "tc_209" => include_str!("tc_209_bind_symbolic_capacity.rs"),
+            other => panic!("no trace source for {other}"),
         };
-        assert_eq!(incomplete.site(), source.id());
-        assert_eq!(incomplete.dimension(), source.dimension());
-        assert_eq!(incomplete.granted(), 2);
-        assert_eq!(incomplete.consumed(), 2);
-        assert_eq!(incomplete.requested(), 1);
-        assert_eq!(
-            accountant.usage(),
-            before,
-            "{} charged excess work",
-            source.id()
+        assert!(
+            source_body(boundary_source, boundary).is_some(),
+            "{module}::{function} guard must have the recorded discriminating test {boundary}"
         );
     }
 }
 
-#[trace("TC-009", "NFR-002-AC-1", "FR-016-AC-2", "FR-016-AC-7")]
-#[test]
-fn tc_009_authored_and_caller_ceilings_are_enforced_together() {
-    let inventory = caller_inventory();
+/// Source text without whitespace, so a guard the formatter wraps still matches.
+fn unspaced(source: &str) -> String {
+    source.split_whitespace().collect()
+}
 
-    let mut authored_only = ResourceAccountant::new(Budget::nothing_granted(), &inventory);
-    authored_only
-        .charge_with_limit(CALLER_SITE, 2, 2)
-        .expect("exact authored ceiling");
-    let ChargeError::ResourceIncomplete(incomplete) = authored_only
-        .charge_with_limit(CALLER_SITE, 1, 2)
-        .expect_err("authored ceiling refuses its excess unit")
-    else {
-        panic!("authored excess returned an accounting fault");
-    };
-    assert_eq!(incomplete.granted(), 2);
-    assert_eq!(incomplete.consumed(), 2);
-    assert_eq!(
-        authored_only.usage().consumed(BudgetDimension::InputByte),
-        2
-    );
-
-    let caller_lower = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, 1)
-        .expect("positive caller grant");
-    let mut caller_lower = ResourceAccountant::new(caller_lower, &inventory);
-    let ChargeError::ResourceIncomplete(incomplete) = caller_lower
-        .charge_with_limit(CALLER_SITE, 2, 3)
-        .expect_err("caller ceiling lowers the authored ceiling")
-    else {
-        panic!("caller excess returned an accounting fault");
-    };
-    assert_eq!(incomplete.granted(), 1);
-    assert_eq!(incomplete.consumed(), 0);
-
-    let caller_higher = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, 3)
-        .expect("positive caller grant");
-    let mut caller_higher = ResourceAccountant::new(caller_higher, &inventory);
-    caller_higher
-        .charge_with_limit(CALLER_SITE, 2, 2)
-        .expect("caller cannot lower exact authored use when it grants more");
-    let ChargeError::ResourceIncomplete(incomplete) = caller_higher
-        .charge_with_limit(CALLER_SITE, 1, 2)
-        .expect_err("caller cannot raise the authored ceiling")
-    else {
-        panic!("authored excess returned an accounting fault");
-    };
-    assert_eq!(incomplete.granted(), 2);
-
-    const SECOND_SITE: SiteId = SiteId::new("c30.fixture.second-retention");
-    let second_source = SourceSite::new(
-        SECOND_SITE,
-        "c30::fixture::retain_second",
-        BudgetDimension::InputByte,
-        SiteKind::Retention,
-    );
-    let second_entry = InventoryEntry::new(
-        second_source,
-        LimitAuthority::ConsumerOwner,
-        ChargePoint::BeforeRetain,
-        Termination::InputLength,
-        IncompleteCode::BudgetExceeded,
-        CALLER_BOUNDARY,
-    );
-    let independent_inventory = Inventory::reconcile(
-        &[caller_source(), second_source],
-        &[caller_entry(), second_entry],
-    )
-    .expect("two independently bounded sites reconcile");
-    let caller_four = Budget::nothing_granted()
-        .grant(BudgetDimension::InputByte, 4)
-        .expect("positive caller grant");
-    let mut independent = ResourceAccountant::new(caller_four, &independent_inventory);
-    independent
-        .charge_with_limit(CALLER_SITE, 2, 2)
-        .expect("first site reaches its own authored ceiling");
-    independent
-        .charge_with_limit(SECOND_SITE, 2, 2)
-        .expect("second site has an independent authored ceiling");
-    assert_eq!(independent.usage().consumed(BudgetDimension::InputByte), 4);
-
-    let mut transactional = ResourceAccountant::new(Budget::nothing_granted(), &inventory);
-    let charges = [(CALLER_SITE, 1, 2), (CALLER_SITE, 2, 2)];
-    assert!(matches!(
-        transactional.charge_all_with_limits(&charges),
-        Err(ChargeError::ResourceIncomplete(_))
-    ));
-    assert_eq!(
-        transactional.usage().consumed(BudgetDimension::InputByte),
-        0
-    );
+fn source_body<'a>(source: &'a str, declaration: &str) -> Option<&'a str> {
+    let start = source.find(declaration)?;
+    let body_open = source[start..].find('{')? + start;
+    let mut depth = 0usize;
+    let mut string = false;
+    let mut escaped = false;
+    let mut line_comment = false;
+    let mut block_comment = 0usize;
+    for (offset, byte) in source.as_bytes()[body_open..].iter().copied().enumerate() {
+        let next = source.as_bytes().get(body_open + offset + 1).copied();
+        if line_comment {
+            if byte == b'\n' {
+                line_comment = false;
+            }
+            continue;
+        }
+        if block_comment > 0 {
+            if byte == b'/' && next == Some(b'*') {
+                block_comment += 1;
+            } else if byte == b'*' && next == Some(b'/') {
+                block_comment -= 1;
+            }
+            continue;
+        }
+        if string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                string = false;
+            }
+            continue;
+        }
+        if byte == b'/' && next == Some(b'/') {
+            line_comment = true;
+        } else if byte == b'/' && next == Some(b'*') {
+            block_comment = 1;
+        } else if byte == b'"' {
+            string = true;
+        } else if byte == b'{' {
+            depth += 1;
+        } else if byte == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return source.get(body_open..=body_open + offset);
+            }
+        }
+    }
+    None
 }
 
 #[trace("TC-009", "NFR-002-AC-3")]
@@ -475,7 +459,6 @@ fn tc_009_authored_and_caller_ceilings_are_enforced_together() {
 fn tc_009_production_inventory_mutants_fail_bidirectional_reconciliation() {
     let sources = production_sources();
     let entries = production_entries();
-    assert!(sources.len() > BudgetDimension::NFR_002.len());
     assert_eq!(sources.len(), entries.len());
 
     for index in 0..sources.len() {
@@ -515,179 +498,25 @@ fn tc_009_production_inventory_mutants_fail_bidirectional_reconciliation() {
     );
 }
 
-/// A clock that runs backwards *within* a unit is a fault, not an expiry.
-///
-/// The intra-unit regression branch was dead to this suite: every regression
-/// test drove the clock back past `start`, so only the `checked_duration_since`
-/// path ran, and deleting the branch left all tests green. A reading that moves
-/// backwards but stays after `start` reaches it — and with the branch gone it
-/// returned `Ok`, silently walking the guard's own monotonicity floor backwards
-/// and masking a later expiry.
-#[trace("TC-009", "NFR-002-AC-2")]
-#[test]
-fn tc_009_a_reading_that_regresses_within_the_budget_is_a_fault() {
-    let origin = Instant::now();
-    let clock = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(50),
-        ],
-    );
-    let inventory = production_inventory().expect("production inventory");
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::ElapsedTime, 100_000_000)
-        .expect("100ms deadline");
-    let mut resources = ResourceAccountant::with_clock(budget, &inventory, clock);
-
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut resources),
-        OperationOutcome::AccountingFault(AccountingFault::ClockRegressed {
-            phase: Phase::AfterUnit,
-            previous,
-            ..
-        }) if previous == Duration::from_millis(90)
-    ));
-}
-
+/// A frontend deadline is carried by the request owner's cancellation handle
+/// and reaches a real bounded protocol value allocation as a stop.
 #[trace("TC-009", "NFR-002-AC-2", "FR-016-AC-6")]
 #[test]
-fn tc_009_production_bounded_unit_reports_measured_deadline_overshoot() {
-    let origin = Instant::now();
-    let clock = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(110),
-        ],
-    );
-    let inventory = production_inventory().expect("production inventory");
-    let budget = Budget::nothing_granted()
-        .grant(BudgetDimension::ElapsedTime, 100_000_000)
-        .expect("100ms deadline");
-    let mut resources = ResourceAccountant::with_clock(budget, &inventory, clock);
+fn tc_009_deadline_cancellation_stops_request_owned_retention() {
+    let cancel = Cancel::new();
+    let owner = limits::Owner::new(cancel.clone());
+    let context = owner.context();
+    cancel.cancel(CancelCause::Deadline);
 
-    let OperationOutcome::ResourceIncomplete(incomplete) =
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut resources)
-    else {
-        panic!("the real bounded identity unit must surface deadline expiry");
-    };
-    let observation = incomplete
-        .deadline()
-        .expect("elapsed-time exhaustion carries its observation");
-
-    assert_eq!(incomplete.dimension(), BudgetDimension::ElapsedTime);
-    assert_eq!(observation.phase(), Phase::AfterUnit);
-    assert_eq!(observation.observed(), Duration::from_millis(110));
-    assert_eq!(observation.overshoot(), Duration::from_millis(10));
-    assert_eq!(
-        resources.usage().consumed(BudgetDimension::ElapsedTime),
-        110_000_000
+    let stopped = WorkflowInstanceId::new(b"request", "request", &context);
+    assert!(
+        matches!(
+            stopped,
+            Err(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            })
+        ),
+        "the request deadline stops a bounded value operation"
     );
-}
-
-#[trace("TC-009", "NFR-002-AC-2")]
-#[test]
-fn tc_009_production_deadline_stops_before_work_and_clock_regression_is_a_fault() {
-    let origin = Instant::now();
-    let inventory = production_inventory().expect("production inventory");
-    let make_budget = || {
-        Budget::nothing_granted()
-            .grant(BudgetDimension::ElapsedTime, 100_000_000)
-            .expect("100ms deadline")
-    };
-
-    let expired = ScriptedClock::new(origin, &[Duration::ZERO, Duration::from_millis(101)]);
-    let mut expired_resources = ResourceAccountant::with_clock(make_budget(), &inventory, expired);
-    let OperationOutcome::ResourceIncomplete(incomplete) =
-        ToolchainIdentity::new_bounded(b"not-retained", "not retained", &mut expired_resources)
-    else {
-        panic!("an expired before-unit observation must stop the operation");
-    };
-    assert_eq!(
-        incomplete.deadline().expect("deadline detail").phase(),
-        Phase::BeforeUnit
-    );
-    assert_eq!(
-        expired_resources
-            .usage()
-            .consumed(BudgetDimension::InputByte),
-        0,
-        "no identity bytes were retained after before-unit expiry"
-    );
-    assert_eq!(
-        expired_resources
-            .usage()
-            .consumed(BudgetDimension::AccountedAllocation),
-        0,
-        "no identity allocation was charged after before-unit expiry"
-    );
-
-    let regressed = ScriptedClock::new(
-        origin,
-        &[
-            Duration::ZERO,
-            Duration::from_millis(90),
-            Duration::from_millis(50),
-        ],
-    );
-    let mut regressed_resources =
-        ResourceAccountant::with_clock(make_budget(), &inventory, regressed);
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut regressed_resources),
-        OperationOutcome::AccountingFault(AccountingFault::ClockRegressed {
-            phase: Phase::AfterUnit,
-            previous,
-            ..
-        }) if previous == Duration::from_millis(90)
-    ));
-}
-
-#[trace("TC-009", "NFR-002-AC-2", "NFR-002-AC-3")]
-#[test]
-fn tc_009_production_deadline_requires_its_exact_reconciled_site() {
-    let origin = Instant::now();
-    let make_clock =
-        || ScriptedClock::new(origin, &[Duration::ZERO, Duration::ZERO, Duration::ZERO]);
-    let make_budget = || {
-        Budget::nothing_granted()
-            .grant(BudgetDimension::ElapsedTime, 1)
-            .expect("one nanosecond deadline")
-    };
-
-    let caller_only = caller_inventory();
-    let mut missing = ResourceAccountant::with_clock(make_budget(), &caller_only, make_clock());
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut missing),
-        OperationOutcome::AccountingFault(AccountingFault::UnregisteredSite { site })
-            if site == SiteId::new("request/unit/deadline")
-    ));
-
-    let wrong_source = SourceSite::new(
-        SiteId::new("request/unit/deadline"),
-        "fixture::wrong_deadline",
-        BudgetDimension::Operation,
-        SiteKind::Iteration,
-    );
-    let wrong_entry = InventoryEntry::new(
-        wrong_source,
-        LimitAuthority::ConsumerOwner,
-        ChargePoint::AroundUnit,
-        Termination::SingleUnit,
-        IncompleteCode::BudgetExceeded,
-        CALLER_BOUNDARY,
-    );
-    let wrong_inventory =
-        Inventory::reconcile(&[wrong_source], &[wrong_entry]).expect("fixture reconciles itself");
-    let mut wrong = ResourceAccountant::with_clock(make_budget(), &wrong_inventory, make_clock());
-    assert!(matches!(
-        ToolchainIdentity::new_bounded(b"toolchain", "toolchain", &mut wrong),
-        OperationOutcome::AccountingFault(AccountingFault::SiteDimensionMismatch {
-            site,
-            declared: BudgetDimension::Operation,
-            required: BudgetDimension::ElapsedTime,
-        }) if site == SiteId::new("request/unit/deadline")
-    ));
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
 }

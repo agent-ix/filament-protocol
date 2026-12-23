@@ -17,7 +17,6 @@ use filament_contract_model::{
     CheckedPackageRefusalCause,
 };
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::Meter;
 use filament_protocol::checked_package::{admit, AdmittedHandoff, HandoffFiles};
 use filament_protocol::evidence::{assess, package, EvidenceRecord, EvidenceRefusal};
 use fsl_command::checked_handoff::Corpus;
@@ -31,8 +30,7 @@ use fsl_eval::temporal::{ClockCover, Valuation};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
 use fsl_package::{BarePackage, BareSupply};
 use ix_trace_rs::trace;
-use support::handoff::{join_budget, written};
-use support::limits::UNLIMITED;
+use support::handoff::written;
 use support::observation_owner::admitted_producer;
 
 fn handoff(kind: &str) -> AdmittedHandoff {
@@ -47,7 +45,7 @@ fn handoff(kind: &str) -> AdmittedHandoff {
         &files,
         &handoff.evidence,
         CheckedPackageReadLimits::bounded(),
-        &mut join_budget(),
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
     )
     .expect("R admits")
 }
@@ -60,7 +58,8 @@ fn bare(admitted: &AdmittedHandoff) -> BarePackage<'_> {
                 identities: admitted.identities(),
                 equality: Some(admitted.equality()),
             },
-            &mut join_budget(),
+            &support::limits::Owner::new(filament_exact::Cancel::new()).bounds(),
+            &support::limits::storage(),
         )
         .expect("the supply joins within the test budget")
 }
@@ -72,7 +71,13 @@ fn id(text: &str) -> SemanticTriggerIdentity {
 /// An origin-activated request over `clause`, valuing its first atom true at
 /// each of `ticks` positions and asserting the clause's own clock row.
 fn request(package: &EvidencePackage<'_>, clause: &CheckedNodeId, ticks: u64) -> EvidenceRequest {
-    let subject = package.subject(clause, None).expect("the clause reads");
+    let subject = package
+        .subject(
+            clause,
+            None,
+            &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("the clause reads");
     let row = subject.occurrences[0].clock.expect("a clocked clause");
     EvidenceRequest {
         trigger: Some(id("o1")),
@@ -132,10 +137,6 @@ fn clauses(package: &EvidencePackage<'_>) -> Vec<CheckedNodeId> {
     ids
 }
 
-fn unlimited() -> Meter {
-    Meter::new(UNLIMITED)
-}
-
 /// FR-046-AC-1: over R's clauses the record is the activation, truth,
 /// settlement and support FSL's evidence call reports, and a changed valuation
 /// changes it.
@@ -145,16 +146,31 @@ fn the_record_is_what_fsls_evidence_call_reports() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
+    let evidence = package(
+        &bare,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("R's package constructs");
     let ids = clauses(&evidence);
     assert_eq!(ids.len(), 2, "R's two named clauses");
     for clause in &ids {
         let asked = request(&evidence, clause, 3);
         let direct = evidence
-            .evaluate_temporal_evidence(&producer, clause, &asked, &mut unlimited())
+            .evaluate_temporal_evidence(
+                &producer,
+                clause,
+                &asked,
+                &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
             .expect("FSL's call");
-        let record =
-            assess(&evidence, &producer, clause, &asked, &mut unlimited()).expect("the record");
+        let record = assess(
+            &evidence,
+            &producer,
+            clause,
+            &asked,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("the record");
         assert_eq!(record, EvidenceRecord::from(direct.result()));
         assert_eq!(record.activation, ActivationState::Active);
         assert_eq!(
@@ -171,8 +187,14 @@ fn the_record_is_what_fsls_evidence_call_reports() {
         for position in &mut falsified.positions {
             position.valuations = BTreeMap::from([(0, Valuation::False)]);
         }
-        let changed =
-            assess(&evidence, &producer, clause, &falsified, &mut unlimited()).expect("record");
+        let changed = assess(
+            &evidence,
+            &producer,
+            clause,
+            &falsified,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("record");
         assert_ne!(changed, record, "a changed valuation changes the record");
     }
 }
@@ -259,15 +281,19 @@ fn cause(failure: &CallFailure) -> String {
 }
 
 /// FR-046-AC-4: each cause of FSL FR-516's table that a request over R can
-/// reach comes back by its name, unchanged, with nothing charged. The causes
+/// reach comes back by its name, unchanged. The causes
 /// a request over R cannot reach are not claimed here.
 #[test]
 #[trace("FR-046-AC-4", "TC-152")]
-fn call_refusals_keep_their_cause_names_and_charge_nothing() {
+fn call_refusals_keep_their_cause_names() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("constructs");
+    let evidence = package(
+        &bare,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("constructs");
     let ids = clauses(&evidence);
     let (clause, other) = (&ids[0], &ids[1]);
     let model = admitted
@@ -304,13 +330,19 @@ fn call_refusals_keep_their_cause_names_and_charge_nothing() {
         ("binding-mismatch", clause, &foreign),
     ];
     for (expected, node, asked) in cases {
-        let mut meter = unlimited();
+        let owner = support::limits::Owner::new(filament_exact::Cancel::new());
+        let mut execution = owner.context();
         let direct = evidence
-            .evaluate_temporal_evidence(&producer, node, asked, &mut unlimited())
+            .evaluate_temporal_evidence(
+                &producer,
+                node,
+                asked,
+                &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
             .expect_err(expected);
         assert_eq!(cause(&direct), expected, "FSL's own cause");
         let Err(EvidenceRefusal::Call(failure)) =
-            assess(&evidence, &producer, node, asked, &mut meter)
+            assess(&evidence, &producer, node, asked, &mut execution)
         else {
             panic!("{expected}: a call refusal");
         };
@@ -318,15 +350,16 @@ fn call_refusals_keep_their_cause_names_and_charge_nothing() {
             failure, direct,
             "{expected}: the refusal is carried unchanged"
         );
-        assert!(
-            filament_exact::LimitKind::ALL
-                .iter()
-                .all(|kind| meter.consumed(*kind) == 0),
-            "{expected}: nothing charged"
-        );
     }
     // The control: the unedited request is answered.
-    assert!(assess(&evidence, &producer, clause, &base, &mut unlimited()).is_ok());
+    assert!(assess(
+        &evidence,
+        &producer,
+        clause,
+        &base,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()
+    )
+    .is_ok());
 }
 
 /// FR-046-AC-5: the bytes reader refuses two name rows for one clause
@@ -369,10 +402,21 @@ fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("constructs");
+    let evidence = package(
+        &bare,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("constructs");
     let clause = &clauses(&evidence)[0];
     let base = request(&evidence, clause, 3);
-    let held = assess(&evidence, &producer, clause, &base, &mut unlimited()).expect("a record");
+    let held = assess(
+        &evidence,
+        &producer,
+        clause,
+        &base,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("a record");
     assert_eq!(held.truth, Some(fsl_eval::temporal::evidence::Truth::True));
 
     let mut no_anchor = base.clone();
@@ -386,8 +430,14 @@ fn a_missing_anchor_settles_as_a_non_value_never_a_boolean() {
         ("withdrawn anchor", unknown_anchor),
         ("no positions", no_positions),
     ] {
-        let record =
-            assess(&evidence, &producer, clause, &asked, &mut unlimited()).expect("a record");
+        let record = assess(
+            &evidence,
+            &producer,
+            clause,
+            &asked,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("a record");
         assert_eq!(record.truth, None, "{name} has no truth");
         assert_eq!(record.settlement, None, "{name} settles nothing");
         assert_eq!(record.activation, ActivationState::Unavailable, "{name}");
@@ -411,7 +461,11 @@ fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
     let producer = admitted_producer();
     let admitted = handoff("event_position");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("R's package constructs");
+    let evidence = package(
+        &bare,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("R's package constructs");
     for clause in &clauses(&evidence) {
         let shared = request(&evidence, clause, 3);
         let mut carried = shared.clone();
@@ -420,13 +474,30 @@ fn instance_valuations_cross_the_retained_surface_to_fsls_call() {
                 BTreeMap::from([(id("o1"), BTreeMap::from([(0, Valuation::False)]))]);
         }
         let direct = evidence
-            .evaluate_temporal_evidence(&producer, clause, &carried, &mut unlimited())
+            .evaluate_temporal_evidence(
+                &producer,
+                clause,
+                &carried,
+                &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
             .expect("FSL accepts the per-instance valuations");
-        let record =
-            assess(&evidence, &producer, clause, &carried, &mut unlimited()).expect("the record");
+        let record = assess(
+            &evidence,
+            &producer,
+            clause,
+            &carried,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("the record");
         assert_eq!(record, EvidenceRecord::from(direct.result()));
-        let baseline =
-            assess(&evidence, &producer, clause, &shared, &mut unlimited()).expect("baseline");
+        let baseline = assess(
+            &evidence,
+            &producer,
+            clause,
+            &shared,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("baseline");
         assert_eq!(record, baseline, "R's atoms are shared, not instance-bound");
     }
 }
@@ -444,7 +515,11 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
     let producer = admitted_producer();
     let admitted = handoff("instance_bound");
     let bare = bare(&admitted);
-    let evidence = package(&bare, &mut join_budget()).expect("the package constructs");
+    let evidence = package(
+        &bare,
+        &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("the package constructs");
     let ids = clauses(&evidence);
     let [clause] = ids.as_slice() else {
         panic!("one clause: {ids:?}");
@@ -480,7 +555,7 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
             &producer,
             clause,
             &asked(entry),
-            &mut unlimited(),
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("record")
     };
@@ -493,7 +568,14 @@ fn the_evaluation_reads_the_instance_valuation_of_the_trigger() {
         position.valuations = BTreeMap::from([(0, Valuation::True)]);
     }
     assert_eq!(
-        assess(&evidence, &producer, clause, &shared_true, &mut unlimited()).expect("record"),
+        assess(
+            &evidence,
+            &producer,
+            clause,
+            &shared_true,
+            &mut support::limits::Owner::new(filament_exact::Cancel::new()).context()
+        )
+        .expect("record"),
         broken,
         "a shared valuation does not stand in for the instance's"
     );

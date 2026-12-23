@@ -6,6 +6,7 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod standin;
 }
@@ -30,8 +31,7 @@ fn a_sound_projection_is_decided_by_the_real_engine_and_carried_satisfied() {
         "Warehouse",
         "bounded-static",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -45,10 +45,13 @@ fn a_sound_projection_is_decided_by_the_real_engine_and_carried_satisfied() {
     assert_eq!(result.truth(), Truth::Satisfied);
     assert_eq!(result.basis(), SettlementBasis::ClosedScope);
     assert!(result.witness().is_none());
-    let Some(ProtocolAnalysisArtifact::Projection(found)) = result.artifact() else {
+    let Some(found) = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::projection_outcome)
+    else {
         panic!("a projection result");
     };
-    assert!(matches!(found.outcome, AnalysisOutcome::Proved(_)));
+    assert!(matches!(found, AnalysisOutcome::Proved(_)));
 }
 
 #[test]
@@ -60,8 +63,7 @@ fn a_refuted_projection_carries_the_engines_witness_unchanged() {
         "Warehouse",
         "bounded-static",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),
@@ -70,10 +72,13 @@ fn a_refuted_projection_carries_the_engines_witness_unchanged() {
     };
     assert_eq!(result.truth(), Truth::Violated);
     assert_eq!(result.basis(), SettlementBasis::DecisiveCounterexample);
-    let Some(ProtocolAnalysisArtifact::Projection(found)) = result.artifact() else {
+    let Some(found) = result
+        .artifact()
+        .and_then(ProtocolAnalysisArtifact::projection_outcome)
+    else {
         panic!("a projection result");
     };
-    let AnalysisOutcome::Refuted(counterexample) = &found.outcome else {
+    let AnalysisOutcome::Refuted(counterexample) = found else {
         panic!("a counterexample");
     };
     assert_eq!(
@@ -91,8 +96,7 @@ fn a_request_the_engine_refuses_is_not_a_result_and_settles_no_truth() {
         "Warehouse",
         "unbounded",
         &mut OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
+            projected_nodes: 100_000,
         }),
         CertificationPolicy::AdmitAny,
         &Cancel::new(),

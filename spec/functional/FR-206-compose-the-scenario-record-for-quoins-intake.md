@@ -22,7 +22,7 @@ This requirement succeeds FR-006, FR-007 and FR-017, retired with the evaluator 
 
 ## Inputs
 
-The dispositions of the scenario's claims, the resolution state and value owners it ran against (FR-012), the budget granted and consumed per dimension (FR-016), and the acceptance criterion the scenario is bound to.
+The dispositions of the scenario's claims, the resolution state and value owners it ran against (FR-012), and the acceptance criterion the scenario is bound to.
 
 ## Outputs
 
@@ -32,6 +32,7 @@ One `quoin_evidence::scenario::ScenarioEvidence` value per scenario, handed to Q
 
 - The library shall build the record only from a live `OperationOutcome` and the dispositions of the claims it returned, never from a transcript or a stored result.
 - The library shall report a scenario that cannot retain every component as unexecuted, never as passing.
+- The library shall record one budget figure, on the FR-016 `resolution-entry-count` dimension: the number of manifest entries the reported resolution reached. It is a size read from that resolution, not a count of work.
 - The library shall leave an absent grant absent, never read as zero.
 - The library shall identify each claim of the record by its position in the request list (FR-029 returns dispositions in request order, one per request), the FR-290 label of the kind requested and the axes of its disposition: a row by the execution, the truth and the settlement basis; a refusal by the cause it was refused with, taken from a closed code (`DispositionRefusal::code`) or FSL's catalog code, never from a type name, display text or a rendering. One claim's identity is never derived from another claim's disposition.
 - This identity composition, `<position>/<kind>:<execution>:<truth>:<basis>` or `<position>/<kind>:refused:<cause>`, is this library's interim composition and not a requirement of Quoin's intake, which validates only that an identity is not blank. No owner publishes a canonical claim-row identity (ADR-010 G12); the composition is replaced by the owner's when it is published.

@@ -18,4 +18,4 @@ Take the three-role reference protocol over the recipe model compiled from FSL's
 
 ## Expected Results
 
-The filed record equals the composed one. A violated claim reads `completed`, `violated`, `decisive-counterexample`; a satisfied one `completed`, `satisfied`, `closed-scope`; the refused request is a claim-local refusal, not a row; the first claim's record is the same alone and beside the second. An absent grant stays absent. The three incomplete manifests are reported unexecuted; the unresolved entry yields the partial resolution state and its causing entry.
+The filed record equals the composed one. A violated claim reads `completed`, `violated`, `decisive-counterexample`; a satisfied one `completed`, `satisfied`, `closed-scope`; the refused request is a claim-local refusal, not a row; the first claim's record is the same alone and beside the second. The budget is the one `resolution-entry-count` figure, the number of entries reached, and its absent grant stays absent. The three incomplete manifests are reported unexecuted; the unresolved entry yields the partial resolution state and its causing entry.

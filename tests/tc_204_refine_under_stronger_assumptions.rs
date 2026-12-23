@@ -10,8 +10,10 @@ mod support {
     pub mod assume_guarantee;
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_contract_model::CheckedNodeId;
@@ -43,10 +45,21 @@ fn narrow() -> Realizability {
     Realizability::worked("", CANCELLED)
 }
 
-fn side(of: &Realizability, fragment: &Fragment) -> Side {
+fn side(
+    of: &Realizability,
+    fragment: &Fragment,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> Side {
     Side {
         node: of.clause().clone(),
-        system: step_system(of.package(), of.clause(), &of.subject(), fragment, 4096),
+        system: step_system(
+            of.package(),
+            of.clause(),
+            &of.subject(),
+            fragment,
+            4096,
+            context,
+        ),
     }
 }
 
@@ -63,9 +76,11 @@ fn asked(
         roles: Vec::new(),
     };
     let draft = assessed_root();
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    let mut context = owner.context();
     RefinementRequest {
-        implementation: side(implementation, &fragment),
-        specification: side(specification, &fragment),
+        implementation: side(implementation, &fragment, &mut context),
+        specification: side(specification, &fragment, &mut context),
         fragment,
         assumptions,
         sources: vec![implementation.clause().clone()],
@@ -82,7 +97,11 @@ fn decided_over(components: &[&Realizability], request: &RefinementRequest) -> R
         .iter()
         .map(|component| component.linked().declarations())
         .collect();
-    match decide(&declarations, request) {
+    match decide(
+        &declarations,
+        request,
+        &support::limits::Owner::new(filament_exact::Cancel::new()).context(),
+    ) {
         RefinementOutcome::Decided(found) => found,
         other => panic!("not decided: {other:?}"),
     }
@@ -210,11 +229,12 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
     let settle = |requests: Vec<Claims>| -> Vec<Settled> {
         let mut admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 100_000,
+                projected_nodes: 100_000,
             },
         );
         let cancel = fsl_replay::Cancel::new();
+        let bounds = support::limits::bounds_with_cancel(cancel);
+        let mut context = support::limits::context_for(&bounds);
         filament_protocol::dispatch::dispatch_claims(
             &mut Boundary::new(),
             rests.linked().declarations(),
@@ -222,7 +242,7 @@ fn a_stronger_assumption_beside_other_claims_changes_none_of_their_dispositions(
             &requests,
             &mut admission,
             fsl_replay::CertificationPolicy::AdmitAny,
-            &cancel,
+            &mut context,
         )
     };
     let without = settle(vec![

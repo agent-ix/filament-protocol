@@ -15,17 +15,18 @@
 
 use filament_checked::model::capability::Capability;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSourceMapEntry};
+use filament_exact::Stop;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{DispositionDiagnostic, DispositionKind};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::{UnboundCapacity, Unsupported};
 use fsl_eval::simulation::RequiresBound;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::BackendId;
-use fsl_replay::{
-    Cancel, CertificationPolicy, SettlementBasis, TerminalRecord, TerminalValue, Truth,
-};
+use fsl_replay::{CertificationPolicy, SettlementBasis, TerminalRecord, TerminalValue, Truth};
 
 use crate::closure::AssessmentExecution;
 use crate::declarations::LoopDeclaration;
@@ -268,6 +269,9 @@ pub struct RefusedDisposition<P> {
 /// FSL publishes one. No failure is reported without a cause.
 #[derive(Debug)]
 pub enum FailureCause {
+    /// The kernel returned a semantic or physical outcome that is not a
+    /// portable bounded stop. The exact owner value is retained.
+    NotAStop(Stop),
     /// The backend reported this diagnostic code.
     Diagnostic(CatalogCode),
     /// FSL settled the item with this terminal value and wrote no diagnostic
@@ -312,6 +316,13 @@ pub struct FailedDisposition<P> {
 /// What FSL reported for one claim.
 #[derive(Debug)]
 pub enum FslReport<R> {
+    /// Bounded execution stopped; the owner's Stop and its portable record.
+    Stopped {
+        /// The exact stop returned by the owner.
+        stop: Stop,
+        /// The stop record produced from that same owner and context.
+        record: Box<StopRecord>,
+    },
     /// FSL's result, carried unchanged by the caller's own result type.
     Result(R),
     /// FSL reported an `Unsupported` cause for a construct.
@@ -351,6 +362,7 @@ impl<R> FslReport<R> {
     pub fn map<S>(self, f: impl FnOnce(R) -> S) -> FslReport<S> {
         match self {
             Self::Result(result) => FslReport::Result(f(result)),
+            Self::Stopped { stop, record } => FslReport::Stopped { stop, record },
             Self::Unsupported { cause, construct } => FslReport::Unsupported { cause, construct },
             Self::RequiresBound {
                 outcome,
@@ -377,9 +389,9 @@ impl<R> FslReport<R> {
 
 /// The call boundary into FSL's protocol analysis.
 ///
-/// This seam is deliberately minimal. A request carries the claim and nothing
-/// else: there is no parameter through which this library could pass a bound
-/// it chose. A report is a result, a refusal FSL's backend returned, an
+/// The caller passes the request's one execution context through this seam,
+/// so providers share its limits, cancellation handle and live-storage owner.
+/// A report is a result, a refusal FSL's backend returned, an
 /// `Unsupported` cause or requires-bound outcome with an optional construct,
 /// or a failure of the backend; a disposition carries its own warnings.
 pub trait FslBoundary<C, R> {
@@ -389,7 +401,7 @@ pub trait FslBoundary<C, R> {
         claim: &C,
         output_admission: &mut OutputAdmission,
         certification: CertificationPolicy,
-        cancel: &Cancel,
+        context: &mut EvalContext<'_>,
     ) -> FslReport<R>;
 }
 
@@ -399,6 +411,15 @@ pub trait FslBoundary<C, R> {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ClaimSettlement<R, P> {
+    /// Bounded execution stopped before a claim verdict.
+    Stopped {
+        /// The exact stop returned by the owner.
+        stop: Stop,
+        /// The stop record produced from that same owner and context.
+        record: Box<StopRecord>,
+        /// The premises of the request.
+        premises: P,
+    },
     /// FSL answered; the result is carried with the request's premises.
     Result {
         /// FSL's result, unchanged.
@@ -417,9 +438,14 @@ pub fn settle_claim<C, R, P>(
     premises: P,
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &Cancel,
+    context: &mut EvalContext<'_>,
 ) -> ClaimSettlement<R, P> {
-    match boundary.report(claim, output_admission, certification, cancel) {
+    match boundary.report(claim, output_admission, certification, context) {
+        FslReport::Stopped { stop, record } => ClaimSettlement::Stopped {
+            stop,
+            record,
+            premises,
+        },
         FslReport::Result(result) => ClaimSettlement::Result { result, premises },
         FslReport::Unsupported { cause, construct } => {
             ClaimSettlement::Disposition(Disposition::Unsupported(UnsupportedDisposition {
@@ -480,7 +506,7 @@ pub fn settle_claims<C, R, P: Clone>(
     claims: &[(C, P)],
     output_admission: &mut OutputAdmission,
     certification: CertificationPolicy,
-    cancel: &Cancel,
+    context: &mut EvalContext<'_>,
 ) -> Vec<ClaimSettlement<R, P>> {
     claims
         .iter()
@@ -491,7 +517,7 @@ pub fn settle_claims<C, R, P: Clone>(
                 premises.clone(),
                 output_admission,
                 certification,
-                cancel,
+                context,
             )
         })
         .collect()

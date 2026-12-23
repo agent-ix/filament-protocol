@@ -71,23 +71,39 @@
 //! fn registration(_: RegistrationId) {}
 //! fn commit(_: CommitId) {}
 //! fn recovery(_: RecoveryId) {}
+//! # let bounds = filament_exact::Bounds::new(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 64, decimal_digits: 64, scale_expansion: 64, text_input_bytes: 64,
+//! #         text_scalars: 64, normalized_scalars: 64, unit_edges: 64, value_occurrences: 64,
+//! #     },
+//! #     filament_exact::Cancel::new(),
+//! # );
+//! # let context = fsl_eval::context::EvalContext::route_root(
+//! #     &bounds,
+//! #     filament_eval::StorageLimits::default(),
+//! #     fsl_eval::context::StorageSettings {
+//! #         builder: "storage.builder_bytes",
+//! #         pending: "storage.pending_bytes",
+//! #     },
+//! # );
 //!
-//! definition(DefinitionId::new(b"d", "d"));
-//! role_instance(RoleInstanceId::new(b"d", "d"));
-//! workflow_instance(WorkflowInstanceId::new(b"d", "d"));
-//! participant(ParticipantId::new(b"d", "d"));
-//! component(ComponentId::new(b"d", "d"));
-//! endpoint(EndpointId::new(b"d", "d"));
-//! channel(ChannelId::new(b"d", "d"));
-//! message(MessageId::new(b"d", "d"));
-//! send(SendId::new(b"d", "d"));
-//! receive(ReceiveId::new(b"d", "d"));
-//! delivery(DeliveryId::new(b"d", "d"));
-//! attempt(AttemptId::new(b"d", "d"));
-//! effect(EffectId::new(b"d", "d"));
-//! registration(RegistrationId::new(b"d", "d"));
-//! commit(CommitId::new(b"d", "d"));
-//! recovery(RecoveryId::new(b"d", "d"));
+//! definition(DefinitionId::new(b"d", "d", &context)?);
+//! role_instance(RoleInstanceId::new(b"d", "d", &context)?);
+//! workflow_instance(WorkflowInstanceId::new(b"d", "d", &context)?);
+//! participant(ParticipantId::new(b"d", "d", &context)?);
+//! component(ComponentId::new(b"d", "d", &context)?);
+//! endpoint(EndpointId::new(b"d", "d", &context)?);
+//! channel(ChannelId::new(b"d", "d", &context)?);
+//! message(MessageId::new(b"d", "d", &context)?);
+//! send(SendId::new(b"d", "d", &context)?);
+//! receive(ReceiveId::new(b"d", "d", &context)?);
+//! delivery(DeliveryId::new(b"d", "d", &context)?);
+//! attempt(AttemptId::new(b"d", "d", &context)?);
+//! effect(EffectId::new(b"d", "d", &context)?);
+//! registration(RegistrationId::new(b"d", "d", &context)?);
+//! commit(CommitId::new(b"d", "d", &context)?);
+//! recovery(RecoveryId::new(b"d", "d", &context)?);
+//! # Ok::<(), filament_exact::Stop>(())
 //! ```
 //!
 //! Each case below supplies the neighbouring identity to the same parameter and
@@ -98,97 +114,129 @@
 //! ```compile_fail
 //! use filament_protocol::ids::{DefinitionId, RoleInstanceId};
 //! fn takes(_: DefinitionId) {}
-//! takes(RoleInstanceId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RoleInstanceId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{RoleInstanceId, WorkflowInstanceId};
 //! fn takes(_: RoleInstanceId) {}
-//! takes(WorkflowInstanceId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(WorkflowInstanceId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ParticipantId, WorkflowInstanceId};
 //! fn takes(_: WorkflowInstanceId) {}
-//! takes(ParticipantId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ParticipantId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ComponentId, ParticipantId};
 //! fn takes(_: ParticipantId) {}
-//! takes(ComponentId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ComponentId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ComponentId, EndpointId};
 //! fn takes(_: ComponentId) {}
-//! takes(EndpointId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(EndpointId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ChannelId, EndpointId};
 //! fn takes(_: EndpointId) {}
-//! takes(ChannelId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ChannelId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ChannelId, MessageId};
 //! fn takes(_: ChannelId) {}
-//! takes(MessageId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(MessageId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{MessageId, SendId};
 //! fn takes(_: MessageId) {}
-//! takes(SendId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(SendId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ReceiveId, SendId};
 //! fn takes(_: SendId) {}
-//! takes(ReceiveId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ReceiveId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{DeliveryId, ReceiveId};
 //! fn takes(_: ReceiveId) {}
-//! takes(DeliveryId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(DeliveryId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{AttemptId, DeliveryId};
 //! fn takes(_: DeliveryId) {}
-//! takes(AttemptId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(AttemptId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{AttemptId, EffectId};
 //! fn takes(_: AttemptId) {}
-//! takes(EffectId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(EffectId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{EffectId, RegistrationId};
 //! fn takes(_: EffectId) {}
-//! takes(RegistrationId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RegistrationId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{CommitId, RegistrationId};
 //! fn takes(_: RegistrationId) {}
-//! takes(CommitId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(CommitId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{CommitId, RecoveryId};
 //! fn takes(_: CommitId) {}
-//! takes(RecoveryId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RecoveryId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{DefinitionId, RecoveryId};
 //! fn takes(_: RecoveryId) {}
-//! takes(DefinitionId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(DefinitionId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! # Proof that display text cannot become an identity
@@ -214,47 +262,9 @@
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
-
-use crate::bounds::inventory::{
-    BudgetDimension, ChargeError, OperationOutcome, ResourceAccountant, SourceSite,
-};
-use crate::bounds::{SiteId, SiteKind, UnitLabel};
-
-pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/retain"),
-    "ids::*::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("identity/storage/allocate"),
-    "ids::*::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
-
-/// Charge the exact retained identity storage before constructing its buffers.
-///
-/// This is shared by the public bounded constructors and by bounded owner
-/// operations that construct identities internally. Keeping the charge here
-/// prevents those paths from independently reimplementing what one identity
-/// allocation means.
-pub(crate) fn charge_storage(
-    identity: &[u8],
-    display: &str,
-    resources: &mut ResourceAccountant<'_>,
-) -> Result<(), ChargeError> {
-    let retained =
-        identity
-            .len()
-            .checked_add(display.len())
-            .ok_or(ChargeError::CounterOverflow {
-                site: INPUT_SOURCE.id(),
-                consumed: identity.len(),
-                requested: display.len(),
-            })?;
-    resources.charge_all(&[(INPUT_SOURCE.id(), retained), (ALLOCATION_SOURCE.id(), 1)])
-}
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
+use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
 
 /// Faithful `Debug` rendering of identity bytes that are not required to be
 /// UTF-8. Debug output is for humans and takes no part in identity.
@@ -268,6 +278,12 @@ impl fmt::Debug for Escaped<'_> {
         }
         formatter.write_str("\"")
     }
+}
+
+struct RetainedIdentity {
+    identity: Vec<u8>,
+    display: String,
+    _storage: StorageLease,
 }
 
 macro_rules! identities {
@@ -303,50 +319,71 @@ macro_rules! identities {
             /// expected.
             #[derive(Clone)]
             pub struct $name {
-                identity: Vec<u8>,
-                display: String,
+                retained: StorageBox<RetainedIdentity>,
             }
 
             impl $name {
-                /// Retain a producer identity exactly as offered.
+                #[implements("NFR-002-AC-1", "NFR-002-AC-2")]
+                /// Retain a producer identity exactly as offered under the request owner.
                 ///
                 /// `identity` is copied byte for byte: it is not trimmed,
                 /// case-folded, Unicode-normalised or required to be UTF-8.
                 /// `display` is human-readable text only and has no authority
                 /// to select, repair or establish this identity.
-                pub fn new(identity: &[u8], display: &str) -> Self {
-                    Self { identity: identity.to_vec(), display: display.to_owned() }
-                }
-
-                /// Retain this identity under the shared QProtocol caller budget.
-                ///
-                /// Exact producer and display bytes, plus the single abstract
-                /// identity-storage allocation, are charged transactionally
-                /// before either owned buffer is constructed.
-                pub fn new_bounded(
+                pub fn new(
                     identity: &[u8],
                     display: &str,
-                    resources: &mut ResourceAccountant<'_>,
-                ) -> OperationOutcome<Self, core::convert::Infallible> {
-                    resources.run_unit(
-                        UnitLabel::new(concat!("ids::", stringify!($name), "::new_bounded")),
-                        |resources| {
-                            if let Err(error) = charge_storage(identity, display, resources) {
-                                return OperationOutcome::from_charge(error);
-                            }
-                            OperationOutcome::Completed(Self::new(identity, display))
+                    context: &EvalContext<'_>,
+                ) -> Result<Self, Stop> {
+                    let bytes = identity.len().checked_add(display.len()).ok_or(
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        }),
+                    )?;
+                    let bytes = u64::try_from(bytes).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        })
+                    })?;
+                    context.bounds().poll()?;
+                    let storage = context.builder().reserve(bytes)?;
+                    let mut identity_copy = Vec::new();
+                    identity_copy.try_reserve_exact(identity.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: identity.len(),
+                        })
+                    })?;
+                    identity_copy.extend_from_slice(identity);
+                    context.bounds().poll()?;
+                    let mut display_copy = String::new();
+                    display_copy.try_reserve_exact(display.len()).map_err(|_| {
+                        Stop::Physical(PhysicalStop::Allocation {
+                            requested_bytes: display.len(),
+                        })
+                    })?;
+                    display_copy.push_str(display);
+                    let retained = StorageBox::admitted(
+                        RetainedIdentity {
+                            identity: identity_copy,
+                            display: display_copy,
+                            _storage: storage,
                         },
-                    )
+                        context.bounds(),
+                        context.builder(),
+                    )?;
+                    Ok(Self {
+                        retained,
+                    })
                 }
 
                 /// The producer's exact identity bytes.
                 pub fn identity_bytes(&self) -> &[u8] {
-                    &self.identity
+                    &self.retained.identity
                 }
 
                 /// The producer's display text. Never an identity.
                 pub fn display_text(&self) -> &str {
-                    &self.display
+                    &self.retained.display
                 }
 
                 /// The kind this identity belongs to.
@@ -360,7 +397,7 @@ macro_rules! identities {
             // of identity and of every map lookup.
             impl PartialEq for $name {
                 fn eq(&self, other: &Self) -> bool {
-                    self.identity == other.identity
+                    self.retained.identity == other.retained.identity
                 }
             }
 
@@ -374,13 +411,13 @@ macro_rules! identities {
 
             impl Ord for $name {
                 fn cmp(&self, other: &Self) -> Ordering {
-                    self.identity.cmp(&other.identity)
+                    self.retained.identity.cmp(&other.retained.identity)
                 }
             }
 
             impl Hash for $name {
                 fn hash<H: Hasher>(&self, state: &mut H) {
-                    self.identity.hash(state);
+                    self.retained.identity.hash(state);
                 }
             }
 
@@ -388,7 +425,7 @@ macro_rules! identities {
             /// and nothing reads it back.
             impl fmt::Display for $name {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str(&self.display)
+                    formatter.write_str(&self.retained.display)
                 }
             }
 
@@ -396,8 +433,8 @@ macro_rules! identities {
                 fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                     formatter
                         .debug_struct(stringify!($name))
-                        .field("identity", &Escaped(&self.identity))
-                        .field("display", &self.display)
+                        .field("identity", &Escaped(&self.retained.identity))
+                        .field("display", &self.retained.display)
                         .finish()
                 }
             }

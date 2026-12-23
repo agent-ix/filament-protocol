@@ -18,21 +18,22 @@ discriminate every guard.
 Derive a resource inventory independently from every reviewed Rust interface and
 production source site that allocates, retains, queues, iterates, or traverses
 caller-controlled data, then reconcile it bidirectionally with the retained
-inventory. For each input-byte, definition, node, edge, role, message, branch,
-iteration, active-instance, observation, lineage, result-item, derived-artifact,
-output-byte, operation, accounted-allocation, and elapsed-time dimension,
+inventory. For each declared size and named stage-local search dimension,
 execute cases below, at, and above every authored maximum and one positive
-caller-supplied limit. Delete and duplicate each inventory entry, add an
+caller-supplied limit. Exercise deadline and cancellation through a request-owned
+owner at bounded checkpoints. Delete and duplicate each inventory entry, add an
 otherwise valid unlisted source site, remove its boundary-case binding, and
 remove or reverse each guard in isolated mutations. Substitute an action-capable
 test double for business and compensation execution.
 
 ## Expected Results
 
-Every source site has exactly one complete inventory entry and every entry maps
-to one real source site and discriminating boundary case. Below-limit work may
-proceed, every inclusive at-limit case remains eligible, and over-limit work
-returns resource-incomplete before starting the excess unit. The implementation
+Every bounded-owner path and every budget charge site has exactly one inventory
+entry mapped to a real source path and discriminating case. Below-limit data
+may be retained, every inclusive at-limit case remains eligible, and a size or
+search-bound excess returns its typed stop before the excess item is retained or
+the excess search state is entered. Deadline and cancellation preserve their
+typed cause. No generic operation or allocation count controls termination. The implementation
 reports elapsed overshoot only for a declared indivisible unit. Each inventory
 or guard mutant is killed by its assigned test for the intended reason, and the
 action-capable double records zero calls.

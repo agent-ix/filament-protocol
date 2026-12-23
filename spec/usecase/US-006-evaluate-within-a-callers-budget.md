@@ -42,7 +42,7 @@ figures.
 
 - **Given** a request with a short deadline
 - **When** the deadline passes during a declared indivisible unit of work
-- **Then** no later unit is started and the answer reports the elapsed time observed
+- **Then** no later unit is started and the outcome preserves the typed deadline stop cause
 
 ## Options (Exploratory)
 

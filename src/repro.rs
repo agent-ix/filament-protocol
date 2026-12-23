@@ -95,14 +95,30 @@
 //!
 //! ```
 //! use filament_protocol::repro::{CorpusIdentity, ReproductionInputs, Seed, ToolchainIdentity};
+//! # let bounds = filament_exact::Bounds::new(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 64, decimal_digits: 64, scale_expansion: 64, text_input_bytes: 64,
+//! #         text_scalars: 64, normalized_scalars: 64, unit_edges: 64, value_occurrences: 64,
+//! #     },
+//! #     filament_exact::Cancel::new(),
+//! # );
+//! # let context = fsl_eval::context::EvalContext::route_root(
+//! #     &bounds,
+//! #     filament_eval::StorageLimits::default(),
+//! #     fsl_eval::context::StorageSettings {
+//! #         builder: "storage.builder_bytes",
+//! #         pending: "storage.pending_bytes",
+//! #     },
+//! # );
 //!
 //! let record = ReproductionInputs::nothing_offered()
 //!     .with_seed(Seed::new(0))
-//!     .with_toolchain(ToolchainIdentity::new(b"rustc-1.98.0", "rustc 1.98.0"))
-//!     .with_corpus(CorpusIdentity::new(b"corpus-a1b2", "corpus a1b2"))
+//!     .with_toolchain(ToolchainIdentity::new(b"rustc-1.98.0", "rustc 1.98.0", &context)?)
+//!     .with_corpus(CorpusIdentity::new(b"corpus-a1b2", "corpus a1b2", &context)?)
 //!     .record()
 //!     .expect("every reproduction input was supplied");
 //! assert_eq!(record.seed().value(), 0);
+//! # Ok::<(), filament_exact::Stop>(())
 //! ```
 //!
 //! ```compile_fail
@@ -139,34 +155,30 @@
 //!
 //! ```compile_fail
 //! use filament_protocol::repro::{CorpusIdentity, ReproductionInputs};
-//! ReproductionInputs::nothing_offered().with_toolchain(CorpusIdentity::new(b"c", "c"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! ReproductionInputs::nothing_offered().with_toolchain(CorpusIdentity::new(b"c", "c", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::repro::{ReproductionInputs, ToolchainIdentity};
-//! ReproductionInputs::nothing_offered().with_corpus(ToolchainIdentity::new(b"t", "t"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! ReproductionInputs::nothing_offered().with_corpus(ToolchainIdentity::new(b"t", "t", context).unwrap());
+//! # }
 //! ```
 
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};
+use fsl_eval::context::EvalContext;
+use ix_trace_rs::implements;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use crate::bounds::inventory::{
-    BudgetDimension, ChargeError, OperationOutcome, ResourceAccountant, SourceSite,
-};
-use crate::bounds::{SiteId, SiteKind, UnitLabel};
-
-pub(crate) const INPUT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/retain"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::InputByte,
-    SiteKind::Retention,
-);
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("reproduction/identity/allocate"),
-    "repro::ToolchainIdentity::new/repro::CorpusIdentity::new",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
+#[derive(Debug)]
+struct RetainedRunIdentity {
+    bytes: Vec<u8>,
+    display: String,
+    _storage: StorageLease,
+}
 
 /// A run identity: the producer's exact bytes, plus display text that takes no
 /// part in equality, ordering or hashing.
@@ -180,70 +192,72 @@ macro_rules! run_identity {
         /// The type has no [`Default`], no `From<String>` and no `FromStr`.
         #[derive(Clone, Debug)]
         pub struct $name {
-            bytes: Vec<u8>,
-            display: String,
+            retained: StorageBox<RetainedRunIdentity>,
         }
 
         impl $name {
+            #[implements("NFR-002-AC-1", "NFR-002-AC-2")]
             #[doc = concat!("Retain the producer's exact ", $what, " identity bytes and display text.")]
             ///
             /// The bytes are copied unchanged: no trim, no case fold, no
             /// Unicode normalisation and no UTF-8 requirement.
             #[must_use]
-            pub fn new(bytes: &[u8], display: &str) -> Self {
-                Self {
-                    bytes: bytes.to_vec(),
-                    display: display.to_owned(),
-                }
-            }
-
-            #[doc = concat!("Retain the ", $what, " identity under the shared caller budget.")]
-            ///
-            /// Exact identity and display bytes, plus the single abstract
-            /// identity-storage allocation, are charged transactionally before
-            /// either owned buffer is constructed.
-            pub fn new_bounded(
+            pub fn new(
                 bytes: &[u8],
                 display: &str,
-                resources: &mut ResourceAccountant<'_>,
-            ) -> OperationOutcome<Self, core::convert::Infallible> {
-                resources.run_unit(
-                    UnitLabel::new(concat!("repro::", stringify!($name), "::new_bounded")),
-                    |resources| {
-                        let retained = match bytes.len().checked_add(display.len()) {
-                            Some(retained) => retained,
-                            None => {
-                                return OperationOutcome::from_charge(
-                                    ChargeError::CounterOverflow {
-                                        site: INPUT_SOURCE.id(),
-                                        consumed: bytes.len(),
-                                        requested: display.len(),
-                                    },
-                                )
-                            }
-                        };
-                        let charges = [
-                            (INPUT_SOURCE.id(), retained),
-                            (ALLOCATION_SOURCE.id(), 1),
-                        ];
-                        if let Err(error) = resources.charge_all(&charges) {
-                            return OperationOutcome::from_charge(error);
-                        }
-                        OperationOutcome::Completed(Self::new(bytes, display))
-                    }
-                )
+                context: &EvalContext<'_>,
+            ) -> Result<Self, Stop> {
+                let retained = bytes.len().checked_add(display.len()).ok_or(
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    }),
+                )?;
+                let retained = u64::try_from(retained).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Capacity {
+                        requested: Needed::Unrepresentable,
+                    })
+                })?;
+                context.bounds().poll()?;
+                let storage = context.builder().reserve(retained)?;
+                let mut bytes_copy = Vec::new();
+                bytes_copy.try_reserve_exact(bytes.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: bytes.len(),
+                    })
+                })?;
+                bytes_copy.extend_from_slice(bytes);
+                context.bounds().poll()?;
+                let mut display_copy = String::new();
+                display_copy.try_reserve_exact(display.len()).map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: display.len(),
+                    })
+                })?;
+                display_copy.push_str(display);
+                let retained = StorageBox::admitted(
+                    RetainedRunIdentity {
+                        bytes: bytes_copy,
+                        display: display_copy,
+                        _storage: storage,
+                    },
+                    context.bounds(),
+                    context.builder(),
+                )?;
+                Ok(Self {
+                    retained,
+                })
             }
 
             /// The producer's exact identity bytes.
             #[must_use]
             pub fn bytes(&self) -> &[u8] {
-                &self.bytes
+                &self.retained.bytes
             }
 
             /// The producer's display text. Never part of identity.
             #[must_use]
             pub fn display_text(&self) -> &str {
-                &self.display
+                &self.retained.display
             }
 
             /// Whether the retained identity bytes are empty.
@@ -252,13 +266,13 @@ macro_rules! run_identity {
             /// condition from absent and refuses under a different code.
             #[must_use]
             pub fn is_empty(&self) -> bool {
-                self.bytes.is_empty()
+                self.bytes().is_empty()
             }
         }
 
         impl PartialEq for $name {
             fn eq(&self, other: &Self) -> bool {
-                self.bytes == other.bytes
+                self.retained.bytes == other.retained.bytes
             }
         }
 
@@ -272,19 +286,19 @@ macro_rules! run_identity {
 
         impl Ord for $name {
             fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-                self.bytes.cmp(&other.bytes)
+                self.retained.bytes.cmp(&other.retained.bytes)
             }
         }
 
         impl Hash for $name {
             fn hash<H: Hasher>(&self, state: &mut H) {
-                self.bytes.hash(state);
+                self.retained.bytes.hash(state);
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.display)
+                f.write_str(&self.retained.display)
             }
         }
     };
@@ -509,14 +523,14 @@ impl ReproductionInputs {
         };
         let toolchain = match self.toolchain {
             Some(toolchain) if toolchain.is_empty() => {
-                return Err(ReproductionRefusal::ToolchainIdentityEmpty)
+                return Err(ReproductionRefusal::ToolchainIdentityEmpty);
             }
             Some(toolchain) => toolchain,
             None => return Err(ReproductionRefusal::ToolchainIdentityAbsent),
         };
         let corpus = match self.corpus {
             Some(corpus) if corpus.is_empty() => {
-                return Err(ReproductionRefusal::CorpusIdentityEmpty)
+                return Err(ReproductionRefusal::CorpusIdentityEmpty);
             }
             Some(corpus) => corpus,
             None => return Err(ReproductionRefusal::CorpusIdentityAbsent),

@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
+use filament_exact::Cancel;
 use filament_protocol::compensation::algebra::{
     AttemptFact, AttemptLedger, AttemptOutcome, Definition, ForwardFact, Limits, Registry,
 };
@@ -15,6 +16,12 @@ use filament_protocol::ids::{
     AttemptId, DefinitionId, DeliveryId, EffectId, IdentityKind, MessageId, ReceiveId, SendId,
 };
 use ix_trace_rs::trace;
+
+mod support {
+    pub mod limits;
+}
+
+use support::limits::Owner;
 
 struct Pure;
 
@@ -33,11 +40,22 @@ const SAME: &[u8] = b"same";
 #[test]
 #[trace("TC-174", "FR-023-AC-3", "FR-023-AC-4")]
 fn send_receipt_message_delivery_and_attempt_identities_stay_distinct_and_establish_no_effect() {
+    let owner = Owner::new(Cancel::new());
+    let context = owner.context();
     // The same producer bytes under five identity types are five kinds, and
     // an attempt carries the bytes of an effect without being one.
-    let (send, receive) = (SendId::new(SAME, "s"), ReceiveId::new(SAME, "r"));
-    let (message, delivery) = (MessageId::new(SAME, "m"), DeliveryId::new(SAME, "d"));
-    let (attempt, effect) = (AttemptId::new(SAME, "a"), EffectId::new(SAME, "e"));
+    let (send, receive) = (
+        SendId::new(SAME, "s", &context).expect("send id"),
+        ReceiveId::new(SAME, "r", &context).expect("receive id"),
+    );
+    let (message, delivery) = (
+        MessageId::new(SAME, "m", &context).expect("message id"),
+        DeliveryId::new(SAME, "d", &context).expect("delivery id"),
+    );
+    let (attempt, effect) = (
+        AttemptId::new(SAME, "a", &context).expect("attempt id"),
+        EffectId::new(SAME, "e", &context).expect("effect id"),
+    );
     let kinds: BTreeSet<IdentityKind> = [
         send.kind(),
         receive.kind(),
@@ -54,7 +72,8 @@ fn send_receipt_message_delivery_and_attempt_identities_stay_distinct_and_establ
     // one carrying the effect's bytes or its own, establish no registration;
     // only the established effect does, once.
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:refund", "refund"),
+        identity: DefinitionId::new(b"definition:refund", "refund", &context)
+            .expect("definition id"),
         paired_forward_effect: effect.clone(),
         retry_bound: NonZeroU32::new(4),
     };
@@ -63,11 +82,13 @@ fn send_receipt_message_delivery_and_attempt_identities_stay_distinct_and_establ
         ForwardFact::Send(send),
         ForwardFact::Receive(receive),
         ForwardFact::Delivery(delivery),
-        ForwardFact::Delivery(DeliveryId::new(b"redelivered", "d2")),
+        ForwardFact::Delivery(
+            DeliveryId::new(b"redelivered", "d2", &context).expect("redelivery id"),
+        ),
         ForwardFact::Attempt(attempt.clone()),
     ] {
         let events = registry
-            .observe(pure(), std::slice::from_ref(&definition), &fact)
+            .observe(pure(), std::slice::from_ref(&definition), &fact, &context)
             .expect("bounded");
         assert!(events.is_empty(), "{fact:?} establishes no effect");
     }
@@ -76,6 +97,7 @@ fn send_receipt_message_delivery_and_attempt_identities_stay_distinct_and_establ
             pure(),
             std::slice::from_ref(&definition),
             &ForwardFact::EstablishedEffect(effect.clone()),
+            &context,
         )
         .expect("bounded");
     assert_eq!(events.len(), 1);
@@ -87,7 +109,7 @@ fn send_receipt_message_delivery_and_attempt_identities_stay_distinct_and_establ
     for (identity, established, outcome) in [
         (attempt, None, AttemptOutcome::Failed),
         (
-            AttemptId::new(b"retry", "retry"),
+            AttemptId::new(b"retry", "retry", &context).expect("retry id"),
             Some(effect),
             AttemptOutcome::Successful,
         ),

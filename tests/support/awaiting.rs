@@ -5,12 +5,13 @@
 //! admitted by Contract IR's reader.
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageReadLimits, ClockConfiguration};
+use filament_exact::Cancel;
 use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::link::{link, LinkedProtocol};
 use fsl_command::checked_handoff::Corpus;
 use fsl_command::package_inputs::ClockSelection;
 
-use super::handoff::{join_budget, request, written_request};
+use super::handoff::{request, written_request};
 
 const ANCHOR: &str =
     "        attempt Tried by Service on M::Workflow::apply contracts [BeforeApply,AfterApply]";
@@ -44,6 +45,8 @@ impl Awaiting {
             },
         });
         let handoff = written_request(asked);
+        let owner = super::limits::Owner::new(Cancel::new());
+        let context = owner.context();
         let files = HandoffFiles {
             checked_package: &handoff.files["checked-package.json"],
             selection: &handoff.files["selection.json"],
@@ -54,7 +57,7 @@ impl Awaiting {
             &files,
             &handoff.evidence,
             CheckedPackageReadLimits::bounded(),
-            &mut join_budget(),
+            &context,
         ) {
             Ok(admitted) => admitted.package().clone(),
             Err(refusal) => panic!("the awaiting package is refused: {refusal}"),
@@ -67,7 +70,7 @@ impl Awaiting {
             .expect("a protocol clause")
             .node_id
             .clone();
-        let linked = link(&package, &clause).expect("the protocol links");
+        let linked = link(&package, &clause, &context).expect("the protocol links");
         Self { clause, linked }
     }
 

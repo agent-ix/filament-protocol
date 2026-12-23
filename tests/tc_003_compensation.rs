@@ -6,9 +6,6 @@ use std::num::NonZeroU32;
 use std::sync::OnceLock;
 
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedPackageReadLimits};
-use filament_protocol::bounds::inventory::{
-    production_inventory, Budget, BudgetDimension, OperationOutcome, ResourceAccountant,
-};
 use filament_protocol::checked_package::{admit, HandoffFiles};
 use filament_protocol::compensation::activate::{
     assess as assess_activation, Activation, Binding, ChoiceVisibilityEvidence, Guard,
@@ -26,8 +23,8 @@ use filament_protocol::compensation::recovery::{
     State,
 };
 use filament_protocol::compensation::{
-    compose, compose_bounded, Availability, Limits as CompositionLimits, Parts,
-    Resource as CompositionResource, UnavailableCause,
+    compose, Availability, Limits as CompositionLimits, Parts, Resource as CompositionResource,
+    UnavailableCause,
 };
 use filament_protocol::ids::{
     AttemptId, CommitId, DefinitionId, DeliveryId, EffectId, ReceiveId, RecoveryId, RegistrationId,
@@ -41,11 +38,14 @@ use ix_trace_rs::trace;
 #[allow(dead_code)]
 mod handoff;
 
+#[path = "support/limits.rs"]
+mod limits;
+
 #[path = "support/observation_owner.rs"]
 #[allow(dead_code)]
 mod observation_owner;
 
-use handoff::{join_budget, written};
+use handoff::written;
 use observation_owner::{scope_views, ScopeViews};
 
 #[derive(Default)]
@@ -77,7 +77,12 @@ fn pure(surface: &Surface) -> PureAssessment {
 }
 
 fn effect(value: &str) -> EffectId {
-    EffectId::new(value.as_bytes(), value)
+    EffectId::new(
+        value.as_bytes(),
+        value,
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("effect identity fits")
 }
 
 fn node(name: &str) -> CheckedNodeId {
@@ -104,7 +109,7 @@ fn recipe_choice() -> &'static ChoiceVisibilityEvidence {
             &files,
             &handoff.evidence,
             CheckedPackageReadLimits::bounded(),
-            &mut join_budget(),
+            &mut limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("recipe R admitted");
         let choice = admitted
@@ -133,8 +138,18 @@ fn evidence_of(
 
 fn binding(views: &ScopeViews) -> Binding {
     Binding {
-        workflow: WorkflowInstanceId::new(b"workflow:one", "workflow one"),
-        role: RoleInstanceId::new(b"role:one", "role one"),
+        workflow: WorkflowInstanceId::new(
+            b"workflow:one",
+            "workflow one",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("workflow identity fits"),
+        role: RoleInstanceId::new(
+            b"role:one",
+            "role one",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("role identity fits"),
         effect: effect("effect:forward"),
         predicate: b"predicate:checked".to_vec().into_boxed_slice(),
         capture: b"capture:immutable".to_vec().into_boxed_slice(),
@@ -158,7 +173,12 @@ fn registered(
 ) -> filament_protocol::compensation::algebra::Registration {
     let forward = effect("effect:forward");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:compensation", "compensation definition"),
+        identity: DefinitionId::new(
+            b"definition:compensation",
+            "compensation definition",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: bound,
     };
@@ -168,6 +188,7 @@ fn registered(
             pure(surface),
             &[definition],
             &ForwardFact::EstablishedEffect(forward),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("bounded registration")[0]
         .registration
@@ -280,9 +301,21 @@ fn tc_003_activation_refuses_each_identity_substitution() {
         let mut offered = selected.clone();
         match axis {
             IdentityAxis::Workflow => {
-                offered.workflow = WorkflowInstanceId::new(b"workflow:other", "other")
+                offered.workflow = WorkflowInstanceId::new(
+                    b"workflow:other",
+                    "other",
+                    &limits::Owner::new(filament_exact::Cancel::new()).context(),
+                )
+                .expect("workflow identity fits")
             }
-            IdentityAxis::Role => offered.role = RoleInstanceId::new(b"role:other", "other"),
+            IdentityAxis::Role => {
+                offered.role = RoleInstanceId::new(
+                    b"role:other",
+                    "other",
+                    &limits::Owner::new(filament_exact::Cancel::new()).context(),
+                )
+                .expect("role identity fits")
+            }
             IdentityAxis::Effect => offered.effect = effect("effect:other"),
             IdentityAxis::Predicate => offered.predicate = Box::from(&b"predicate:other"[..]),
             IdentityAxis::Capture => offered.capture = Box::from(&b"capture:other"[..]),
@@ -390,19 +423,57 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
     let surface = Surface::default();
     let forward = effect("effect:forward");
     let definition = Definition {
-        identity: DefinitionId::new(b"definition:one", "definition one"),
+        identity: DefinitionId::new(
+            b"definition:one",
+            "definition one",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("definition identity fits"),
         paired_forward_effect: forward.clone(),
         retry_bound: NonZeroU32::new(2),
     };
     let mut registry = Registry::default();
     for fact in [
-        ForwardFact::Send(SendId::new(b"send:one", "send")),
-        ForwardFact::Receive(ReceiveId::new(b"receive:one", "receive")),
-        ForwardFact::Delivery(DeliveryId::new(b"delivery:duplicate", "duplicate")),
-        ForwardFact::Attempt(AttemptId::new(b"attempt:failed", "failed")),
+        ForwardFact::Send(
+            SendId::new(
+                b"send:one",
+                "send",
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("send identity fits"),
+        ),
+        ForwardFact::Receive(
+            ReceiveId::new(
+                b"receive:one",
+                "receive",
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("receive identity fits"),
+        ),
+        ForwardFact::Delivery(
+            DeliveryId::new(
+                b"delivery:duplicate",
+                "duplicate",
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("delivery identity fits"),
+        ),
+        ForwardFact::Attempt(
+            AttemptId::new(
+                b"attempt:failed",
+                "failed",
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
+            .expect("attempt identity fits"),
+        ),
     ] {
         assert!(registry
-            .observe(pure(&surface), std::slice::from_ref(&definition), &fact)
+            .observe(
+                pure(&surface),
+                std::slice::from_ref(&definition),
+                &fact,
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
+            )
             .expect("bounded non-effect")
             .is_empty());
     }
@@ -412,6 +483,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             std::slice::from_ref(&definition),
             &ForwardFact::EstablishedEffect(forward.clone()),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("first effect");
     assert_eq!(created.len(), 1);
@@ -424,6 +496,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             std::slice::from_ref(&definition),
             &ForwardFact::EstablishedEffect(effect("effect:forward")),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect("replayed effect");
     assert_eq!(replayed.len(), 1);
@@ -443,6 +516,7 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
                 pure(&surface),
                 std::slice::from_ref(&definition),
                 &ForwardFact::EstablishedEffect(effect("effect:forward")),
+                &limits::Owner::new(filament_exact::Cancel::new()).context(),
             )
             .expect("exact limit")
             .len(),
@@ -453,9 +527,14 @@ fn tc_003_registration_requires_effect_and_is_replay_idempotent() {
             pure(&surface),
             &[definition.clone(), definition],
             &ForwardFact::EstablishedEffect(effect("effect:forward")),
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
         )
         .expect_err("one-over definition population");
-    assert_eq!(refusal.resource(), AlgebraResource::Definitions);
+    assert!(matches!(
+        refusal,
+        filament_protocol::compensation::algebra::RegistryRefusal::Limit(limit)
+            if limit.resource() == AlgebraResource::Definitions
+    ));
     assert_eq!(bounded.registrations().len(), 1);
     assert_eq!(surface.compensation_calls.get(), 0);
 }
@@ -488,7 +567,12 @@ fn tc_003_commit_violations_follow_only_authored_causal_order() {
     let surface = Surface::default();
     let registration = registered(&surface, NonZeroU32::new(2));
     let compensation = effect("effect:compensation");
-    let commit = CommitId::new(b"commit:one", "commit one");
+    let commit = CommitId::new(
+        b"commit:one",
+        "commit one",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("commit identity fits");
     let nodes = vec![
         Milestone::ForwardEffect(registration.forward_effect.clone()),
         Milestone::Registration(registration.identity.clone()),
@@ -609,13 +693,23 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
     let mut ledger =
         AttemptLedger::new(registration.clone(), AlgebraLimits::owner_max()).expect("ledger");
     let failed = AttemptFact {
-        attempt: AttemptId::new(b"attempt:failed", "failed attempt"),
+        attempt: AttemptId::new(
+            b"attempt:failed",
+            "failed attempt",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: None,
         outcome: Some(AttemptOutcome::Failed),
     };
     let successful = AttemptFact {
-        attempt: AttemptId::new(b"attempt:successful", "successful attempt"),
+        attempt: AttemptId::new(
+            b"attempt:successful",
+            "successful attempt",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: Some(effect_id.clone()),
         outcome: Some(AttemptOutcome::Successful),
@@ -635,7 +729,12 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
     );
 
     let over = AttemptFact {
-        attempt: AttemptId::new(b"attempt:over", "over-bound attempt"),
+        attempt: AttemptId::new(
+            b"attempt:over",
+            "over-bound attempt",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: Some(effect("effect:over")),
         outcome: Some(AttemptOutcome::Successful),
@@ -675,7 +774,12 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
         ["failed", "timed-out", "pending", "successful"]
     );
     let absent = AttemptFact {
-        attempt: AttemptId::new(b"attempt:unknown", "unknown outcome"),
+        attempt: AttemptId::new(
+            b"attempt:unknown",
+            "unknown outcome",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: None,
         outcome: None,
@@ -690,7 +794,12 @@ fn tc_003_attempts_effects_outcomes_and_retry_bound_stay_distinct() {
         absent_ledger.admit(
             pure(&surface),
             AttemptFact {
-                attempt: AttemptId::new(b"attempt:no-bound", "no bound"),
+                attempt: AttemptId::new(
+                    b"attempt:no-bound",
+                    "no bound",
+                    &limits::Owner::new(filament_exact::Cancel::new()).context()
+                )
+                .expect("attempt identity fits"),
                 registration: absent_registration.identity,
                 established_effect: None,
                 outcome: None,
@@ -774,7 +883,12 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     .expect("triggered activation");
     let registration = registered(&surface, NonZeroU32::new(2));
     let compensation = effect("effect:aggregate-compensation");
-    let commit = CommitId::new(b"commit:aggregate", "aggregate commit");
+    let commit = CommitId::new(
+        b"commit:aggregate",
+        "aggregate commit",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("commit identity fits");
     let nodes = vec![
         Milestone::ForwardEffect(registration.forward_effect.clone()),
         Milestone::Registration(registration.identity.clone()),
@@ -793,7 +907,12 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     assert!(ordering.violations().is_empty());
 
     let attempt = AttemptFact {
-        attempt: AttemptId::new(b"attempt:aggregate", "aggregate attempt"),
+        attempt: AttemptId::new(
+            b"attempt:aggregate",
+            "aggregate attempt",
+            &limits::Owner::new(filament_exact::Cancel::new()).context(),
+        )
+        .expect("attempt identity fits"),
         registration: registration.identity.clone(),
         established_effect: Some(compensation.clone()),
         outcome: Some(AttemptOutcome::Successful),
@@ -803,7 +922,12 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     let retry = ledger.admit(pure(&surface), attempt);
     let target = state("state:aggregate-target", "100");
     let achieved = state("state:aggregate-achieved", "40");
-    let recovery = RecoveryId::new(b"recovery:aggregate-pair", "aggregate recovery pair");
+    let recovery = RecoveryId::new(
+        b"recovery:aggregate-pair",
+        "aggregate recovery pair",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("recovery identity fits");
     let recoveries = vec![
         RecoveryDecision::NotSatisfied(recovery_fact(
             &recovery,
@@ -897,91 +1021,6 @@ fn tc_003_aggregate_composes_every_atomic_fact_without_inference() {
     assert_eq!(surface.business_calls.get(), 0);
     assert_eq!(surface.compensation_calls.get(), 0);
 
-    let inventory = production_inventory().expect("reconciled production inventory");
-    let mut owner_resources = ResourceAccountant::new(Budget::nothing_granted(), &inventory);
-    let owner_incomplete = compose_bounded(pure(&surface), parts, one_under, &mut owner_resources);
-    assert!(matches!(
-        owner_incomplete,
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::ResultItem
-                && value.granted() == 0
-                && value.consumed() == 0
-                && value.requested() == 1
-    ));
-    assert_eq!(
-        owner_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        0
-    );
-
-    let one_short = Budget::nothing_granted()
-        .grant(BudgetDimension::ResultItem, 6)
-        .expect("positive result-item grant");
-    let mut one_short_resources = ResourceAccountant::new(one_short, &inventory);
-    let incomplete = compose_bounded(
-        pure(&surface),
-        parts,
-        CompositionLimits::owner_max(),
-        &mut one_short_resources,
-    );
-    assert!(matches!(
-        incomplete,
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::ResultItem
-                && value.consumed() == 6
-                && value.requested() == 2
-    ));
-    assert_eq!(
-        one_short_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        0
-    );
-
-    let exact = Budget::nothing_granted()
-        .grant(BudgetDimension::ResultItem, 8)
-        .expect("positive result-item grant");
-    let mut exact_resources = ResourceAccountant::new(exact, &inventory);
-    let bounded = compose_bounded(
-        pure(&surface),
-        parts,
-        CompositionLimits::owner_max(),
-        &mut exact_resources,
-    );
-    assert!(matches!(bounded, OperationOutcome::Completed(_)));
-    assert_eq!(
-        exact_resources
-            .usage()
-            .consumed(BudgetDimension::ResultItem),
-        8
-    );
-
-    let one_allocation = Budget::nothing_granted()
-        .grant(BudgetDimension::AccountedAllocation, 1)
-        .expect("one compensation snapshot allocation");
-    let mut allocation_resources = ResourceAccountant::new(one_allocation, &inventory);
-    assert!(matches!(
-        compose_bounded(
-            pure(&surface),
-            parts,
-            CompositionLimits::owner_max(),
-            &mut allocation_resources,
-        ),
-        OperationOutcome::Completed(_)
-    ));
-    assert!(matches!(
-        compose_bounded(
-            pure(&surface),
-            parts,
-            CompositionLimits::owner_max(),
-            &mut allocation_resources,
-        ),
-        OperationOutcome::ResourceIncomplete(value)
-            if value.dimension() == BudgetDimension::AccountedAllocation
-                && value.consumed() == 1
-                && value.requested() == 1
-    ));
     assert_eq!(surface.business_calls.get(), 0);
     assert_eq!(surface.compensation_calls.get(), 0);
 }
@@ -1047,9 +1086,24 @@ fn tc_003_purity_boundary_rejects_every_capability_before_assessment() {
 #[trace("TC-003", "FR-003-AC-4", "FR-023-AC-3")]
 #[test]
 fn tc_003_registration_identity_is_not_an_attempt_or_effect_identity() {
-    let registration = RegistrationId::new(b"registration:one", "registration");
-    let attempt = AttemptId::new(b"registration:one", "same display bytes");
-    let effect = EffectId::new(b"registration:one", "same display bytes");
+    let registration = RegistrationId::new(
+        b"registration:one",
+        "registration",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("registration identity fits");
+    let attempt = AttemptId::new(
+        b"registration:one",
+        "same display bytes",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("attempt identity fits");
+    let effect = EffectId::new(
+        b"registration:one",
+        "same display bytes",
+        &limits::Owner::new(filament_exact::Cancel::new()).context(),
+    )
+    .expect("effect identity fits");
     assert_eq!(registration.identity_bytes(), attempt.identity_bytes());
     assert_eq!(attempt.identity_bytes(), effect.identity_bytes());
 }

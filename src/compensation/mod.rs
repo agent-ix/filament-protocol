@@ -21,8 +21,6 @@ pub mod algebra;
 pub mod purity;
 /// Recovery output vocabulary and crate-private legacy assessment seam.
 pub mod recovery;
-use crate::bounds::inventory::{BudgetDimension, OperationOutcome, ResourceAccountant, SourceSite};
-use crate::bounds::{SiteId, SiteKind, UnitLabel};
 
 use activate::{Activation, Record as ActivationRecord};
 use algebra::{
@@ -31,55 +29,6 @@ use algebra::{
 };
 use purity::PureAssessment;
 use recovery::Decision as RecoveryDecision;
-
-pub(crate) const ACTIVATION_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/activation/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const REGISTRATION_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/registration/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const ORDERING_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/ordering/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const ATTEMPT_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/attempt/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const EFFECT_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/effect/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const RETRY_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/retry/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const RECOVERY_RESULT_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/result/recovery/retain"),
-    "compensation::compose",
-    BudgetDimension::ResultItem,
-    SiteKind::Retention,
-);
-pub(crate) const ALLOCATION_SOURCE: SourceSite = SourceSite::new(
-    SiteId::new("compensation/snapshot/allocate"),
-    "compensation::compose",
-    BudgetDimension::AccountedAllocation,
-    SiteKind::Allocation,
-);
 
 /// Immutable composition maxima.
 pub const OWNER_MAX: Limits = Limits {
@@ -271,74 +220,6 @@ pub enum Resource {
     RetryOutcomes,
     /// The retained recovery-relation decisions.
     RecoveryDecisions,
-}
-
-/// Compose under the shared QProtocol caller budget.
-///
-/// Every optional or repeated result item is charged transactionally before
-/// availability assessment or cloning begins. The module's immutable owner
-/// maxima remain independently enforced by [`compose`].
-pub fn compose_bounded(
-    pure: PureAssessment,
-    parts: Parts<'_>,
-    limits: Limits,
-    resources: &mut ResourceAccountant<'_>,
-) -> OperationOutcome<Snapshot, ResourceRefusal> {
-    resources.run_unit(
-        UnitLabel::new("compensation::compose_bounded"),
-        |resources| compose_bounded_unit(pure, parts, limits, resources),
-    )
-}
-
-fn compose_bounded_unit(
-    pure: PureAssessment,
-    parts: Parts<'_>,
-    limits: Limits,
-    resources: &mut ResourceAccountant<'_>,
-) -> OperationOutcome<Snapshot, ResourceRefusal> {
-    let effective = limits.effective();
-    let charges = [
-        (ALLOCATION_SOURCE.id(), 1, None),
-        (
-            ACTIVATION_RESULT_SOURCE.id(),
-            usize::from(parts.activation.is_some()),
-            Some(1),
-        ),
-        (
-            REGISTRATION_RESULT_SOURCE.id(),
-            usize::from(parts.registration.is_some()),
-            Some(1),
-        ),
-        (
-            ORDERING_RESULT_SOURCE.id(),
-            usize::from(parts.ordering.is_some()),
-            Some(1),
-        ),
-        (
-            ATTEMPT_RESULT_SOURCE.id(),
-            parts.attempts.len(),
-            Some(effective.max_attempts),
-        ),
-        (
-            EFFECT_RESULT_SOURCE.id(),
-            parts.effects.len(),
-            Some(effective.max_effects),
-        ),
-        (
-            RETRY_RESULT_SOURCE.id(),
-            parts.retry_outcomes.len(),
-            Some(effective.max_retry_outcomes),
-        ),
-        (
-            RECOVERY_RESULT_SOURCE.id(),
-            parts.recoveries.len(),
-            Some(effective.max_recovery_decisions),
-        ),
-    ];
-    if let Err(error) = resources.charge_all_mixed(&charges) {
-        return OperationOutcome::from_charge(error);
-    }
-    OperationOutcome::from_domain(compose(pure, parts, effective))
 }
 
 /// Compose a complete snapshot without reinterpreting any atomic fact.

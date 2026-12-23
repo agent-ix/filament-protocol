@@ -4,11 +4,12 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use filament_exact::{Bounds, Cancel, CancelCause, Stop, ValueLimits};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::bounds::inventory::BudgetDimension;
-use crate::bounds::Clock;
+use crate::bounds::inventory::{AccountingFault, BudgetDimension};
+use crate::bounds::{Clock, Phase, SiteId, UnitLabel};
 use crate::outcome::OperationOutcome;
 use crate::refusal::{AffectedIdentity, PartialOutput, ProtocolStage, RefusalCause};
 
@@ -19,6 +20,44 @@ const V2_MEMBER: &str = concat!("v2", ".", "json");
 const A_MEMBER: &str = concat!("a", ".", "json");
 const Z_MEMBER: &str = concat!("z", ".", "json");
 const EXTRA_MEMBER: &str = concat!("extra", ".", "bin");
+
+#[test]
+#[trace("TC-013", "NFR-008-AC-7")]
+fn resolution_diagnostic_counts_and_elapsed_values_do_not_change_evidence_identity() {
+    let site = SiteId::new("resolution/test/identity");
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::CounterOverflow {
+            site,
+            consumed: 7,
+            requested: 3,
+        }),
+        encode_accounting_fault(AccountingFault::CounterOverflow {
+            site,
+            consumed: 70,
+            requested: 30,
+        }),
+    );
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::ClockRegressed {
+            unit: UnitLabel::new("resolve-manifest"),
+            phase: Phase::AfterUnit,
+            previous: Duration::from_nanos(7),
+        }),
+        encode_accounting_fault(AccountingFault::ClockRegressed {
+            unit: UnitLabel::new("resolve-manifest"),
+            phase: Phase::AfterUnit,
+            previous: Duration::from_nanos(70),
+        }),
+    );
+    assert_eq!(
+        encode_accounting_fault(AccountingFault::ElapsedTimeOverflow {
+            observed: Duration::from_nanos(usize::MAX as u64),
+        }),
+        encode_accounting_fault(AccountingFault::ElapsedTimeOverflow {
+            observed: Duration::MAX,
+        }),
+    );
+}
 
 #[derive(Debug)]
 struct ArtifactContract;
@@ -85,6 +124,37 @@ fn delivery(member: &str, bytes: &[u8]) -> ArtifactDelivery {
 fn budget(entries: usize, bytes: usize, deadline_nanos: u64) -> ResolutionBudget {
     ResolutionBudget::new(entries, bytes, Duration::from_nanos(deadline_nanos))
         .expect("valid positive resolution budget")
+}
+
+fn request_bounds(cancel: Cancel) -> Bounds {
+    Bounds::new(
+        ValueLimits {
+            integer_bits: 1024,
+            decimal_digits: 1024,
+            scale_expansion: 1024,
+            text_input_bytes: 1024,
+            text_scalars: 1024,
+            normalized_scalars: 1024,
+            unit_edges: 1024,
+            value_occurrences: 1024,
+        },
+        cancel,
+    )
+}
+
+fn resolve<C: Clock + 'static>(
+    request: ResolutionRequestIdentity,
+    manifest: &VersionLockManifest,
+    required: &[EntryKey],
+    deliveries: &[ArtifactDelivery],
+    budget: ResolutionBudget,
+    clock: C,
+) -> OperationOutcome<ResolvedRequest> {
+    let bounds = request_bounds(Cancel::new());
+    super::resolve(
+        request, manifest, required, deliveries, budget, clock, &bounds,
+    )
+    .expect("the request owner remains live")
 }
 
 fn completed(outcome: OperationOutcome<ResolvedRequest>) -> ResolvedRequest {
@@ -156,19 +226,6 @@ fn tc_013_resolution_mints_only_exact_request_bound_capabilities() {
     assert_eq!(resolved.entries().len(), 2);
     assert_entry_exact(&resolved.entries()[0], &artifact);
     assert_entry_exact(&resolved.entries()[1], &interface);
-    assert_eq!(
-        resolved
-            .usage()
-            .consumed(BudgetDimension::ResolutionEntryCount),
-        2
-    );
-    assert_eq!(
-        resolved
-            .usage()
-            .consumed(BudgetDimension::ResolutionBytesDigested),
-        ARTIFACT_BYTES.len()
-    );
-
     let selected_artifact = ArtifactSelection::<ArtifactContract>::new(
         artifact.key().clone(),
         artifact.revision().expect("pinned revision").as_bytes(),
@@ -661,6 +718,31 @@ fn tc_013_each_resolution_budget_is_inclusive_one_short_and_fresh() {
             ScriptedClock::new(&[0, 0, 1, 1, 2, 2, 3, 3, 4]),
         ),
         OperationOutcome::Completed(_)
+    ));
+}
+
+#[test]
+#[trace("TC-013", "FR-009-AC-6", "NFR-002-AC-2")]
+fn tc_013_resolution_polls_the_same_request_cancellation_owner() {
+    let entry = artifact_entry("A", "compiled/1", COMPILED_MEMBER, ARTIFACT_BYTES);
+    let manifest = VersionLockManifest::new(vec![entry.clone()]);
+    let cancel = Cancel::new();
+    let bounds = request_bounds(cancel.clone());
+    cancel.cancel(CancelCause::Deadline);
+
+    assert!(matches!(
+        super::resolve(
+            request("cancelled-resolution"),
+            &manifest,
+            &[entry.key().clone()],
+            &[delivery(COMPILED_MEMBER, ARTIFACT_BYTES)],
+            budget(1, ARTIFACT_BYTES.len(), 100),
+            ScriptedClock::new(&[0, 0, 1, 1, 2, 2, 3]),
+            &bounds,
+        ),
+        Err(Stop::Cancelled {
+            cause: CancelCause::Deadline
+        })
     ));
 }
 

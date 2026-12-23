@@ -15,6 +15,7 @@ use filament_checked::model::protocol::CheckedOutstanding;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm, LiteralKind};
 use filament_exact::NodeKey;
 use filament_semantic_value::protocol::{ChannelOverflow, LossSelector};
+use fsl_eval::context::EvalContext;
 use fsl_package::protocol_view::{
     await_anchor, channel_endpoints, choice_visibility, control_operation, delivery,
     queue_capacity, ControlOperation, Delivery, ProtocolView, QueueCapacity,
@@ -37,21 +38,6 @@ pub struct RoleDeclaration {
     pub node: CheckedNodeId,
     /// FSL's structural key of the node.
     pub key: NodeKey,
-    /// Static, or replicated with population, maximum and lifetime.
-    pub replication: RoleReplication,
-}
-
-impl RoleDeclaration {
-    /// The authored `max` of a replicated role; `None` for a static role,
-    /// which has no population bound. A maximum beyond `u64` saturates: no
-    /// history counts that many instances.
-    #[must_use]
-    pub fn max(&self) -> Option<u64> {
-        match &self.replication {
-            RoleReplication::Static => None,
-            RoleReplication::Replicated { max, .. } => Some(max.to_u64().unwrap_or(u64::MAX)),
-        }
-    }
 }
 
 /// A channel's authored ordering.
@@ -199,7 +185,7 @@ pub struct AwaitDeclaration {
 
 /// Every role, channel, join and loop declaration of one linked protocol, in
 /// the protocol view's order.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct Declarations {
     roles: Vec<RoleDeclaration>,
     channels: Vec<ChannelDeclaration>,
@@ -218,6 +204,27 @@ impl Declarations {
     #[must_use]
     pub fn schema(&self) -> &ProtocolOccurrenceSchema {
         &self.schema
+    }
+
+    /// FSL's replication declaration for `role`, borrowed from the one
+    /// schema this package linked.
+    #[must_use]
+    pub fn role_replication(&self, role: &CheckedNodeId) -> Option<&RoleReplication> {
+        let declaration = self.roles.iter().find(|declared| &declared.node == role)?;
+        self.schema
+            .roles
+            .iter()
+            .find(|slot| slot.key == declaration.key)
+            .map(|slot| &slot.replication)
+    }
+
+    /// The authored maximum of a replicated role; `None` for a static role.
+    #[must_use]
+    pub fn role_max(&self, role: &CheckedNodeId) -> Option<u64> {
+        match self.role_replication(role)? {
+            RoleReplication::Static => None,
+            RoleReplication::Replicated { max, .. } => Some(max.to_u64().unwrap_or(u64::MAX)),
+        }
     }
 
     /// The role declarations.
@@ -326,22 +333,41 @@ impl Declarations {
     pub(crate) fn read(
         package: &CheckedPackageV2,
         view: &ProtocolView<'_>,
+        context: &EvalContext<'_>,
     ) -> Result<Self, LinkRefusal> {
         let clause = view.clause();
         let unkeyed = |node: &CheckedNodeId| LinkRefusal::UnkeyedNode { node: node.clone() };
-        let graph = WireGraph::new(package.resolved_graph().nodes.iter().map(|n| &n.node_id))
-            .map_err(|_| unkeyed(clause))?;
-        let key_of = |id: &CheckedNodeId| graph.key(id).map_err(|_| unkeyed(id));
+        let graph = WireGraph::new(
+            package.resolved_graph().nodes.iter().map(|n| &n.node_id),
+            context.bounds(),
+            context.builder(),
+        )
+        .map_err(|error| match error {
+            fsl_package::wire_id::WireIdError::Stopped(stop) => LinkRefusal::Stopped(stop),
+            _ => unkeyed(clause),
+        })?;
+        let key_of = |id: &CheckedNodeId| {
+            graph
+                .key(id, context.bounds(), context.builder())
+                .map_err(|error| match error {
+                    fsl_package::wire_id::WireIdError::Stopped(stop) => LinkRefusal::Stopped(stop),
+                    _ => unkeyed(id),
+                })
+        };
         let clause_key = key_of(clause)?;
-        let schema = protocol_occurrence_schemas_from_read(package)
-            .map_err(LinkRefusal::Occurrence)?
-            .into_iter()
-            .map(|occurrence| occurrence.schema)
-            .find(|schema| schema.workflow == clause_key)
-            .ok_or_else(|| LinkRefusal::MissingMember {
-                node: clause.clone(),
-                member: "occurrence schema",
-            })?;
+        let schema =
+            protocol_occurrence_schemas_from_read(package, context.bounds(), context.builder())
+                .map_err(|refusal| match refusal {
+                    fsl_package::OccurrenceRefusal::Stopped(stop) => LinkRefusal::Stopped(stop),
+                    refusal => LinkRefusal::Occurrence(refusal),
+                })?
+                .into_iter()
+                .map(|occurrence| occurrence.schema)
+                .find(|schema| schema.workflow == clause_key)
+                .ok_or_else(|| LinkRefusal::MissingMember {
+                    node: clause.clone(),
+                    member: "occurrence schema",
+                })?;
         let mut declarations = Self {
             roles: Vec::new(),
             channels: Vec::new(),
@@ -353,10 +379,10 @@ impl Declarations {
             schema,
             clause: clause.clone(),
         };
-        let schema = declarations.schema.clone();
+        let schema = &declarations.schema;
         for id in view.roles().iter().copied() {
             let key = key_of(id)?;
-            let slot = schema
+            schema
                 .roles
                 .iter()
                 .find(|slot| slot.key == key)
@@ -367,7 +393,6 @@ impl Declarations {
             declarations.roles.push(RoleDeclaration {
                 node: id.clone(),
                 key,
-                replication: slot.replication.clone(),
             });
         }
         for id in view.channels().iter().copied() {

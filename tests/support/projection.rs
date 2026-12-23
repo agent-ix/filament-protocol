@@ -62,17 +62,45 @@ pub fn worked(ship: &str, cancel: &str) -> Dynamic {
 }
 
 pub fn assessed_root() -> AssessedRootDraft {
-    let key = |seed: &str| NodeKey::new("fixture", vec![PathSegment::Text(seed.to_owned())], 0);
+    let bounds = super::limits::bounds_with_cancel(filament_exact::Cancel::new());
+    let storage = super::limits::storage();
+    let key = |seed: &str| {
+        NodeKey::construct(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(seed.to_owned())],
+            0,
+            &bounds,
+            &storage,
+        )
+    };
     AssessedRootDraft {
         observation: Some(ObservationIdentity {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(ObjectReference::new(
-            UniverseId::new(key("u").expect("well formed")),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "e")),
-            ObjectId::new("flow-1").expect("an object id"),
-        )),
+        object: Some(
+            ObjectReference::construct(
+                UniverseId::construct(key("u").expect("well formed"), &bounds, &storage)
+                    .expect("universe"),
+                EffectiveId::construct(
+                    None,
+                    OriginalDeclarationKey::construct(
+                        "fixture".to_owned(),
+                        "e".to_owned(),
+                        &bounds,
+                        &storage,
+                    )
+                    .expect("declaration key"),
+                    &bounds,
+                    &storage,
+                )
+                .expect("effective identity"),
+                ObjectId::construct("flow-1".to_owned(), &bounds, &storage).expect("object id"),
+                &bounds,
+                &storage,
+            )
+            .expect("object reference"),
+        ),
     }
 }
 
@@ -174,12 +202,14 @@ pub fn settle(
     cancel: &fsl_replay::Cancel,
 ) -> ProtocolOutcome<EngineResult, Binding<()>> {
     let mut boundary = boundary(dynamic, role, profile);
+    let bounds = super::limits::bounds_with_cancel(cancel.clone());
+    let mut context = super::limits::context_for(&bounds);
     dispatch(
         &mut boundary,
         dynamic.linked().declarations(),
         &claim(dynamic),
         output_admission,
         certification,
-        cancel,
+        &mut context,
     )
 }

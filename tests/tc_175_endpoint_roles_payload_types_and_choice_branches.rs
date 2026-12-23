@@ -9,8 +9,10 @@
 mod support {
     pub mod dynamic;
     pub mod handoff;
+    pub mod limits;
     pub mod projection;
     pub mod realizability;
+    pub mod standin;
 }
 
 use filament_contract_model::{
@@ -129,7 +131,8 @@ fn a_channel_end_that_is_no_declared_role_is_refused_before_it_can_be_linked() {
             "{end}: {outcome:?}"
         );
     }
-    assert!(link(fixture.package(), fixture.clause()).is_ok());
+    let owner = support::limits::Owner::new(fsl_replay::Cancel::new());
+    assert!(link(fixture.package(), fixture.clause(), &owner.context(),).is_ok());
 }
 
 #[test]
