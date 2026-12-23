@@ -28,7 +28,7 @@ wrong reason. NFR-005's Rationale names the three ways: the right outcome from
 the wrong revision, a refusal sharing one code with an unrelated axis, or a
 budget silently carried over from a previous attempt. Evidence that does not
 name the resolution state, the owner, the distinct typed outcome and the
-per-dimension budget cannot separate those cases after the fact, and a green
+size of the resolution reached cannot separate those cases after the fact, and a green
 scenario then proves less than it appears to.
 
 So a scenario has to carry a record. But this repository is forbidden to keep
@@ -60,7 +60,7 @@ forbidden. The record is produced, passed, and not kept.
 
 NFR-005 fixes what a scenario must carry to its handoff — the resolution state
 it ran against, the owner of each consumed producer value, its typed outcome,
-the budget granted and consumed on each declared dimension, and the trace
+the number of manifest entries its resolution reached, and the trace
 binding attributing it to its acceptance criterion — and explicitly not where it
 is kept afterwards or whether it suffices. Retention, storage, sufficiency
 assessment and human disposition are Quoin's and Engineering Assurance's.

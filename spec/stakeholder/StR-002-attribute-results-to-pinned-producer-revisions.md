@@ -52,7 +52,7 @@ then the revision set names nothing and the attribution is decoration.
 | StR-002-VC-1 | For every externally produced value a run consumed, the owner can read one external owner identity and one exact pinned revision, and can see that no required entry was absent, unpinned, or declared unresolved when the value was read. | Demonstration (TC-013) |
 | StR-002-VC-2 | No file supplied by a producer alongside its own delivery can supply, select, or repair the revision a value is attributed to. | Test (TC-013) |
 | StR-002-VC-3 | Two runs over the identical pinned revision set and identical inputs yield byte-identical canonical results, and a change to any pinned identity changes the result identity or returns a typed refusal. | Test (TC-008) |
-| StR-002-VC-4 | A scenario that reached a typed outcome carries that outcome, the resolution state it ran against, the owner of each consumed value, and the budget granted and consumed on each declared dimension, or is reported as unexecuted rather than as passing. | Demonstration (IT-003) |
+| StR-002-VC-4 | A scenario that reached a typed outcome carries that outcome, the resolution state it ran against, the owner of each consumed value, and the number of manifest entries its resolution reached, or is reported as unexecuted rather than as passing. | Demonstration (IT-003) |
 | StR-002-VC-5 | Two distinct failure axes reached in one integration are distinguishable from each other without reading display text, locale, or a cause rendering. | Test (TC-011) |
 
 ## Stakeholders

@@ -164,7 +164,7 @@ fn identities(record: &ScenarioEvidence) -> Vec<&str> {
 }
 
 #[test]
-#[trace("TC-179", "FR-206-AC-1", "FR-206-AC-2")]
+#[trace("TC-179", "FR-206-AC-1", "FR-206-AC-2", "NFR-005-AC-4")]
 fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
     let dynamic = worked(PICK, "");
     let (requests, dispositions) = dispatch_projections(
@@ -555,7 +555,7 @@ fn a_real_global_conformance_outcome_is_read_with_its_own_execution_and_truth() 
 }
 
 #[test]
-#[trace("TC-179", "FR-206-AC-3")]
+#[trace("TC-179", "FR-206-AC-3", "NFR-005-AC-4")]
 fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
     let dynamic = worked(PICK, CANCELLED);
     let key = key();
@@ -652,6 +652,15 @@ fn a_scenario_that_cannot_retain_a_component_is_unexecuted() {
         panic!("a partial state");
     };
     assert_eq!(reached.len(), 1);
+    // The figure counts the entries reached, not the two offered.
+    assert_eq!(
+        record.budget,
+        [BudgetFigure {
+            dimension: "resolution-entry-count".to_owned(),
+            granted: None,
+            consumed: 1,
+        }]
+    );
     assert_eq!(causing_entry.owner, "late-owner");
     assert_eq!(causing_entry.reason, "not published");
 }
