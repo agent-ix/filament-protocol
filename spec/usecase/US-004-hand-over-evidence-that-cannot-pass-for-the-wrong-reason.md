@@ -13,7 +13,7 @@ relationships:
 **As a** qualification-evidence owner reviewing an integration scenario after it ran
 **I want** each scenario that reached an outcome to hand over the resolution state
 it ran against, the owner of each value it consumed, its own distinct outcome
-identity, and the budget granted and consumed on each dimension
+identity, and the number of manifest entries its resolution reached
 **So that** I can tell a scenario that passed for the stated reason from one that
 passed for a different reason, and can tell a scenario that did not run from one
 that did.
@@ -36,7 +36,7 @@ visible in a pass or fail alone.
 
 ### US-004-EX-2: An incomplete record is not a pass
 
-- **Given** a scenario that reached an outcome but cannot report the budget consumed on one declared dimension
+- **Given** a scenario that reached an outcome but cannot report the number of manifest entries its resolution reached
 - **When** the scenario result is handed over
 - **Then** it is reported as unexecuted rather than as passing
 

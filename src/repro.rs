@@ -95,14 +95,30 @@
 //!
 //! ```
 //! use filament_protocol::repro::{CorpusIdentity, ReproductionInputs, Seed, ToolchainIdentity};
+//! # let bounds = filament_exact::Bounds::new(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 64, decimal_digits: 64, scale_expansion: 64, text_input_bytes: 64,
+//! #         text_scalars: 64, normalized_scalars: 64, unit_edges: 64, value_occurrences: 64,
+//! #     },
+//! #     filament_exact::Cancel::new(),
+//! # );
+//! # let context = fsl_eval::context::EvalContext::route_root(
+//! #     &bounds,
+//! #     filament_eval::StorageLimits::default(),
+//! #     fsl_eval::context::StorageSettings {
+//! #         builder: "storage.builder_bytes",
+//! #         pending: "storage.pending_bytes",
+//! #     },
+//! # );
 //!
 //! let record = ReproductionInputs::nothing_offered()
 //!     .with_seed(Seed::new(0))
-//!     .with_toolchain(ToolchainIdentity::new(b"rustc-1.98.0", "rustc 1.98.0"))
-//!     .with_corpus(CorpusIdentity::new(b"corpus-a1b2", "corpus a1b2"))
+//!     .with_toolchain(ToolchainIdentity::new(b"rustc-1.98.0", "rustc 1.98.0", &context)?)
+//!     .with_corpus(CorpusIdentity::new(b"corpus-a1b2", "corpus a1b2", &context)?)
 //!     .record()
 //!     .expect("every reproduction input was supplied");
 //! assert_eq!(record.seed().value(), 0);
+//! # Ok::<(), filament_exact::Stop>(())
 //! ```
 //!
 //! ```compile_fail
@@ -139,12 +155,16 @@
 //!
 //! ```compile_fail
 //! use filament_protocol::repro::{CorpusIdentity, ReproductionInputs};
-//! ReproductionInputs::nothing_offered().with_toolchain(CorpusIdentity::new(b"c", "c"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! ReproductionInputs::nothing_offered().with_toolchain(CorpusIdentity::new(b"c", "c", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::repro::{ReproductionInputs, ToolchainIdentity};
-//! ReproductionInputs::nothing_offered().with_corpus(ToolchainIdentity::new(b"t", "t"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! ReproductionInputs::nothing_offered().with_corpus(ToolchainIdentity::new(b"t", "t", context).unwrap());
+//! # }
 //! ```
 
 use filament_exact::{Needed, PhysicalStop, Stop, StorageBox, StorageLease};

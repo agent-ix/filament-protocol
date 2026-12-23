@@ -112,8 +112,8 @@ missing-participant, disagreeing-oracle, malformed-response, and finding-loss ca
    - IT-003-SC-08a: each scenario retains the resolution state it ran against —
      the full resolved manifest where resolution completed, or the partial state
      plus the causing entry where it refused during resolution — the owner of
-     each consumed value, its typed outcome, and the budget granted and consumed
-     on every declared dimension. A scenario that cannot retain all of these is
+     each consumed value, its typed outcome, and the number of manifest entries
+     its resolution reached. A scenario that cannot retain all of these is
      reported unexecuted rather than passing.
    - IT-003-SC-08b: across the whole integration, no two distinct refusal axes
      retain the same typed outcome identity; two scenarios exercising one axis
