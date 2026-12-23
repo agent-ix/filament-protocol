@@ -831,6 +831,10 @@ pub fn refuted_record() -> (
         witness_ref.operands.is_none(),
         "a protocol analysis witness compares no operands"
     );
+    assert!(
+        witness_ref.value_path.steps.is_empty(),
+        "a protocol analysis witness traverses no value"
+    );
     let witness = fsl_replay::SeparatingWitnessRecord {
         quantifier: witness_ref.quantifier.clone(),
         deciding_comparison: witness_ref.deciding_comparison.clone(),
@@ -845,7 +849,11 @@ pub fn refuted_record() -> (
             }
         },
         index: witness_ref.index,
-        value_path: witness_ref.value_path.clone(),
+        value_path: filament_semantic_value::value_path::RuntimeValuePath {
+            observation: witness_ref.value_path.observation.clone(),
+            subject: witness_ref.value_path.subject.clone(),
+            steps: Vec::new(),
+        },
         trace_position: witness_ref.trace_position.clone(),
     };
     (record, witness)
