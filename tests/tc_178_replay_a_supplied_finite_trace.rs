@@ -125,23 +125,26 @@ struct Sole;
 
 impl Negotiate for Sole {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &Cancel,
+    ) -> Result<(
         fsl_route::routing::RouteDisposition,
         Option<DispositionDiagnostic>,
-    ) {
+    ), filament_exact::Stop> {
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("the item has candidates");
         };
         let [candidate] = set.candidates() else {
             panic!("one engine serves the item");
         };
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 
@@ -169,6 +172,7 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
         &asked.limits,
         &mut context,
     );
+    let mut sole = Sole;
     settle_run(
         AnalyzeRun {
             package: asked.package,
@@ -182,7 +186,7 @@ fn direct_replay(asked: filament_protocol::engine::FiniteReplayRequest<'_>) -> V
             source_observation: asked.source_observation,
             selections: &selections,
         },
-        &Sole,
+        &mut sole,
         &mut context,
     )
     .expect("the request is admitted")

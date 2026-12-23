@@ -401,11 +401,14 @@ struct Stated(RouteDisposition, Option<DispositionDiagnostic>);
 
 impl Negotiate for Stated {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &ClaimItem,
         _candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        (self.0.clone(), self.1.clone())
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), Stop> {
+        Ok((self.0.clone(), self.1.clone()))
     }
 }
 
@@ -523,7 +526,8 @@ impl<S> FslEngine<'_, S> {
             source_observation,
             selections: &selections,
         };
-        let settled = match settle_run(run, &Stated(disposition, diagnostic), context) {
+        let mut stated = Stated(disposition, diagnostic);
+        let settled = match settle_run(run, &mut stated, context) {
             Ok(settled) => settled,
             Err(error) => return analyze_error_report(error),
         };
