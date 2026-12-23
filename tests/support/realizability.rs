@@ -826,17 +826,28 @@ pub fn refuted_record() -> (
         context.builder(),
     )
     .expect("FSL writes the fixture witness under the same settlement");
-    let mut witness =
-        super::standin::witness(&super::dynamic::Dynamic::with("workflow", 3), Vec::new());
-    witness.deciding_element = match &witness_ref.deciding_element {
-        fsl_replay::DecidingElement::Protocol(value) => {
-            fsl_replay::DecidingElement::Protocol(value.clone())
-        }
-        fsl_replay::DecidingElement::Value(_) => {
-            panic!("the protocol analysis witness names a protocol element")
-        }
+    // The record's witness, member for member: FSL compares the two whole.
+    assert!(
+        witness_ref.operands.is_none(),
+        "a protocol analysis witness compares no operands"
+    );
+    let witness = fsl_replay::SeparatingWitnessRecord {
+        quantifier: witness_ref.quantifier.clone(),
+        deciding_comparison: witness_ref.deciding_comparison.clone(),
+        operands: None,
+        decision_path: witness_ref.decision_path.clone(),
+        deciding_element: match &witness_ref.deciding_element {
+            fsl_replay::DecidingElement::Protocol(value) => {
+                fsl_replay::DecidingElement::Protocol(value.clone())
+            }
+            fsl_replay::DecidingElement::Value(_) => {
+                panic!("the protocol analysis witness names a protocol element")
+            }
+        },
+        index: witness_ref.index,
+        value_path: witness_ref.value_path.clone(),
+        trace_position: witness_ref.trace_position.clone(),
     };
-    witness.trace_position = witness_ref.trace_position.clone();
     (record, witness)
 }
 

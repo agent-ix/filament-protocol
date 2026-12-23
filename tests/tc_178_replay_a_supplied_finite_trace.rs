@@ -131,10 +131,13 @@ impl Negotiate for Sole {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &Cancel,
-    ) -> Result<(
-        fsl_route::routing::RouteDisposition,
-        Option<DispositionDiagnostic>,
-    ), filament_exact::Stop> {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("the item has candidates");
         };

@@ -379,7 +379,7 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
         let body = source_body(source(module), function)
             .unwrap_or_else(|| panic!("{module} has function {function}"));
         assert!(
-            body.contains(guard),
+            unspaced(body).contains(&unspaced(guard)),
             "{module}::{function} must retain its request-owner guard {guard}"
         );
         let boundary_source = match boundary_file {
@@ -395,6 +395,11 @@ fn tc_009_owner_site_inventory_is_bound_to_rust_implementations() {
             "{module}::{function} guard must have the recorded discriminating test {boundary}"
         );
     }
+}
+
+/// Source text without whitespace, so a guard the formatter wraps still matches.
+fn unspaced(source: &str) -> String {
+    source.split_whitespace().collect()
 }
 
 fn source_body<'a>(source: &'a str, declaration: &str) -> Option<&'a str> {

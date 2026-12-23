@@ -5,7 +5,8 @@
 //! The record is `quoin_evidence::scenario::ScenarioEvidence`, imported. This
 //! module declares no member, enumeration or wire string of its shape; it
 //! fills the owner's value from values this library already holds: the
-//! version-lock manifest (FR-012), and the dispositions of the claims (FR-029) with their
+//! version-lock manifest (FR-012), its reached entry count (FR-016), and the
+//! dispositions of the claims (FR-029) with their
 //! execution, truth and settlement-basis axes. Nothing is stored or read back
 //! here: the value is handed to Quoin's `write_scenario_evidence`.
 
@@ -14,10 +15,11 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_replay::{SettlementBasis, Truth};
 use fsl_semantics::check::capability_wire;
 use quoin_evidence::scenario::{
-    CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState, ScenarioEvidence,
-    TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
+    BudgetFigure, CausingEntry, ClaimOutcome, Integration, PinnedEntry, ResolutionState,
+    ScenarioEvidence, TraceBinding, TypedOutcome, ValueOwner, INTAKE_CONTRACT,
 };
 
+use crate::bounds::inventory::BudgetDimension;
 use crate::closure::{AssessmentExecution, TruthDisposition};
 use crate::composition::CompositionOutcome;
 use crate::dispatch::{
@@ -375,7 +377,11 @@ where
         resolution,
         value_owners,
         outcome: outcome(requests, operation)?,
-        budget: Vec::new(),
+        budget: vec![BudgetFigure {
+            dimension: BudgetDimension::ResolutionEntryCount.as_str().to_owned(),
+            granted: None,
+            consumed: reached.len() as u64,
+        }],
         trace_binding: TraceBinding {
             criterion: scenario.criterion.to_owned(),
         },

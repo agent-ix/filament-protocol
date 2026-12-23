@@ -40,8 +40,8 @@ use fsl_replay::{
 use fsl_route::ProviderOrigin;
 use ix_trace_rs::trace;
 use quoin_evidence::scenario::{
-    write_scenario_evidence, ClaimOutcome, Integration, ResolutionState, ScenarioEvidence,
-    INTAKE_CONTRACT,
+    write_scenario_evidence, BudgetFigure, ClaimOutcome, Integration, ResolutionState,
+    ScenarioEvidence, INTAKE_CONTRACT,
 };
 use quoin_evidence::{EvidenceSource, MemoryEvidence};
 use support::dynamic::Dynamic;
@@ -182,7 +182,14 @@ fn a_record_from_real_engine_dispositions_is_accepted_by_quoins_intake() {
     assert!(matches!(record.resolution, ResolutionState::Full { .. }));
     assert_eq!(record.value_owners[0].owner, "example-owner");
     assert_eq!(record.value_owners[0].revision, "rev-1");
-    assert!(record.budget.is_empty());
+    assert_eq!(
+        record.budget,
+        [BudgetFigure {
+            dimension: "resolution-entry-count".to_owned(),
+            granted: None,
+            consumed: 1,
+        }]
+    );
 
     let mut store = MemoryEvidence::new();
     let document = serde_json::to_value(&record).expect("the owner's value serialises");

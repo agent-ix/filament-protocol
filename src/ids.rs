@@ -71,23 +71,39 @@
 //! fn registration(_: RegistrationId) {}
 //! fn commit(_: CommitId) {}
 //! fn recovery(_: RecoveryId) {}
+//! # let bounds = filament_exact::Bounds::new(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 64, decimal_digits: 64, scale_expansion: 64, text_input_bytes: 64,
+//! #         text_scalars: 64, normalized_scalars: 64, unit_edges: 64, value_occurrences: 64,
+//! #     },
+//! #     filament_exact::Cancel::new(),
+//! # );
+//! # let context = fsl_eval::context::EvalContext::route_root(
+//! #     &bounds,
+//! #     filament_eval::StorageLimits::default(),
+//! #     fsl_eval::context::StorageSettings {
+//! #         builder: "storage.builder_bytes",
+//! #         pending: "storage.pending_bytes",
+//! #     },
+//! # );
 //!
-//! definition(DefinitionId::new(b"d", "d"));
-//! role_instance(RoleInstanceId::new(b"d", "d"));
-//! workflow_instance(WorkflowInstanceId::new(b"d", "d"));
-//! participant(ParticipantId::new(b"d", "d"));
-//! component(ComponentId::new(b"d", "d"));
-//! endpoint(EndpointId::new(b"d", "d"));
-//! channel(ChannelId::new(b"d", "d"));
-//! message(MessageId::new(b"d", "d"));
-//! send(SendId::new(b"d", "d"));
-//! receive(ReceiveId::new(b"d", "d"));
-//! delivery(DeliveryId::new(b"d", "d"));
-//! attempt(AttemptId::new(b"d", "d"));
-//! effect(EffectId::new(b"d", "d"));
-//! registration(RegistrationId::new(b"d", "d"));
-//! commit(CommitId::new(b"d", "d"));
-//! recovery(RecoveryId::new(b"d", "d"));
+//! definition(DefinitionId::new(b"d", "d", &context)?);
+//! role_instance(RoleInstanceId::new(b"d", "d", &context)?);
+//! workflow_instance(WorkflowInstanceId::new(b"d", "d", &context)?);
+//! participant(ParticipantId::new(b"d", "d", &context)?);
+//! component(ComponentId::new(b"d", "d", &context)?);
+//! endpoint(EndpointId::new(b"d", "d", &context)?);
+//! channel(ChannelId::new(b"d", "d", &context)?);
+//! message(MessageId::new(b"d", "d", &context)?);
+//! send(SendId::new(b"d", "d", &context)?);
+//! receive(ReceiveId::new(b"d", "d", &context)?);
+//! delivery(DeliveryId::new(b"d", "d", &context)?);
+//! attempt(AttemptId::new(b"d", "d", &context)?);
+//! effect(EffectId::new(b"d", "d", &context)?);
+//! registration(RegistrationId::new(b"d", "d", &context)?);
+//! commit(CommitId::new(b"d", "d", &context)?);
+//! recovery(RecoveryId::new(b"d", "d", &context)?);
+//! # Ok::<(), filament_exact::Stop>(())
 //! ```
 //!
 //! Each case below supplies the neighbouring identity to the same parameter and
@@ -98,97 +114,129 @@
 //! ```compile_fail
 //! use filament_protocol::ids::{DefinitionId, RoleInstanceId};
 //! fn takes(_: DefinitionId) {}
-//! takes(RoleInstanceId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RoleInstanceId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{RoleInstanceId, WorkflowInstanceId};
 //! fn takes(_: RoleInstanceId) {}
-//! takes(WorkflowInstanceId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(WorkflowInstanceId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ParticipantId, WorkflowInstanceId};
 //! fn takes(_: WorkflowInstanceId) {}
-//! takes(ParticipantId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ParticipantId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ComponentId, ParticipantId};
 //! fn takes(_: ParticipantId) {}
-//! takes(ComponentId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ComponentId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ComponentId, EndpointId};
 //! fn takes(_: ComponentId) {}
-//! takes(EndpointId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(EndpointId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ChannelId, EndpointId};
 //! fn takes(_: EndpointId) {}
-//! takes(ChannelId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ChannelId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ChannelId, MessageId};
 //! fn takes(_: ChannelId) {}
-//! takes(MessageId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(MessageId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{MessageId, SendId};
 //! fn takes(_: MessageId) {}
-//! takes(SendId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(SendId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{ReceiveId, SendId};
 //! fn takes(_: SendId) {}
-//! takes(ReceiveId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(ReceiveId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{DeliveryId, ReceiveId};
 //! fn takes(_: ReceiveId) {}
-//! takes(DeliveryId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(DeliveryId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{AttemptId, DeliveryId};
 //! fn takes(_: DeliveryId) {}
-//! takes(AttemptId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(AttemptId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{AttemptId, EffectId};
 //! fn takes(_: AttemptId) {}
-//! takes(EffectId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(EffectId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{EffectId, RegistrationId};
 //! fn takes(_: EffectId) {}
-//! takes(RegistrationId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RegistrationId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{CommitId, RegistrationId};
 //! fn takes(_: RegistrationId) {}
-//! takes(CommitId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(CommitId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{CommitId, RecoveryId};
 //! fn takes(_: CommitId) {}
-//! takes(RecoveryId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(RecoveryId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! ```compile_fail
 //! use filament_protocol::ids::{DefinitionId, RecoveryId};
 //! fn takes(_: RecoveryId) {}
-//! takes(DefinitionId::new(b"d", "d"));
+//! # fn check(context: &fsl_eval::context::EvalContext<'_>) {
+//! takes(DefinitionId::new(b"d", "d", context).unwrap());
+//! # }
 //! ```
 //!
 //! # Proof that display text cannot become an identity
