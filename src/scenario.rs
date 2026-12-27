@@ -263,7 +263,8 @@ where
             row(claim, c.execution(), c.truth(), c.basis())
         }
         ClaimDisposition::Composition(CompositionOutcome::Refused(r)) => refusal(claim, r.code()),
-        ClaimDisposition::Refinement(RefinementOutcome::Stopped { .. }) => row(
+        ClaimDisposition::Refinement(RefinementOutcome::Stopped { .. })
+        | ClaimDisposition::Refinement(RefinementOutcome::RecordedStop { .. }) => row(
             claim,
             AssessmentExecution::ResourceIncomplete,
             Truth::Unavailable,
