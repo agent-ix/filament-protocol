@@ -115,7 +115,7 @@ pub struct TransitionSystem {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Stopped {
-    stop: Stop,
+    stop: Option<Stop>,
     record: Box<StopRecord>,
 }
 
@@ -205,7 +205,10 @@ impl TransitionSystem {
                                 assumptions: Vec::new(),
                                 unsupported: Vec::new(),
                                 incomplete: None,
-                                stopped: Some(Stopped { stop, record }),
+                                stopped: Some(Stopped {
+                                    stop: Some(stop),
+                                    record,
+                                }),
                             },
                             Err(not_stop) => held(
                                 Vec::new(),
@@ -336,40 +339,7 @@ pub fn step_system(
 ) -> TransitionSystem {
     match protocol_step_view(package, protocol, subject, max_states, context) {
         Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels, context),
-        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => {
-            if let Some(stop) = expansion.kernel.map(|stop| *stop) {
-                match context.portable_stop(stop.clone(), None) {
-                    Ok(record) => TransitionSystem {
-                        initial: StateId(0),
-                        final_states: Vec::new(),
-                        transitions: Vec::new(),
-                        assumptions: Vec::new(),
-                        unsupported: Vec::new(),
-                        incomplete: None,
-                        stopped: Some(Stopped { stop, record }),
-                    },
-                    Err(not_stop) => TransitionSystem {
-                        initial: StateId(0),
-                        final_states: Vec::new(),
-                        transitions: Vec::new(),
-                        assumptions: Vec::new(),
-                        unsupported: Vec::new(),
-                        incomplete: Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
-                        stopped: None,
-                    },
-                }
-            } else {
-                TransitionSystem {
-                    initial: StateId(0),
-                    final_states: Vec::new(),
-                    transitions: Vec::new(),
-                    assumptions: Vec::new(),
-                    unsupported: Vec::new(),
-                    incomplete: Some(expansion.cause.to_string()),
-                    stopped: None,
-                }
-            }
-        }
+        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => expansion_failure_system(expansion),
         Err(refusal) => TransitionSystem {
             initial: StateId(0),
             final_states: Vec::new(),
@@ -378,6 +348,40 @@ pub fn step_system(
             unsupported: Vec::new(),
             incomplete: Some(refusal.to_string()),
             stopped: None,
+        },
+    }
+}
+
+fn expansion_failure_system(expansion: fsl_eval::simulation::ExpansionFailure) -> TransitionSystem {
+    let (incomplete, stopped) = match expansion {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => (
+            None,
+            Some(Stopped {
+                stop: None,
+                record: Box::new(record),
+            }),
+        ),
+        other => (Some(other.to_string()), None),
+    };
+    TransitionSystem {
+        initial: StateId(0),
+        final_states: Vec::new(),
+        transitions: Vec::new(),
+        assumptions: Vec::new(),
+        unsupported: Vec::new(),
+        incomplete,
+        stopped,
+    }
+}
+
+fn stopped_outcome(stopped: &Stopped) -> RefinementOutcome {
+    match stopped.stop.clone() {
+        Some(stop) => RefinementOutcome::Stopped {
+            stop,
+            record: stopped.record.clone(),
+        },
+        None => RefinementOutcome::RecordedStop {
+            record: stopped.record.clone(),
         },
     }
 }
@@ -650,6 +654,12 @@ pub enum RefinementOutcome {
         /// The exact stop returned by the owner.
         stop: Stop,
         /// The portable record produced from that same owner and context.
+        record: Box<StopRecord>,
+    },
+    /// FSL returned a portable bounded-stop record without a kernel stop.
+    /// The record is preserved, but no typed kernel outcome is available.
+    RecordedStop {
+        /// FSL's portable record for the stopped protocol expansion.
         record: Box<StopRecord>,
     },
     /// The procedure decided the claim.
@@ -1714,10 +1724,7 @@ pub fn decide(
     .into_iter()
     .find_map(|system| system.stopped.as_ref())
     {
-        return RefinementOutcome::Stopped {
-            stop: stopped.stop.clone(),
-            record: stopped.record.clone(),
-        };
+        return stopped_outcome(stopped);
     }
     let sides = [
         &request.implementation.system,
@@ -1725,9 +1732,9 @@ pub fn decide(
     ];
     // A system with no steps because its builder could not step the protocol,
     // or stopped, is not the protocol: exploring it would invent faults.
-    let steppable = sides
-        .iter()
-        .all(|system| system.unsupported.is_empty() && system.incomplete.is_none());
+    let steppable = sides.iter().all(|system| {
+        system.unsupported.is_empty() && system.incomplete.is_none() && system.stopped.is_none()
+    });
     let explored = if steppable {
         match explore_systems(request, context) {
             Ok(explored) => explored,
@@ -1912,13 +1919,14 @@ mod tests {
     use std::collections::BTreeSet;
 
     use filament_eval::StorageLimits;
-    use filament_exact::{Bounds, Cancel, CancelCause, ValueLimits};
+    use filament_exact::{Bounds, Cancel, CancelCause, StopRecord, ValueLimits};
     use fsl_eval::context::StorageSettings;
     use ix_trace_rs::trace;
 
     use super::{
-        checked_node_clone_bytes, checked_transition_clone_bytes, unoffered, Action, CheckedNodeId,
-        CheckedNodePathSegment, Graph, Label, StateId, StepKind, Transition, TransitionSystem,
+        checked_node_clone_bytes, checked_transition_clone_bytes, expansion_failure_system,
+        stopped_outcome, unoffered, Action, CheckedNodeId, CheckedNodePathSegment, Graph, Label,
+        RefinementOutcome, StateId, StepKind, Transition, TransitionSystem,
     };
 
     // The pure set difference that compares the assumptions a system rests on
@@ -1948,6 +1956,24 @@ mod tests {
     fn offered_assumptions_nothing_rests_on_change_nothing() {
         assert_eq!(unoffered::<&str>(&[], &["head", "tail"]).count(), 0);
         assert_eq!(unoffered::<&str>(&[], &[]).count(), 0);
+    }
+
+    #[test]
+    #[trace("TC-147", "FR-301-AC-4")]
+    fn an_fsl_portable_stop_remains_a_typed_stop_without_inventing_a_kernel_stop() {
+        let record = StopRecord::interruption(CancelCause::Requested);
+        let system = expansion_failure_system(fsl_eval::simulation::ExpansionFailure::Stopped(
+            record.clone(),
+        ));
+
+        assert!(system.incomplete.is_none());
+        let stopped = system.stopped.as_ref().expect("FSL stop is retained");
+        assert!(stopped.stop.is_none());
+        assert_eq!(stopped.record.as_ref(), &record);
+        assert!(matches!(
+            stopped_outcome(stopped),
+            RefinementOutcome::RecordedStop { record: returned } if returned.as_ref() == &record
+        ));
     }
 
     #[test]
