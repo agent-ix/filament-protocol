@@ -336,40 +336,15 @@ pub fn step_system(
 ) -> TransitionSystem {
     match protocol_step_view(package, protocol, subject, max_states, context) {
         Ok(view) => TransitionSystem::from_view(package, view, &fragment.channels, context),
-        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => {
-            if let Some(stop) = expansion.kernel.map(|stop| *stop) {
-                match context.portable_stop(stop.clone(), None) {
-                    Ok(record) => TransitionSystem {
-                        initial: StateId(0),
-                        final_states: Vec::new(),
-                        transitions: Vec::new(),
-                        assumptions: Vec::new(),
-                        unsupported: Vec::new(),
-                        incomplete: None,
-                        stopped: Some(Stopped { stop, record }),
-                    },
-                    Err(not_stop) => TransitionSystem {
-                        initial: StateId(0),
-                        final_states: Vec::new(),
-                        transitions: Vec::new(),
-                        assumptions: Vec::new(),
-                        unsupported: Vec::new(),
-                        incomplete: Some(format!("non-portable kernel outcome: {:?}", not_stop.0)),
-                        stopped: None,
-                    },
-                }
-            } else {
-                TransitionSystem {
-                    initial: StateId(0),
-                    final_states: Vec::new(),
-                    transitions: Vec::new(),
-                    assumptions: Vec::new(),
-                    unsupported: Vec::new(),
-                    incomplete: Some(expansion.cause.to_string()),
-                    stopped: None,
-                }
-            }
-        }
+        Err(fsl_replay::StepViewRefusal::Stopped(expansion)) => TransitionSystem {
+            initial: StateId(0),
+            final_states: Vec::new(),
+            transitions: Vec::new(),
+            assumptions: Vec::new(),
+            unsupported: Vec::new(),
+            incomplete: Some(expansion.to_string()),
+            stopped: None,
+        },
         Err(refusal) => TransitionSystem {
             initial: StateId(0),
             final_states: Vec::new(),

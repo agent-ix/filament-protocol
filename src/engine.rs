@@ -293,7 +293,10 @@ fn analyze_failure(error: AnalyzeDocumentError) -> FailureCause {
 
 fn analyze_error_report<R>(error: AnalyzeDocumentError) -> FslReport<R> {
     match error {
-        AnalyzeDocumentError::Stopped { stop, record } => FslReport::Stopped { stop, record },
+        AnalyzeDocumentError::Stopped {
+            stop: Some(stop),
+            record,
+        } => FslReport::Stopped { stop, record },
         other => FslReport::Failed(analyze_failure(other)),
     }
 }
@@ -576,7 +579,12 @@ where
                 return self.replay(binding, *request, context, certification);
             }
             (EngineRequest::Projection(request), ProtocolClaimKind::LocalProjection) => {
-                projection_item(index, self.package, *request)
+                projection_item(
+                    index,
+                    self.package,
+                    *request,
+                    context.bounds().limits().clone(),
+                )
             }
             (EngineRequest::Realizability(request), ProtocolClaimKind::Realizability) => {
                 realizability_item(
