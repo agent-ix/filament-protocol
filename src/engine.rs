@@ -702,7 +702,7 @@ mod tests {
             .portable_stop(stop.clone(), None)
             .expect("the requested cancellation is portable");
         let report = analyze_error_report::<()>(AnalyzeDocumentError::Stopped {
-            stop: stop.clone(),
+            stop: Some(stop.clone()),
             record: record.clone(),
         });
         assert!(matches!(

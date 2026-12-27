@@ -1926,7 +1926,7 @@ mod tests {
     use super::{
         checked_node_clone_bytes, checked_transition_clone_bytes, expansion_failure_system,
         stopped_outcome, unoffered, Action, CheckedNodeId, CheckedNodePathSegment, Graph, Label,
-        RefinementOutcome, StateId, StepKind, Stopped, Transition, TransitionSystem,
+        RefinementOutcome, StateId, StepKind, Transition, TransitionSystem,
     };
 
     // The pure set difference that compares the assumptions a system rests on
